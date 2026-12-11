@@ -1,0 +1,49 @@
+// Ponte mínima entre a página e o processo principal.
+'use strict';
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);
+const on = (name) => (cb) => {
+  const fn = (_e, data) => cb(data);
+  ipcRenderer.on(name, fn);
+  return () => ipcRenderer.removeListener(name, fn);
+};
+
+contextBridge.exposeInMainWorld('prisma', {
+  info: call('app:info'),
+  pendingFiles: call('app:pending-files'),
+  onOpenFiles: on('open-files'),
+  settings: { get: call('settings:get'), set: call('settings:set') },
+  keys: { status: call('keys:status'), set: call('keys:set') },
+  ai: { request: call('ai:request') },
+  native: {
+    status: call('localai:native-status'),
+    clear: call('localai:native-clear'),
+    run: call('localai:run'),
+    onProgress: on('localai:progress'),
+  },
+  fetchJSON: call('net:fetch-json'),
+  theme: {
+    omarchy: call('theme:omarchy'),
+    rounding: call('theme:rounding'),
+    iconSVG: call('theme:icon-svg'),
+    onOmarchy: on('omarchy-theme'),
+    onRounding: on('hypr-rounding'),
+  },
+  fs: {
+    open: call('fs:open-dialog'),
+    save: call('fs:save-dialog'),
+    read: call('fs:read'),
+    stat: call('fs:stat'),
+    list: call('fs:list-images'),
+    write: call('fs:write'),
+    trash: call('fs:trash'),
+    reveal: call('fs:reveal'),
+    exists: call('fs:exists'),
+  },
+  clip: { readImage: call('clip:read-image'), writeImage: call('clip:write-image'), writeText: call('clip:write-text') },
+  print: { print: call('print:print'), pdf: call('print:pdf') },
+  open: call('shell:open'),
+  setDefaultViewer: call('system:set-default-viewer'),
+  pathFor: (file) => { try { return webUtils.getPathForFile(file) || null; } catch { return null; } },
+});

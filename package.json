@@ -1,0 +1,17 @@
+{
+  "name": "gcp-prisma",
+  "productName": "GCP-Prisma",
+  "version": "1.0.0",
+  "description": "GCP-Prisma - editor e visualizador de imagens premium",
+  "main": "main.js",
+  "author": "Bruno Albertini <https://gestaoculturalpro.com.br>",
+  "homepage": "https://gestaoculturalpro.com.br",
+  "license": "MIT",
+  "private": true,
+  "desktopName": "gcp-prisma.desktop",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/run.mjs",
+    "pack:omarchy": "bash packaging/build-omarchy.sh"
+  }
+}

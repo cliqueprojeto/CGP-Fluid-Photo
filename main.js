@@ -1,0 +1,614 @@
+// GCP-Prisma — processo principal.
+// Mantém tudo o que toca o sistema aqui (arquivos, chaves, rede, impressão, tema do
+// Omarchy) e expõe ao renderizador só o necessário, pelo preload.
+'use strict';
+
+const { app, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, shell, safeStorage, Menu, screen, protocol } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const net = require('node:net');
+const { execFile } = require('node:child_process');
+
+const APP_ID = 'gcp-prisma';
+const VERSION = require('./package.json').version;
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.svg', '.ico', '.tif', '.tiff', '.jfif', '.pjpeg', '.apng', '.heic', '.heif']);
+
+app.setName('GCP-Prisma');
+// Um esquema próprio dá à página um contexto seguro (Cache API, WebGPU, WASM com
+// threads) e permite carregar os modelos locais com fetch.
+protocol.registerSchemesAsPrivileged([{ scheme: 'prisma', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+if (process.platform === 'linux') {
+  app.setDesktopName?.(`${APP_ID}.desktop`);
+  // Usa o portal do desktop (Folio no Omarchy) para abrir e salvar arquivos.
+  app.commandLine.appendSwitch('xdg-portal-required-version', '1');
+  app.commandLine.appendSwitch('enable-features', 'WebGPU,WaylandWindowDecorations');
+  app.commandLine.appendSwitch('enable-unsafe-webgpu');
+}
+
+const HOME = os.homedir();
+const XDG_STATE = process.env.XDG_STATE_HOME || path.join(HOME, '.local', 'state');
+const XDG_CONFIG = process.env.XDG_CONFIG_HOME || path.join(HOME, '.config');
+const XDG_DATA = process.env.XDG_DATA_HOME || path.join(HOME, '.local', 'share');
+const OMARCHY_THEME_DIR = path.join(XDG_STATE, 'omarchy', 'current', 'theme');
+const OMARCHY_LANG_FILE = path.join(XDG_CONFIG, 'omarchy', 'language');
+
+const SCREENSHOT = argValue('--screenshot');
+const SCRIPT = argValue('--script');
+
+function argValue(name) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : null;
+}
+
+// A captura de verificação usa um perfil descartável: nunca toca nas preferências do usuário.
+if (SCREENSHOT) app.setPath('userData', process.env.GCP_PRISMA_TEST_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'gcp-prisma-shot-')));
+
+// ---------- instância única: "Abrir com" envia arquivos à janela aberta ----------
+if (!SCREENSHOT && !app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+let win = null;
+let pendingFiles = collectFiles(process.argv.slice(1), process.cwd());
+
+function collectFiles(argv, cwd) {
+  const out = [];
+  const VALUE_FLAGS = new Set(['--screenshot', '--script']);
+  for (let i = 0; i < argv.length; i++) {
+    const raw = argv[i];
+    if (VALUE_FLAGS.has(raw)) { i++; continue; }
+    if (!raw || raw.startsWith('-')) continue;
+    let p = raw;
+    if (p.startsWith('file://')) { try { p = decodeURIComponent(new URL(p).pathname); } catch { continue; } }
+    p = path.resolve(cwd || process.cwd(), p);
+    if (p === path.resolve(__dirname) || p.endsWith('main.js')) continue;
+    try {
+      const st = fs.statSync(p);
+      if (st.isDirectory()) out.push({ type: 'folder', path: p });
+      else if (IMAGE_EXT.has(path.extname(p).toLowerCase())) out.push({ type: 'file', path: p });
+    } catch { /* ignora argumentos que não são arquivos */ }
+  }
+  return out;
+}
+
+app.on('second-instance', (_e, argv, cwd) => {
+  const files = collectFiles(argv.slice(1), cwd);
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    if (files.length) win.webContents.send('open-files', files);
+  }
+});
+
+// ---------- configurações e chaves ----------
+const userDir = () => app.getPath('userData');
+const settingsFile = () => path.join(userDir(), 'settings.json');
+const keysFile = () => path.join(userDir(), 'keys.bin');
+
+function readJSON(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+async function writeAtomic(file, data) {
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fsp.writeFile(tmp, data);
+  await fsp.rename(tmp, file);
+}
+
+function loadKeys() {
+  try {
+    const buf = fs.readFileSync(keysFile());
+    const txt = safeStorage.isEncryptionAvailable() && buf[0] !== 0x7b ? safeStorage.decryptString(buf) : buf.toString('utf8');
+    return JSON.parse(txt);
+  } catch { return {}; }
+}
+async function saveKeys(keys) {
+  const txt = JSON.stringify(keys);
+  const data = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(txt) : Buffer.from(txt);
+  await writeAtomic(keysFile(), data);
+  try { await fsp.chmod(keysFile(), 0o600); } catch { /* sistemas sem chmod */ }
+}
+
+// ---------- provedores de IA: a chave nunca sai do processo principal ----------
+const PROVIDERS = {
+  openai: { base: 'https://api.openai.com/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
+  anthropic: { base: 'https://api.anthropic.com/v1', auth: (k) => ({ 'x-api-key': k, 'anthropic-version': '2023-06-01' }) },
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta', auth: (k) => ({ 'x-goog-api-key': k }) },
+  openrouter: { base: 'https://openrouter.ai/api/v1', auth: (k) => ({ Authorization: `Bearer ${k}`, 'HTTP-Referer': 'https://gestaoculturalpro.com.br', 'X-Title': 'GCP-Prisma' }) },
+  groq: { base: 'https://api.groq.com/openai/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
+  mistral: { base: 'https://api.mistral.ai/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
+  xai: { base: 'https://api.x.ai/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
+  ollama: { base: null, auth: () => ({}) },
+  removebg: { base: 'https://api.remove.bg/v1.0', auth: (k) => ({ 'X-Api-Key': k }) },
+  photoroom: { base: 'https://sdk.photoroom.com/v1', auth: (k) => ({ 'x-api-key': k }) },
+};
+
+async function aiRequest(req) {
+  const keys = loadKeys();
+  const prov = PROVIDERS[req.provider];
+  if (!prov) throw new Error(`Provedor desconhecido: ${req.provider}`);
+  const key = keys[req.provider] || '';
+  let base = prov.base;
+  if (req.provider === 'ollama') base = (keys.ollamaUrl || 'http://localhost:11434').replace(/\/$/, '');
+  const url = req.url || `${base}${req.path}`;
+  const headers = { ...prov.auth(key), ...(req.headers || {}) };
+  let body;
+  if (req.multipart) {
+    const fd = new FormData();
+    for (const [name, v] of Object.entries(req.multipart)) {
+      if (v && v.bytes) fd.append(name, new Blob([Buffer.from(v.bytes)], { type: v.type || 'image/png' }), v.filename || `${name}.png`);
+      else if (v !== undefined && v !== null) fd.append(name, String(v));
+    }
+    body = fd;
+  } else if (req.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(req.body);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), req.timeout || 180000);
+  try {
+    const res = await fetch(url, { method: req.method || (body ? 'POST' : 'GET'), headers, body, signal: ctrl.signal });
+    const type = res.headers.get('content-type') || '';
+    if (req.binary || type.startsWith('image/')) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      return { ok: res.ok, status: res.status, type, bytes: new Uint8Array(buf), text: res.ok ? '' : buf.toString('utf8').slice(0, 2000) };
+    }
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* resposta não JSON */ }
+    return { ok: res.ok, status: res.status, type, json, text: json ? '' : text.slice(0, 4000) };
+  } catch (err) {
+    return { ok: false, status: 0, error: err.name === 'AbortError' ? 'timeout' : String(err.message || err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- tema do Omarchy (cores, modo, arredondamento) ----------
+function readOmarchyTheme() {
+  const file = path.join(OMARCHY_THEME_DIR, 'colors.toml');
+  let txt;
+  try { txt = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  const colors = {};
+  let mode = null;
+  for (const line of txt.split('\n')) {
+    const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*"?(#?[^"#\n]+?)"?\s*(#.*)?$/);
+    if (!m) continue;
+    const [, k, v] = m;
+    if (k === 'mode') mode = v.trim();
+    else if (/^#?[0-9a-fA-F]{6}$/.test(v.trim())) colors[k] = v.trim().startsWith('#') ? v.trim() : `#${v.trim()}`;
+  }
+  let name = '';
+  try { name = path.basename(fs.realpathSync(path.join(XDG_STATE, 'omarchy', 'current', 'theme'))); } catch { /* sem nome */ }
+  try { name = fs.readFileSync(path.join(XDG_STATE, 'omarchy', 'current', 'theme.name'), 'utf8').trim() || name; } catch { /* opcional */ }
+  if (!mode) mode = luminance(colors.background || '#000000') > 0.5 ? 'light' : 'dark';
+  return { colors, mode, name };
+}
+
+function luminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+}
+
+let themeWatcher = null;
+let themeTimer = null;
+function watchOmarchyTheme() {
+  // Uma troca de tema substitui links simbólicos; observa o ancestral existente
+  // mais próximo e rearma a cada mudança.
+  const candidates = [path.join(XDG_STATE, 'omarchy', 'current'), path.join(XDG_STATE, 'omarchy'), XDG_STATE];
+  const dir = candidates.find((d) => fs.existsSync(d));
+  if (!dir) return;
+  try { themeWatcher?.close(); } catch { /* já fechado */ }
+  try {
+    themeWatcher = fs.watch(dir, { persistent: false }, () => {
+      clearTimeout(themeTimer);
+      themeTimer = setTimeout(() => {
+        const t = readOmarchyTheme();
+        if (t) { win?.webContents.send('omarchy-theme', t); writeAppIcon(t); }
+        watchOmarchyTheme();
+      }, 250);
+    });
+  } catch { /* sem observador: segue com o tema lido no início */ }
+}
+
+function getRounding() {
+  return new Promise((resolve) => {
+    execFile('hyprctl', ['getoption', 'decoration:rounding', '-j'], { timeout: 1500 }, (err, out) => {
+      if (err) return resolve(null);
+      try { resolve(JSON.parse(out).int ?? null); } catch { resolve(null); }
+    });
+  });
+}
+
+function watchHyprland() {
+  const sig = process.env.HYPRLAND_INSTANCE_SIGNATURE;
+  const run = process.env.XDG_RUNTIME_DIR;
+  if (!sig || !run) return;
+  const sock = path.join(run, 'hypr', sig, '.socket2.sock');
+  const conn = net.createConnection(sock);
+  let buf = '';
+  conn.on('data', (d) => {
+    buf += d.toString();
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    if (lines.some((l) => l.startsWith('configreloaded'))) {
+      getRounding().then((r) => win?.webContents.send('hypr-rounding', r));
+    }
+  });
+  conn.on('error', () => {});
+  conn.on('close', () => setTimeout(watchHyprland, 3000));
+}
+
+function omarchyLanguage() {
+  try { return fs.readFileSync(OMARCHY_LANG_FILE, 'utf8').trim(); } catch { return null; }
+}
+
+// ---------- ícone do app, gerado a partir do tema aplicado ----------
+function iconSVG(t) {
+  const c = (t && t.colors) || {};
+  const bg = c.darker_background || c.dark_background || c.background || '#0b0f19';
+  const bg2 = c.lighter_background || c.background || '#1a2133';
+  const fg = c.bright_foreground || c.foreground || '#f4f4f5';
+  const acc = c.accent || '#8bdbfa';
+  // Espectro do próprio tema: o ícone muda de cor junto com o Omarchy.
+  const spec = [c.red || '#ff6b6b', c.orange || c.yellow || '#ffa94d', c.yellow || '#ffd43b', c.green || '#69db7c', c.cyan || '#3bc9db', c.blue || '#4dabf7', c.magenta || '#b197fc'];
+  const arcs = spec.map((col, i) => {
+    const r = 168 - i * 13;
+    return `<path d="M${256 - r} 372 A${r} ${r} 0 0 1 ${256 + r} 372" fill="none" stroke="${col}" stroke-width="13"/>`;
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg2}"/><stop offset="1" stop-color="${bg}"/></linearGradient>
+<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${acc}"/><stop offset="1" stop-color="${acc}" stop-opacity="1"/></linearGradient>
+<clipPath id="f"><rect x="104" y="128" width="304" height="264" rx="28"/></clipPath>
+</defs>
+<rect x="24" y="24" width="464" height="464" rx="104" fill="url(#g)"/>
+<rect x="25.5" y="25.5" width="461" height="461" rx="102.5" fill="none" stroke="${acc}" stroke-opacity=".3" stroke-width="3"/>
+<g clip-path="url(#f)">
+<rect x="104" y="128" width="304" height="264" fill="${bg}"/>
+<g opacity=".9">${arcs}</g>
+<path d="M104 392 L104 330 L190 262 L246 312 L300 268 L408 352 L408 392Z" fill="url(#m)"/>
+<path d="M104 392 L104 360 L170 322 L230 360 L290 336 L408 392Z" fill="${bg}" opacity=".45"/>
+</g>
+<rect x="104" y="128" width="304" height="264" rx="28" fill="none" stroke="${fg}" stroke-width="16"/>
+<path d="M396 70 C400 104 410 114 444 118 C410 122 400 132 396 166 C392 132 382 122 348 118 C382 114 392 104 396 70Z" fill="${fg}" stroke="${bg2}" stroke-width="10" paint-order="stroke"/>
+<circle cx="448" cy="186" r="9" fill="${acc}"/>
+</svg>`;
+}
+
+function writeAppIcon(t) {
+  if (process.platform !== 'linux' || SCREENSHOT) return;
+  const dir = path.join(XDG_DATA, 'icons', 'hicolor', 'scalable', 'apps');
+  const file = path.join(dir, `${APP_ID}.svg`);
+  // Só reescreve o ícone instalado por este app, nunca outro arquivo.
+  if (!fs.existsSync(file)) return;
+  try {
+    const svg = iconSVG(t);
+    if (fs.readFileSync(file, 'utf8') !== svg) fs.writeFileSync(file, svg);
+  } catch { /* ícone é cosmético */ }
+}
+
+// ---------- arquivos ----------
+async function listImages(dir, recursive, depth = 0, out = []) {
+  let entries;
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (recursive && depth < 6 && out.length < 20000) await listImages(p, recursive, depth + 1, out);
+    } else if (IMAGE_EXT.has(path.extname(e.name).toLowerCase())) {
+      try {
+        const st = await fsp.stat(p);
+        out.push({ path: p, name: e.name, size: st.size, mtime: st.mtimeMs, dir });
+      } catch { /* arquivo sumiu */ }
+    }
+  }
+  return out;
+}
+
+// ---------- janela ----------
+function createWindow() {
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  win = new BrowserWindow({
+    width: Math.min(1560, Math.round(area.width * 0.9)),
+    height: Math.min(980, Math.round(area.height * 0.9)),
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    backgroundColor: readOmarchyTheme()?.colors.background || '#0f1117',
+    title: 'GCP-Prisma',
+    icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      offscreen: !!SCREENSHOT,
+    },
+  });
+  Menu.setApplicationMenu(null);
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('prisma://')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
+  });
+  if (SCREENSHOT) win.setSize(1500, 940);
+  win.loadURL('prisma://app/index.html');
+  win.once('ready-to-show', () => { if (!SCREENSHOT) win.show(); });
+  win.on('closed', () => { win = null; });
+
+  if (SCREENSHOT) {
+    // Modo de verificação: desenha a janela fora da tela, roda um roteiro e salva a imagem.
+    win.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((r) => setTimeout(r, 1200));
+        if (SCRIPT) await win.webContents.executeJavaScript(fs.readFileSync(SCRIPT, 'utf8'));
+        await new Promise((r) => setTimeout(r, 900));
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(SCREENSHOT, img.toPNG());
+        console.log(`screenshot: ${SCREENSHOT}`);
+      } catch (err) {
+        console.error('screenshot failed', err);
+        process.exitCode = 1;
+      }
+      app.quit();
+    });
+    win.webContents.on('console-message', (e) => {
+      const level = e.level ?? 'info';
+      if (level === 'error' || level === 'warning' || level === 3 || level === 2) console.log(`[renderer ${level}] ${e.message}`);
+    });
+  }
+}
+
+// ---------- IPC ----------
+function handle(name, fn) {
+  ipcMain.handle(name, async (_e, ...args) => fn(...args));
+}
+
+// ---------- IA local nativa ----------
+// O ONNX Runtime nativo roda os modelos grandes (BiRefNet, LaMa) na CPU sem o teto
+// de 4 GB do WebAssembly e bem mais rápido. Os modelos são baixados uma vez para a
+// pasta de dados do app. Sem o binário (outra plataforma), a janela usa a versão web.
+const NATIVE_MODELS = {
+  birefnet: { url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx', file: 'birefnet-lite-fp32.onnx' },
+  lama: { url: 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx', file: 'lama-fp32.onnx' },
+};
+const ORT_BINDING = path.join(__dirname, 'native', 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node');
+const nativeAvailable = () => fs.existsSync(ORT_BINDING);
+const modelsDir = () => path.join(app.getPath('userData'), 'models');
+const downloads = {};
+
+async function ensureNativeModel(key, onProgress) {
+  const m = NATIVE_MODELS[key];
+  if (!m) throw new Error(`modelo desconhecido: ${key}`);
+  const file = path.join(modelsDir(), m.file);
+  if (fs.existsSync(file)) return file;
+  if (downloads[key]) return downloads[key];
+  downloads[key] = (async () => {
+    fs.mkdirSync(modelsDir(), { recursive: true });
+    const tmp = `${file}.part`;
+    const { net: enet } = require('electron');
+    const res = await enet.fetch(m.url);
+    if (!res.ok) throw new Error(`download ${res.status}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const out = fs.createWriteStream(tmp);
+    let loaded = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      loaded += value.length;
+      if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
+      onProgress?.(loaded, total);
+    }
+    await new Promise((r, j) => out.end((err) => (err ? j(err) : r())));
+    if (total && loaded !== total) { fs.rmSync(tmp, { force: true }); throw new Error('download incompleto'); }
+    fs.renameSync(tmp, file);
+    return file;
+  })().finally(() => { delete downloads[key]; });
+  return downloads[key];
+}
+
+// Processo auxiliar com o ONNX Runtime (dentro do processo principal o binário derruba o app).
+let ortHost = null;
+let ortSeq = 0;
+const ortPending = new Map();
+function host() {
+  if (ortHost) return ortHost;
+  const { fork } = require('node:child_process');
+  ortHost = fork(path.join(__dirname, 'native', 'ort-host.js'), [], {
+    execPath: process.execPath,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    serialization: 'advanced',
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  ortHost.on('message', (m) => {
+    const p = ortPending.get(m.id);
+    if (!p) return;
+    ortPending.delete(m.id);
+    m.ok ? p.resolve(m) : p.reject(new Error(m.error));
+  });
+  ortHost.on('exit', (code) => {
+    for (const p of ortPending.values()) p.reject(new Error(`a IA local parou (código ${code})`));
+    ortPending.clear();
+    ortHost = null;
+  });
+  return ortHost;
+}
+function hostCall(msg) {
+  const id = ++ortSeq;
+  return new Promise((resolve, reject) => { ortPending.set(id, { resolve, reject }); host().send({ ...msg, id }); });
+}
+app.on('will-quit', () => { ortHost?.kill(); });
+
+handle('localai:native-status', () => ({
+  available: nativeAvailable(),
+  birefnet: fs.existsSync(path.join(modelsDir(), NATIVE_MODELS.birefnet.file)),
+  lama: fs.existsSync(path.join(modelsDir(), NATIVE_MODELS.lama.file)),
+}));
+handle('localai:native-clear', async () => {
+  if (ortHost) await hostCall({ type: 'release' }).catch(() => {});
+  fs.rmSync(modelsDir(), { recursive: true, force: true });
+  return true;
+});
+ipcMain.handle('localai:run', async (e, { model, reqId, feeds }) => {
+  const send = (payload) => { if (!e.sender.isDestroyed()) e.sender.send('localai:progress', { reqId, ...payload }); };
+  if (!nativeAvailable()) throw new Error('native-unavailable');
+  const file = await ensureNativeModel(model, (loaded, total) => send({ loaded, total }));
+  send({ stage: 'running' });
+  const r = await hostCall({ type: 'run', file, feeds });
+  return { outputs: r.outputs };
+});
+
+handle('app:info', () => ({ version: VERSION, platform: process.platform, locale: app.getLocale(), systemLocales: app.getPreferredSystemLanguages?.() || [], omarchyLanguage: omarchyLanguage(), home: HOME, pictures: app.getPath('pictures'), screenshot: !!SCREENSHOT }));
+handle('app:pending-files', () => { const f = pendingFiles; pendingFiles = []; return f; });
+handle('settings:get', () => readJSON(settingsFile(), {}));
+handle('settings:set', async (s) => { await writeAtomic(settingsFile(), JSON.stringify(s, null, 2)); return true; });
+
+handle('keys:status', () => {
+  const k = loadKeys();
+  const out = {};
+  for (const [name, v] of Object.entries(k)) out[name] = typeof v === 'string' && v ? (name === 'ollamaUrl' ? v : `••••${v.slice(-4)}`) : '';
+  return out;
+});
+handle('keys:set', async (name, value) => {
+  const k = loadKeys();
+  if (value) k[name] = String(value).trim(); else delete k[name];
+  await saveKeys(k);
+  return true;
+});
+handle('ai:request', (req) => aiRequest(req));
+handle('net:fetch-json', async (url) => {
+  try { const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Prisma' } }); return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null }; }
+  catch (e) { return { ok: false, error: String(e) }; }
+});
+
+handle('theme:omarchy', () => readOmarchyTheme());
+handle('theme:rounding', () => getRounding());
+handle('theme:icon-svg', (t) => iconSVG(t || readOmarchyTheme()));
+
+handle('fs:open-dialog', async (opts = {}) => {
+  const r = await dialog.showOpenDialog(win, {
+    title: opts.title,
+    defaultPath: opts.defaultPath || app.getPath('pictures'),
+    properties: opts.folder ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
+    filters: opts.folder ? undefined : [{ name: opts.filterName || 'Imagens', extensions: [...IMAGE_EXT].map((e) => e.slice(1)) }],
+  });
+  return r.canceled ? [] : r.filePaths;
+});
+handle('fs:save-dialog', async (opts = {}) => {
+  const r = await dialog.showSaveDialog(win, {
+    title: opts.title,
+    defaultPath: opts.defaultPath,
+    filters: opts.filters,
+  });
+  return r.canceled ? null : r.filePath;
+});
+handle('fs:read', async (p) => new Uint8Array(await fsp.readFile(p)));
+handle('fs:stat', async (p) => { const s = await fsp.stat(p); return { size: s.size, mtime: s.mtimeMs, ctime: s.ctimeMs }; });
+handle('fs:list-images', (dir, recursive) => listImages(dir, !!recursive));
+handle('fs:write', async (p, bytes) => {
+  // Nunca sobrescreve pela metade: grava num temporário ao lado e renomeia.
+  await writeAtomic(p, Buffer.from(bytes));
+  return true;
+});
+handle('fs:trash', async (p) => { await shell.trashItem(p); return true; });
+handle('fs:reveal', (p) => shell.showItemInFolder(p));
+handle('fs:exists', (p) => fs.existsSync(p));
+
+handle('clip:read-image', () => {
+  const img = clipboard.readImage();
+  if (!img.isEmpty()) return new Uint8Array(img.toPNG());
+  // Gerenciadores de arquivos copiam caminhos, não pixels.
+  const txt = clipboard.readText().trim();
+  const uri = clipboard.read('text/uri-list') || txt;
+  const first = uri.split(/\r?\n/).find((l) => l.startsWith('file://') || l.startsWith('/'));
+  if (first) {
+    const p = first.startsWith('file://') ? decodeURIComponent(new URL(first).pathname) : first;
+    if (IMAGE_EXT.has(path.extname(p).toLowerCase()) && fs.existsSync(p)) return { path: p };
+  }
+  return null;
+});
+handle('clip:write-image', (bytes) => { clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(bytes))); return true; });
+handle('clip:write-text', (t) => { clipboard.writeText(String(t)); return true; });
+
+handle('shell:open', (url) => { if (/^(https?:|mailto:)/.test(url)) shell.openExternal(url); });
+
+// Impressão e PDF: uma janela oculta recebe a página pronta e imprime ou gera o PDF.
+async function withPrintWindow(html, fn) {
+  const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+  const tmp = path.join(os.tmpdir(), `gcp-prisma-print-${process.pid}-${Date.now()}.html`);
+  await fsp.writeFile(tmp, html);
+  try {
+    await pw.loadFile(tmp);
+    await pw.webContents.executeJavaScript('Promise.all([...document.images].map(i => i.decode().catch(()=>0)))');
+    return await fn(pw);
+  } finally {
+    fsp.unlink(tmp).catch(() => {});
+    if (!pw.isDestroyed()) pw.destroy();
+  }
+}
+handle('print:print', (html, opts = {}) => withPrintWindow(html, (pw) => new Promise((resolve) => {
+  pw.webContents.print({
+    silent: false,
+    printBackground: true,
+    color: opts.color !== false,
+    copies: opts.copies || 1,
+    landscape: !!opts.landscape,
+    margins: { marginType: 'none' },
+    pageSize: opts.pageSize ? { width: Math.round(opts.pageSize.width * 1000), height: Math.round(opts.pageSize.height * 1000) } : 'A4',
+  }, (ok, reason) => resolve({ ok, reason }));
+})));
+handle('print:pdf', async (html, file, opts = {}) => withPrintWindow(html, async (pw) => {
+  const data = await pw.webContents.printToPDF({
+    printBackground: true,
+    landscape: !!opts.landscape,
+    margins: { top: 0, bottom: 0, left: 0, right: 0 },
+    pageSize: opts.pageSize ? { width: opts.pageSize.width / 25.4, height: opts.pageSize.height / 25.4 } : 'A4',
+  });
+  await writeAtomic(file, data);
+  return true;
+}));
+
+handle('system:set-default-viewer', () => new Promise((resolve) => {
+  const types = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'image/avif', 'image/tiff', 'image/svg+xml', 'image/x-icon'];
+  execFile('xdg-mime', ['default', `${APP_ID}.desktop`, ...types], (err) => resolve(!err));
+}));
+
+// ---------- ciclo de vida ----------
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
+function serveApp() {
+  const root = path.join(__dirname, 'src');
+  protocol.handle('prisma', async (req) => {
+    const u = new URL(req.url);
+    const file = path.normalize(path.join(root, decodeURIComponent(u.pathname)));
+    if (!file.startsWith(root)) return new Response('forbidden', { status: 403 });
+    try {
+      const data = await fsp.readFile(file);
+      return new Response(data, { headers: {
+        'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      } });
+    } catch { return new Response('not found', { status: 404 }); }
+  });
+}
+
+app.whenReady().then(() => {
+  serveApp();
+  createWindow();
+  if (!SCREENSHOT) {
+    watchOmarchyTheme();
+    watchHyprland();
+    writeAppIcon(readOmarchyTheme());
+  }
+});
+app.on('window-all-closed', () => app.quit());

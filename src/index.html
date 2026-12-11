@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' prisma:; script-src 'self' prisma: 'wasm-unsafe-eval'; worker-src 'self' prisma: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' prisma: data: blob:; font-src 'self' prisma: data:; connect-src 'self' prisma: data: blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cas-bridge.xethub.hf.co https://*.xethub.hf.co;">
+<title>GCP-Prisma</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="booting">
+<div id="app">
+  <aside id="sidebar"></aside>
+  <main id="main">
+    <header id="topbar"></header>
+    <div id="workspace">
+      <section id="gallery" hidden></section>
+      <section id="viewer">
+        <div id="stage-wrap">
+          <canvas id="stage"></canvas>
+          <div id="empty" hidden></div>
+          <div id="floatbar" hidden></div>
+          <button id="nav-prev" class="nav-arrow left" hidden></button>
+          <button id="nav-next" class="nav-arrow right" hidden></button>
+          <div id="info-card" hidden></div>
+          <div id="drop-hint" hidden></div>
+        </div>
+        <div id="filmstrip" hidden></div>
+      </section>
+      <aside id="panel" hidden>
+        <nav id="panel-rail"></nav>
+        <div id="panel-body"></div>
+      </aside>
+      <aside id="assistant" hidden></aside>
+    </div>
+    <footer id="statusbar"></footer>
+  </main>
+</div>
+<div id="busy" hidden>
+  <div class="busy-card">
+    <div class="busy-spin"></div>
+    <div class="busy-txt"><b id="busy-msg"></b><small id="busy-sub"></small></div>
+    <div class="busy-track"><div id="busy-bar"></div></div>
+  </div>
+</div>
+<div id="modal-root"></div>
+<div id="ctxmenu" hidden></div>
+<div id="toasts"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

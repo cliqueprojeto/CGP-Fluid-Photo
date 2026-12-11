@@ -1,0 +1,317 @@
+// Remoções locais e utilitários de máscara. Máscara = Uint8Array w*h (0–255),
+// 255 = selecionado. Tudo puro, testável fora da janela.
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+export function newMask(w, h) { return new Uint8Array(w * h); }
+
+export function maskBounds(mask, w, h, thr = 8) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      if (mask[row + x] > thr) {
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+export function maskArea(mask, thr = 127) {
+  let n = 0;
+  for (let i = 0; i < mask.length; i++) if (mask[i] > thr) n++;
+  return n;
+}
+
+function blurMask(mask, w, h, r) {
+  if (r < 1) return mask.slice();
+  const src = Float32Array.from(mask), tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  const pass = (a, b) => {
+    const inv = 1 / (2 * r + 1);
+    for (let y = 0; y < h; y++) {
+      const row = y * w; let acc = 0;
+      for (let x = -r; x <= r; x++) acc += a[row + clamp(x, 0, w - 1)];
+      for (let x = 0; x < w; x++) { tmp[row + x] = acc * inv; acc += a[row + Math.min(w - 1, x + r + 1)] - a[row + Math.max(0, x - r)]; }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += tmp[clamp(y, 0, h - 1) * w + x];
+      for (let y = 0; y < h; y++) { b[y * w + x] = acc * inv; acc += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x]; }
+    }
+  };
+  pass(src, out); pass(out, src);
+  return Uint8Array.from(src, (v) => clamp(Math.round(v), 0, 255));
+}
+
+export function featherMask(mask, w, h, radius) { return blurMask(mask, w, h, Math.round(radius)); }
+
+// Expande (r>0) ou contrai (r<0) a máscara.
+export function growMask(mask, w, h, r) {
+  if (!r) return mask.slice();
+  const b = blurMask(mask.map((v) => (v > 127 ? 255 : 0)), w, h, Math.abs(Math.round(r)));
+  return r > 0 ? b.map((v) => (v > 8 ? 255 : 0)) : b.map((v) => (v > 247 ? 255 : 0));
+}
+
+export function invertMask(mask) { return mask.map((v) => 255 - v); }
+
+export function unionMask(a, b) { const o = a.slice(); for (let i = 0; i < o.length; i++) o[i] = Math.max(a[i], b[i]); return o; }
+export function subtractMask(a, b) { const o = a.slice(); for (let i = 0; i < o.length; i++) o[i] = Math.max(0, a[i] - b[i]); return o; }
+
+// Pinta um círculo suave na máscara (pincel).
+export function paintMask(mask, w, h, x, y, radius, hardness = 0.8, value = 255) {
+  const r = Math.max(1, radius);
+  const x0 = Math.max(0, Math.floor(x - r)), x1 = Math.min(w - 1, Math.ceil(x + r));
+  const y0 = Math.max(0, Math.floor(y - r)), y1 = Math.min(h - 1, Math.ceil(y + r));
+  const inner = r * hardness;
+  for (let yy = y0; yy <= y1; yy++) {
+    for (let xx = x0; xx <= x1; xx++) {
+      const d = Math.hypot(xx - x, yy - y);
+      if (d > r) continue;
+      const k = d <= inner ? 1 : 1 - (d - inner) / Math.max(0.001, r - inner);
+      const i = yy * w + xx;
+      if (value > 0) mask[i] = Math.max(mask[i], Math.round(value * k));
+      else mask[i] = Math.min(mask[i], Math.round(255 * (1 - k)));
+    }
+  }
+}
+
+// ---------- assinaturas e documentos ----------
+// Estima o papel pela luminância dominante e converte a tinta em opacidade:
+// preserva os traços finos e o antisserrilhado, sem halo branco.
+export function signatureCutout(img, { threshold = 50, smooth = 35, ink = 'original', inkColor = '#1a1a1a', boost = 30 } = {}) {
+  const { width: w, height: h, data } = img;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < data.length; i += 4) hist[Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])]++;
+  // Papel: o pico mais claro do histograma.
+  let paper = 255, best = 0;
+  for (let v = 255; v >= 100; v--) { const s = hist[v] + (hist[v - 1] || 0) + (hist[v + 1] || 0); if (s > best) { best = s; paper = v; } }
+  const hi = paper - (threshold / 100) * 40 - 4;
+  const lo = Math.max(0, hi - 18 - (smooth / 100) * 120);
+  const out = new Uint8ClampedArray(data.length);
+  const custom = ink !== 'original' ? hexRgb(ink === 'black' ? '#111111' : ink === 'blue' ? '#0b3d91' : inkColor) : null;
+  const gain = 1 + boost / 100;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    let a = l >= hi ? 0 : l <= lo ? 1 : (hi - l) / (hi - lo);
+    a = clamp(a * gain, 0, 1) * (data[i + 3] / 255);
+    if (custom) { out[i] = custom[0]; out[i + 1] = custom[1]; out[i + 2] = custom[2]; }
+    else {
+      // Remove o branco do papel misturado à tinta (desmultiplicação pelo papel).
+      const k = a > 0.02 ? 1 / a : 1;
+      out[i] = clamp(paper - (paper - r) * k, 0, 255);
+      out[i + 1] = clamp(paper - (paper - g) * k, 0, 255);
+      out[i + 2] = clamp(paper - (paper - b) * k, 0, 255);
+    }
+    out[i + 3] = Math.round(a * 255);
+  }
+  return { width: w, height: h, data: out };
+}
+
+export function hexRgb(hex) {
+  const n = parseInt(hex.replace('#', ''), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// ---------- seleção por cor ----------
+function colorDist(d, i, r, g, b) {
+  const dr = d[i] - r, dg = d[i + 1] - g, db = d[i + 2] - b;
+  return Math.sqrt(0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db);
+}
+
+// Varinha mágica: preenchimento contíguo a partir de um ponto.
+export function magicWand(img, sx, sy, tolerance = 32, contiguous = true) {
+  const { width: w, height: h, data } = img;
+  const mask = new Uint8Array(w * h);
+  sx = clamp(Math.round(sx), 0, w - 1); sy = clamp(Math.round(sy), 0, h - 1);
+  const si = (sy * w + sx) * 4;
+  const r = data[si], g = data[si + 1], b = data[si + 2];
+  const tol = tolerance * 1.6;
+  if (!contiguous) {
+    for (let p = 0; p < w * h; p++) { const d = colorDist(data, p * 4, r, g, b); if (d <= tol) mask[p] = d > tol * 0.7 ? Math.round(255 * (tol - d) / (tol * 0.3)) : 255; }
+    return mask;
+  }
+  const stack = new Int32Array(w * h);
+  let sp = 0;
+  stack[sp++] = sy * w + sx;
+  mask[sy * w + sx] = 255;
+  while (sp) {
+    const p = stack[--sp];
+    const x = p % w, y = (p / w) | 0;
+    const nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
+    for (const q of nb) {
+      if (q < 0 || mask[q]) continue;
+      if (colorDist(data, q * 4, r, g, b) <= tol) { mask[q] = 255; stack[sp++] = q; }
+    }
+  }
+  return mask;
+}
+
+// Fundo liso: preenche a partir das bordas com as cores dominantes da borda.
+export function borderBackgroundMask(img, tolerance = 28) {
+  const { width: w, height: h, data } = img;
+  const mask = new Uint8Array(w * h);
+  const stack = [];
+  const tol = tolerance * 1.6;
+  const seeds = [];
+  const push = (x, y) => seeds.push(y * w + x);
+  for (let x = 0; x < w; x += Math.max(1, (w / 64) | 0)) { push(x, 0); push(x, h - 1); }
+  for (let y = 0; y < h; y += Math.max(1, (h / 64) | 0)) { push(0, y); push(w - 1, y); }
+  for (const s of seeds) {
+    if (mask[s]) continue;
+    const r = data[s * 4], g = data[s * 4 + 1], b = data[s * 4 + 2];
+    stack.push(s); mask[s] = 255;
+    while (stack.length) {
+      const p = stack.pop();
+      const x = p % w, y = (p / w) | 0;
+      const pr = data[p * 4], pg = data[p * 4 + 1], pb = data[p * 4 + 2];
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+        if (q < 0 || mask[q]) continue;
+        // Compara com a semente e com o vizinho: segue gradientes suaves do fundo.
+        if (colorDist(data, q * 4, r, g, b) <= tol * 1.4 && colorDist(data, q * 4, pr, pg, pb) <= tol * 0.35) { mask[q] = 255; stack.push(q); }
+      }
+    }
+  }
+  return mask;
+}
+
+// Aplica a máscara como transparência. keep=true mantém o selecionado.
+export function applyAlphaMask(img, mask, keep = true) {
+  const out = new Uint8ClampedArray(img.data);
+  for (let p = 0, i = 3; p < mask.length; p++, i += 4) {
+    const m = keep ? mask[p] : 255 - mask[p];
+    out[i] = Math.round((out[i] * m) / 255);
+  }
+  return { width: img.width, height: img.height, data: out };
+}
+
+// Limpa a franja de cor do fundo nas bordas semitransparentes (descontaminação).
+export function decontaminate(img, radius = 3) {
+  const { width: w, height: h, data } = img;
+  const out = new Uint8ClampedArray(data);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const a = data[i + 3];
+      if (a === 0 || a === 255) continue;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const yy = y + dy; if (yy < 0 || yy >= h) continue;
+        for (let dx = -radius; dx <= radius; dx++) {
+          const xx = x + dx; if (xx < 0 || xx >= w) continue;
+          const j = (yy * w + xx) * 4;
+          if (data[j + 3] > 240) { r += data[j]; g += data[j + 1]; b += data[j + 2]; n++; }
+        }
+      }
+      if (n) { const k = a / 255; out[i] = data[i] * k + (r / n) * (1 - k); out[i + 1] = data[i + 1] * k + (g / n) * (1 - k); out[i + 2] = data[i + 2] * k + (b / n) * (1 - k); }
+    }
+  }
+  return { width: w, height: h, data: out };
+}
+
+// ---------- preenchimento local (sem modelo) ----------
+// Pirâmide "push-pull": preenche o buraco com as cores do entorno, depois
+// suaviza por difusão e devolve um pouco de textura medida na vizinhança.
+export function inpaintFast(img, mask) {
+  const { width: w, height: h } = img;
+  const hard = mask.map((v) => (v > 20 ? 1 : 0));
+  const levels = [];
+  let cw = w, chh = h;
+  let col = new Float32Array(w * h * 3), wt = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++) {
+    if (!hard[p]) { col[p * 3] = img.data[p * 4]; col[p * 3 + 1] = img.data[p * 4 + 1]; col[p * 3 + 2] = img.data[p * 4 + 2]; wt[p] = 1; }
+  }
+  levels.push({ w: cw, h: chh, col, wt });
+  while (cw > 1 || chh > 1) {
+    const nw = Math.max(1, cw >> 1), nh = Math.max(1, chh >> 1);
+    const nc = new Float32Array(nw * nh * 3), nwt = new Float32Array(nw * nh);
+    for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++) {
+      const p = y * cw + x, q = Math.min(nh - 1, y >> 1) * nw + Math.min(nw - 1, x >> 1);
+      const k = wt[p];
+      if (!k) continue;
+      nc[q * 3] += col[p * 3] * k; nc[q * 3 + 1] += col[p * 3 + 1] * k; nc[q * 3 + 2] += col[p * 3 + 2] * k; nwt[q] += k;
+    }
+    for (let q = 0; q < nw * nh; q++) if (nwt[q]) { nc[q * 3] /= nwt[q]; nc[q * 3 + 1] /= nwt[q]; nc[q * 3 + 2] /= nwt[q]; nwt[q] = Math.min(1, nwt[q]); }
+    cw = nw; chh = nh; col = nc; wt = nwt;
+    levels.push({ w: cw, h: chh, col, wt });
+    if (levels.length > 16) break;
+  }
+  for (let l = levels.length - 2; l >= 0; l--) {
+    const L = levels[l], U = levels[l + 1];
+    for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+      const p = y * L.w + x;
+      if (L.wt[p] >= 1) continue;
+      // Interpolação bilinear do nível acima.
+      const fx = Math.min(U.w - 1, (x + 0.5) / 2 - 0.5), fy = Math.min(U.h - 1, (y + 0.5) / 2 - 0.5);
+      const x0 = clamp(Math.floor(fx), 0, U.w - 1), y0 = clamp(Math.floor(fy), 0, U.h - 1);
+      const x1 = Math.min(U.w - 1, x0 + 1), y1 = Math.min(U.h - 1, y0 + 1);
+      const tx = clamp(fx - x0, 0, 1), ty = clamp(fy - y0, 0, 1);
+      const k = L.wt[p];
+      for (let c = 0; c < 3; c++) {
+        const v = (U.col[(y0 * U.w + x0) * 3 + c] * (1 - tx) + U.col[(y0 * U.w + x1) * 3 + c] * tx) * (1 - ty) +
+          (U.col[(y1 * U.w + x0) * 3 + c] * (1 - tx) + U.col[(y1 * U.w + x1) * 3 + c] * tx) * ty;
+        L.col[p * 3 + c] = L.col[p * 3 + c] * k + v * (1 - k);
+      }
+      L.wt[p] = 1;
+    }
+  }
+  const base = levels[0].col;
+  // Difusão dentro do buraco para suavizar costuras.
+  const bb = maskBounds(mask, w, h, 20);
+  if (bb) {
+    const x0 = Math.max(1, bb.x - 2), x1 = Math.min(w - 2, bb.x + bb.w + 2), y0 = Math.max(1, bb.y - 2), y1 = Math.min(h - 2, bb.y + bb.h + 2);
+    for (let it = 0; it < 30; it++) {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const p = y * w + x;
+        if (!hard[p]) continue;
+        for (let c = 0; c < 3; c++) base[p * 3 + c] = (base[(p - 1) * 3 + c] + base[(p + 1) * 3 + c] + base[(p - w) * 3 + c] + base[(p + w) * 3 + c]) / 4;
+      }
+    }
+  }
+  // Ruído com o desvio padrão do anel ao redor, para não ficar "liso demais".
+  let sd = 0;
+  if (bb) {
+    let s = 0, s2 = 0, n = 0;
+    const ring = growMask(mask, w, h, 6);
+    for (let p = 0; p < w * h; p++) if (ring[p] && !hard[p]) { const l = 0.299 * img.data[p * 4] + 0.587 * img.data[p * 4 + 1] + 0.114 * img.data[p * 4 + 2]; s += l; s2 += l * l; n++; }
+    if (n) sd = Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2));
+  }
+  let seed = 99;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
+  const out = new Uint8ClampedArray(img.data);
+  for (let p = 0; p < w * h; p++) {
+    const m = mask[p] / 255;
+    if (!m) continue;
+    const n = rnd() * Math.min(18, sd) * 0.6;
+    for (let c = 0; c < 3; c++) out[p * 4 + c] = img.data[p * 4 + c] * (1 - m) + (base[p * 3 + c] + n) * m;
+    out[p * 4 + 3] = Math.max(img.data[p * 4 + 3], 255 * m);
+  }
+  return { width: w, height: h, data: out };
+}
+
+// Junta um resultado externo (IA) só dentro da máscara suavizada: fora dela a
+// imagem continua idêntica, pixel a pixel.
+export function compositeInMask(orig, edited, mask, feather = 4) {
+  const soft = featherMask(growMask(mask, orig.width, orig.height, Math.max(2, feather)), orig.width, orig.height, feather);
+  const out = new Uint8ClampedArray(orig.data);
+  for (let p = 0; p < soft.length; p++) {
+    const m = soft[p] / 255;
+    if (!m) continue;
+    const i = p * 4;
+    for (let c = 0; c < 4; c++) out[i + c] = orig.data[i + c] * (1 - m) + edited.data[i + c] * m;
+  }
+  return { width: orig.width, height: orig.height, data: out };
+}
+
+// Remove bordas totalmente transparentes.
+export function trimTransparent(img, pad = 0) {
+  const { width: w, height: h, data } = img;
+  const a = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) a[p] = data[p * 4 + 3];
+  const b = maskBounds(a, w, h, 4);
+  if (!b) return null;
+  const x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad);
+  return { x, y, w: Math.min(w - x, b.w + pad * 2), h: Math.min(h - y, b.h + pad * 2) };
+}

@@ -1,0 +1,222 @@
+// Utilitários de interface: DOM, avisos, janelas modais, menu de contexto,
+// indicador de trabalho em andamento.
+import { icon } from './icons.js';
+import { t } from './i18n.js';
+
+export const $ = (s, el = document) => el.querySelector(s);
+export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+// replaceChildren/append/prepend transformam null em texto "null"; a interface
+// monta listas com itens opcionais, então os vazios são ignorados em todo o app.
+for (const name of ['replaceChildren', 'append', 'prepend']) {
+  const orig = Element.prototype[name];
+  Element.prototype[name] = function (...nodes) { return orig.apply(this, nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false)); };
+}
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+export function iconEl(name, size = 18) {
+  const s = document.createElement('span');
+  s.className = 'icw';
+  s.innerHTML = icon(name, size);
+  return s;
+}
+
+export function btn(label, iconName, onClick, cls = '', title = '') {
+  return h('button', { class: `btn ${cls}`, onclick: onClick, title: title || (iconName && !label ? '' : undefined), 'aria-label': title || label || undefined, type: 'button' },
+    iconName ? iconEl(iconName, 16) : null, label ? h('span', {}, label) : null);
+}
+
+export function iconBtn(iconName, title, onClick, cls = '') {
+  const b = h('button', { class: `ibtn ${cls}`, onclick: onClick, title, 'aria-label': title, type: 'button' }, iconEl(iconName, 17));
+  return b;
+}
+
+// ---------- avisos ----------
+export function toast(msg, kind = 'info', ms = 3200) {
+  const root = $('#toasts');
+  const el = h('div', { class: `toast ${kind}`, role: 'status' }, iconEl(kind === 'error' ? 'alert' : kind === 'ok' ? 'checkCircle' : 'info', 16), h('span', {}, msg));
+  root.append(el);
+  requestAnimationFrame(() => el.classList.add('in'));
+  setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 260); }, ms);
+}
+
+// ---------- modais ----------
+const stack = [];
+export function modal({ title, kicker, body, wide = false, cls = '', onClose, footer }) {
+  const root = $('#modal-root');
+  const close = () => {
+    const i = stack.indexOf(api);
+    if (i >= 0) stack.splice(i, 1);
+    wrap.classList.remove('in');
+    setTimeout(() => wrap.remove(), 180);
+    document.removeEventListener('keydown', onKey, true);
+    onClose?.();
+  };
+  const onKey = (e) => { if (e.key === 'Escape' && stack[stack.length - 1] === api) { e.stopPropagation(); e.preventDefault(); close(); } };
+  const card = h('div', { class: `modal ${wide ? 'wide' : ''} ${cls}`, role: 'dialog', 'aria-modal': 'true' },
+    h('header', { class: 'modal-head' },
+      h('div', {}, kicker ? h('div', { class: 'kicker' }, kicker) : null, title ? h('h2', {}, title) : null),
+      iconBtn('x', t('close'), close, 'modal-x')),
+    h('div', { class: 'modal-body' }, body),
+    footer ? h('footer', { class: 'modal-foot' }, footer) : null);
+  const wrap = h('div', { class: 'modal-wrap', onmousedown: (e) => { if (e.target === wrap) close(); } }, card);
+  root.append(wrap);
+  requestAnimationFrame(() => wrap.classList.add('in'));
+  document.addEventListener('keydown', onKey, true);
+  const api = { close, el: card, wrap };
+  stack.push(api);
+  setTimeout(() => card.querySelector('[autofocus]')?.focus(), 30);
+  return api;
+}
+export const modalOpen = () => stack.length > 0;
+
+export function confirmDialog(title, text, okLabel, danger = false) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+    const m = modal({
+      title, body: h('p', { class: 'muted' }, text), cls: 'small',
+      // Dispensar (Esc, fora da janela) responde "não": nada se perde.
+      onClose: () => { if (!done) { done = true; resolve(false); } },
+      footer: [btn(t('cancel'), null, () => finish(false), 'ghost'), btn(okLabel, null, () => finish(true), danger ? 'danger' : 'primary')],
+    });
+  });
+}
+
+export function choiceDialog(title, text, choices) {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal({
+      title, body: h('p', { class: 'muted' }, text), cls: 'small',
+      onClose: () => { if (!done) { done = true; resolve(null); } },
+      footer: choices.map((c) => btn(c.label, null, () => { done = true; m.close(); resolve(c.value); }, c.cls || 'ghost')),
+    });
+  });
+}
+
+// ---------- menu de contexto ----------
+export function contextMenu(x, y, items) {
+  const root = $('#ctxmenu');
+  root.innerHTML = '';
+  const menu = h('div', { class: 'ctx' }, items.filter(Boolean).map((it) => it === '-' ? h('div', { class: 'ctx-sep' }) :
+    h('button', { class: `ctx-item ${it.danger ? 'danger' : ''}`, disabled: it.disabled, onclick: () => { hide(); it.action(); } },
+      iconEl(it.icon || 'chevronRight', 15), h('span', {}, it.label), it.kbd ? h('kbd', {}, it.kbd) : null)));
+  root.append(menu);
+  root.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+  const hide = () => { root.hidden = true; root.innerHTML = ''; document.removeEventListener('mousedown', out, true); };
+  const out = (e) => { if (!menu.contains(e.target)) hide(); };
+  setTimeout(() => document.addEventListener('mousedown', out, true), 0);
+  return hide;
+}
+
+// ---------- trabalho em andamento ----------
+let busyDepth = 0;
+export function busy(msg, sub = '') {
+  busyDepth++;
+  const el = $('#busy');
+  el.hidden = false;
+  $('#busy-msg').textContent = msg;
+  $('#busy-sub').textContent = sub;
+  $('#busy-bar').style.width = '0%';
+  $('#busy-bar').parentElement.classList.add('indeterminate');
+  return {
+    update(m, s) { if (m) $('#busy-msg').textContent = m; if (s !== undefined) $('#busy-sub').textContent = s; },
+    progress(frac, s) {
+      const bar = $('#busy-bar');
+      bar.parentElement.classList.toggle('indeterminate', frac === null);
+      if (frac !== null) bar.style.width = `${Math.round(frac * 100)}%`;
+      if (s !== undefined) $('#busy-sub').textContent = s;
+    },
+    done() { busyDepth = Math.max(0, busyDepth - 1); if (!busyDepth) el.hidden = true; },
+  };
+}
+
+export function fmtBytes(n) {
+  if (!n) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / 1024 ** i).toLocaleString(undefined, { maximumFractionDigits: i ? 1 : 0 })} ${u[i]}`;
+}
+
+export function slider({ label, min, max, step = 1, value, onInput, onChange, format, reset = 0 }) {
+  const val = h('output', { class: 'sl-val' }, format ? format(value) : value);
+  const input = h('input', { type: 'range', min, max, step, value });
+  const fill = () => {
+    const p = ((input.value - min) / (max - min)) * 100;
+    const z = ((Math.min(Math.max(reset, min), max) - min) / (max - min)) * 100;
+    input.style.setProperty('--a', `${Math.min(p, z)}%`);
+    input.style.setProperty('--b', `${Math.max(p, z)}%`);
+  };
+  input.addEventListener('input', () => { val.textContent = format ? format(+input.value) : input.value; fill(); onInput?.(+input.value); });
+  input.addEventListener('change', () => onChange?.(+input.value));
+  const row = h('label', { class: 'slider', ondblclick: () => { input.value = reset; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change')); } },
+    h('div', { class: 'sl-top' }, h('span', {}, label), val), input);
+  fill();
+  row.set = (v) => { input.value = v; val.textContent = format ? format(v) : v; fill(); };
+  row.input = input;
+  return row;
+}
+
+export function segmented(options, value, onChange, cls = '') {
+  const el = h('div', { class: `seg ${cls}`, role: 'tablist' });
+  const render = (v) => {
+    el.innerHTML = '';
+    for (const o of options) {
+      el.append(h('button', { class: `seg-btn ${o.value === v ? 'on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(o.value === v), title: o.title || '', onclick: () => { render(o.value); onChange(o.value); } },
+        o.icon ? iconEl(o.icon, 15) : null, o.label ? h('span', {}, o.label) : null));
+    }
+  };
+  render(value);
+  el.set = render;
+  return el;
+}
+
+export function select(options, value, onChange, cls = '') {
+  const s = h('select', { class: `sel ${cls}`, onchange: (e) => onChange(e.target.value) }, options.map((o) => h('option', { value: o.value, selected: o.value === value }, o.label)));
+  return s;
+}
+
+export function toggle(label, value, onChange, hint = '') {
+  const input = h('input', { type: 'checkbox', checked: value, onchange: (e) => onChange(e.target.checked) });
+  return h('label', { class: 'toggle' }, input, h('span', { class: 'tg-track' }, h('span', { class: 'tg-dot' })), h('span', { class: 'tg-label' }, label, hint ? h('small', {}, hint) : null));
+}
+
+export function colorRow(colors, value, onPick, allowCustom = true) {
+  const row = h('div', { class: 'swatches' });
+  const render = (v) => {
+    row.innerHTML = '';
+    for (const c of colors) row.append(h('button', { class: `sw ${c === v ? 'on' : ''}`, style: { '--c': c }, title: c, type: 'button', onclick: () => { render(c); onPick(c); } }));
+    if (allowCustom) {
+      const inp = h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(v) ? v : '#ff3b30', oninput: (e) => onPick(e.target.value), onchange: (e) => render(e.target.value) });
+      row.append(h('label', { class: `sw custom ${colors.includes(v) ? '' : 'on'}`, title: t('custom_color'), style: { '--c': colors.includes(v) ? 'transparent' : v } }, inp, iconEl('pipette', 13)));
+    }
+  };
+  render(value);
+  row.set = render;
+  return row;
+}
+
+export function field(label, input, hint) {
+  return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input, hint ? h('small', { class: 'hint' }, hint) : null);
+}

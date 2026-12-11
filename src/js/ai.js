@@ -1,0 +1,398 @@
+// IA na nuvem: vários provedores, teste das chaves com escolha automática do
+// melhor modelo, detecção de objetos, preenchimento (remoção) e o agente que
+// opera o app por ferramentas. As chaves ficam no processo principal.
+
+export const PROVIDERS = [
+  { id: 'gemini', name: 'Google Gemini', kind: 'gemini', keyUrl: 'https://aistudio.google.com/apikey', vision: true, edit: true },
+  { id: 'openai', name: 'OpenAI', kind: 'openai', keyUrl: 'https://platform.openai.com/api-keys', vision: true, edit: true },
+  { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys', vision: true },
+  { id: 'openrouter', name: 'OpenRouter', kind: 'openai', keyUrl: 'https://openrouter.ai/keys', vision: true },
+  { id: 'xai', name: 'xAI Grok', kind: 'openai', keyUrl: 'https://console.x.ai', vision: true },
+  { id: 'mistral', name: 'Mistral', kind: 'openai', keyUrl: 'https://console.mistral.ai/api-keys', vision: true },
+  { id: 'groq', name: 'Groq', kind: 'openai', keyUrl: 'https://console.groq.com/keys', vision: true },
+  { id: 'ollama', name: 'Ollama (local)', kind: 'openai', keyUrl: 'https://ollama.com/library', vision: true, local: true },
+  { id: 'removebg', name: 'remove.bg', kind: 'removebg', keyUrl: 'https://www.remove.bg/api', special: true },
+  { id: 'photoroom', name: 'Photoroom', kind: 'photoroom', keyUrl: 'https://www.photoroom.com/api', special: true },
+];
+
+const req = (r) => window.prisma.ai.request(r);
+
+function errText(r) {
+  if (r.error) return r.error;
+  const j = r.json;
+  return (j && (j.error?.message || j.error?.type || j.message || (typeof j.error === 'string' ? j.error : ''))) || r.text || `HTTP ${r.status}`;
+}
+
+// ---------- modelos ----------
+export async function listModels(pid) {
+  let r;
+  if (pid === 'gemini') r = await req({ provider: pid, path: '/models?pageSize=1000' });
+  else if (pid === 'ollama') r = await req({ provider: pid, path: '/api/tags' });
+  else if (pid === 'removebg') r = await req({ provider: pid, path: '/account' });
+  else if (pid === 'photoroom') r = await req({ provider: pid, url: 'https://image-api.photoroom.com/v1/account' });
+  else r = await req({ provider: pid, path: '/models' });
+  if (!r.ok) throw new Error(errText(r));
+  const j = r.json || {};
+  if (pid === 'removebg' || pid === 'photoroom') return [];
+  if (pid === 'gemini') return (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => ({ id: m.name.replace(/^models\//, ''), label: m.displayName }));
+  if (pid === 'ollama') return (j.models || []).map((m) => ({ id: m.name, vision: /llava|vision|vl|gemma3|qwen2\.5vl|minicpm|llama3\.2-vision|moondream|bakllava|granite.*vision|mistral-small3/.test(m.name) }));
+  return (j.data || []).map((m) => ({ id: m.id, vision: m.architecture?.input_modalities ? m.architecture.input_modalities.includes('image') : undefined, tools: m.supported_parameters ? m.supported_parameters.includes('tools') : undefined }));
+}
+
+const EXCLUDE = /embed|tts|whisper|audio|realtime|transcri|moderation|dall-e|imagen|veo|search|davinci|babbage|instruct|aqa|guard|rerank|ocr|live|native|learnlm|codestral|computer|sora|deep-research|robotics|lyria|-image|image-/i;
+
+function version(id) {
+  const m = id.match(/(\d+(?:[.-]\d+)?)/g);
+  if (!m) return 0;
+  // "claude-opus-4-5" → 4.5; "gpt-5.1" → 5.1; descarta datas (20250514).
+  const nums = m.map((s) => s.replace('-', '.')).map(Number).filter((n) => n < 100);
+  return nums.length ? Math.max(...nums) : 0;
+}
+
+function tier(id, pref) {
+  const s = id.toLowerCase();
+  const q = /opus|ultra|(^|-)pro(-|$)|large|grok-4(?!.*fast)|gpt-5(?!.*(mini|nano))|o3(?!-mini)/.test(s) ? 3 : /sonnet|medium|gpt-4\.1(?!-mini|-nano)|gpt-4o(?!-mini)|maverick|pixtral-large/.test(s) ? 2 : /flash(?!-lite)|haiku|mini|small|scout|fast/.test(s) ? 1 : /nano|lite|tiny/.test(s) ? 0 : 1.5;
+  if (pref === 'speed') return 3 - q;
+  if (pref === 'balanced') return q === 2 ? 3 : q === 1 ? 2.5 : q === 3 ? 2 : 1;
+  return q;
+}
+
+function visionLikely(pid, m) {
+  if (m.vision !== undefined) return m.vision;
+  const s = m.id.toLowerCase();
+  if (pid === 'gemini' || pid === 'anthropic') return true;
+  if (pid === 'openai') return /gpt-4o|gpt-4\.1|gpt-5|o3|o4/.test(s);
+  if (pid === 'xai') return /grok-4|vision/.test(s);
+  if (pid === 'mistral') return /pixtral|medium|large-2|small-3|mistral-small-latest|mistral-medium/.test(s);
+  if (pid === 'groq') return /llama-4|vision/.test(s);
+  return false;
+}
+
+export function rankModels(pid, models, pref = 'quality') {
+  return models
+    .filter((m) => !EXCLUDE.test(m.id) && visionLikely(pid, m) && m.tools !== false)
+    .map((m) => {
+      let score = version(m.id) * 10 + tier(m.id, pref) * 6;
+      if (/preview|exp|beta/i.test(m.id)) score -= 2;
+      if (/latest$/.test(m.id)) score += 1;
+      if (/\d{8}|\d{4}-\d{2}-\d{2}/.test(m.id)) score -= 0.5;
+      if (/:free$/.test(m.id)) score -= 8;
+      return { ...m, score };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+export function editModels(pid, models) {
+  if (pid === 'gemini') return models.filter((m) => /image/i.test(m.id) && !/imagen/i.test(m.id) && /flash|pro/i.test(m.id)).sort((a, b) => version(b.id) - version(a.id) || (/pro/.test(b.id) ? 1 : -1));
+  if (pid === 'openai') return models.filter((m) => /^gpt-image/i.test(m.id)).sort((a, b) => version(b.id) - version(a.id));
+  return [];
+}
+
+// Imagem de teste 32×32 (metade vermelha, metade azul): confirma visão e ferramentas.
+function testImage() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const x = c.getContext('2d');
+  x.fillStyle = '#e11d48'; x.fillRect(0, 0, 16, 32);
+  x.fillStyle = '#2563eb'; x.fillRect(16, 0, 16, 32);
+  return c.toDataURL('image/png');
+}
+
+const TEST_TOOL = [{ name: 'report_colors', description: 'Report the two colors seen in the image.', parameters: { type: 'object', properties: { left: { type: 'string' }, right: { type: 'string' } }, required: ['left', 'right'] } }];
+
+export async function testModel(pid, model) {
+  const t0 = performance.now();
+  try {
+    const res = await chat({ provider: pid, model, system: 'You are a test. Always call the tool.', tools: TEST_TOOL, maxTokens: 300,
+      messages: [{ role: 'user', content: 'Look at the image and call report_colors with the left and right colors.', images: [testImage()] }] });
+    const ms = Math.round(performance.now() - t0);
+    const call = res.toolCalls?.[0];
+    const txt = JSON.stringify(call?.args || res.text || '').toLowerCase();
+    const sawColor = /red|vermelh|rojo|crimson|pink|rosa|magenta/.test(txt) && /blue|azul/.test(txt);
+    return { ok: true, ms, tools: !!call, vision: sawColor, score: (call ? 2 : 0) + (sawColor ? 3 : 0) };
+  } catch (err) {
+    return { ok: false, ms: Math.round(performance.now() - t0), error: String(err.message || err) };
+  }
+}
+
+// Testa a chave, lista modelos, prova os melhores candidatos e recomenda um.
+export async function autoSetup(pid, pref, onStep) {
+  onStep?.('list');
+  const models = await listModels(pid);
+  if (PROVIDERS.find((p) => p.id === pid)?.special) return { ok: true, models: [], best: null, special: true };
+  const ranked = rankModels(pid, models, pref);
+  const candidates = ranked.slice(0, 3);
+  const results = [];
+  for (const m of candidates) {
+    onStep?.('test', m.id);
+    const r = await testModel(pid, m.id);
+    results.push({ id: m.id, rank: m.score, ...r });
+    if (r.ok && r.tools && r.vision && pref !== 'speed') break;
+  }
+  const ok = results.filter((r) => r.ok);
+  ok.sort((a, b) => (b.score - a.score) || (pref === 'speed' ? a.ms - b.ms : b.rank - a.rank));
+  return { ok: true, models: ranked.map((m) => m.id), all: models.map((m) => m.id), tested: results, best: ok[0]?.id || ranked[0]?.id || null, edit: editModels(pid, models).map((m) => m.id) };
+}
+
+// ---------- conversa com ferramentas, três formatos de API ----------
+function splitDataURL(u) {
+  const m = u.match(/^data:([^;]+);base64,(.*)$/);
+  return { mime: m[1], data: m[2] };
+}
+
+export async function chat({ provider, model, system, messages, tools = [], maxTokens = 2048, temperature }) {
+  const p = PROVIDERS.find((x) => x.id === provider);
+  if (!p) throw new Error('provider');
+  if (p.kind === 'anthropic') return chatAnthropic({ model, system, messages, tools, maxTokens, temperature });
+  if (p.kind === 'gemini') return chatGemini({ model, system, messages, tools, maxTokens, temperature });
+  return chatOpenAI({ provider, model, system, messages, tools, maxTokens, temperature });
+}
+
+async function chatOpenAI({ provider, model, system, messages, tools, maxTokens, temperature }) {
+  const msgs = [{ role: 'system', content: system }];
+  // Imagens devolvidas por ferramentas vão numa mensagem de usuário depois de
+  // todas as respostas de ferramenta do mesmo turno (a API exige essa ordem).
+  let pendingImages = [];
+  const flushImages = () => {
+    if (pendingImages.length) msgs.push({ role: 'user', content: [{ type: 'text', text: 'Updated image after the tools:' }, ...pendingImages.map((u) => ({ type: 'image_url', image_url: { url: u } }))] });
+    pendingImages = [];
+  };
+  for (const m of messages) {
+    if (m.role !== 'tool') flushImages();
+    if (m.role === 'user') {
+      msgs.push({ role: 'user', content: m.images?.length ? [{ type: 'text', text: m.content }, ...m.images.map((u) => ({ type: 'image_url', image_url: { url: u } }))] : m.content });
+    } else if (m.role === 'assistant') {
+      const a = { role: 'assistant', content: m.content || null };
+      if (m.toolCalls?.length) a.tool_calls = m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args || {}) } }));
+      msgs.push(a);
+    } else if (m.role === 'tool') {
+      msgs.push({ role: 'tool', tool_call_id: m.toolCallId, content: m.content });
+      if (m.images?.length) pendingImages = m.images;
+    }
+  }
+  flushImages();
+  const body = { model, messages: msgs };
+  if (tools.length) body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+  if (provider === 'openai') body.max_completion_tokens = Math.max(maxTokens, /gpt-5|o\d/.test(model) ? 4096 : maxTokens);
+  else body.max_tokens = maxTokens;
+  if (temperature !== undefined && !/gpt-5|o\d/.test(model)) body.temperature = temperature;
+  const path = provider === 'ollama' ? '/v1/chat/completions' : '/chat/completions';
+  const r = await req({ provider, path, body });
+  if (!r.ok) throw new Error(errText(r));
+  const msg = r.json.choices?.[0]?.message || {};
+  return {
+    text: typeof msg.content === 'string' ? msg.content : Array.isArray(msg.content) ? msg.content.map((c) => c.text || '').join('') : '',
+    toolCalls: (msg.tool_calls || []).map((c) => ({ id: c.id, name: c.function.name, args: safeJSON(c.function.arguments) })),
+  };
+}
+
+async function chatAnthropic({ model, system, messages, tools, maxTokens, temperature }) {
+  const msgs = [];
+  const push = (role, blocks) => {
+    const last = msgs[msgs.length - 1];
+    if (last && last.role === role) last.content.push(...blocks); else msgs.push({ role, content: blocks });
+  };
+  for (const m of messages) {
+    if (m.role === 'user') push('user', [...(m.images || []).map((u) => { const { mime, data } = splitDataURL(u); return { type: 'image', source: { type: 'base64', media_type: mime, data } }; }), { type: 'text', text: m.content }]);
+    else if (m.role === 'assistant') push('assistant', m.raw || [...(m.content ? [{ type: 'text', text: m.content }] : []), ...(m.toolCalls || []).map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.args || {} }))]);
+    else if (m.role === 'tool') push('user', [{ type: 'tool_result', tool_use_id: m.toolCallId, content: [{ type: 'text', text: m.content }, ...(m.images || []).map((u) => { const { mime, data } = splitDataURL(u); return { type: 'image', source: { type: 'base64', media_type: mime, data } }; })] }]);
+  }
+  const body = { model, system, max_tokens: maxTokens, messages: msgs };
+  if (tools.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+  if (temperature !== undefined) body.temperature = temperature;
+  const r = await req({ provider: 'anthropic', path: '/messages', body });
+  if (!r.ok) throw new Error(errText(r));
+  const content = r.json.content || [];
+  return {
+    text: content.filter((b) => b.type === 'text').map((b) => b.text).join(''),
+    toolCalls: content.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input })),
+    raw: content,
+  };
+}
+
+function geminiSchema(s) {
+  // A API do Gemini aceita um subconjunto do JSON Schema.
+  if (!s || typeof s !== 'object') return s;
+  const out = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (k === 'additionalProperties' || k === '$schema' || k === 'default') continue;
+    if (k === 'properties') out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, geminiSchema(pv)]));
+    else if (k === 'items') out.items = geminiSchema(v);
+    else out[k] = v;
+  }
+  return out;
+}
+
+async function chatGemini({ model, system, messages, tools, maxTokens, temperature, raw }) {
+  const contents = [];
+  const push = (role, parts) => {
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts.push(...parts); else contents.push({ role, parts });
+  };
+  for (const m of messages) {
+    if (m.role === 'user') push('user', [{ text: m.content }, ...(m.images || []).map((u) => { const { mime, data } = splitDataURL(u); return { inlineData: { mimeType: mime, data } }; })]);
+    else if (m.role === 'assistant') push('model', m.raw || [...(m.content ? [{ text: m.content }] : []), ...(m.toolCalls || []).map((c) => ({ functionCall: { name: c.name, args: c.args || {} } }))]);
+    else if (m.role === 'tool') push('user', [{ functionResponse: { name: m.name, response: { result: m.content } } }, ...(m.images || []).map((u) => { const { mime, data } = splitDataURL(u); return { inlineData: { mimeType: mime, data } }; })]);
+  }
+  const body = { contents, generationConfig: { maxOutputTokens: Math.max(maxTokens, 2048) } };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+  if (temperature !== undefined) body.generationConfig.temperature = temperature;
+  if (tools.length) body.tools = [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) }];
+  if (raw) Object.assign(body.generationConfig, raw);
+  const r = await req({ provider: 'gemini', path: `/models/${model}:generateContent`, body, timeout: 240000 });
+  if (!r.ok) throw new Error(errText(r));
+  const parts = r.json.candidates?.[0]?.content?.parts || [];
+  if (!parts.length && r.json.promptFeedback?.blockReason) throw new Error(`blocked: ${r.json.promptFeedback.blockReason}`);
+  return {
+    text: parts.filter((p) => p.text && !p.thought).map((p) => p.text).join(''),
+    toolCalls: parts.filter((p) => p.functionCall).map((p, i) => ({ id: `g${Date.now()}${i}`, name: p.functionCall.name, args: p.functionCall.args || {} })),
+    images: parts.filter((p) => p.inlineData && /^image\//.test(p.inlineData.mimeType)).map((p) => `data:${p.inlineData.mimeType};base64,${p.inlineData.data}`),
+    raw: parts,
+  };
+}
+
+function safeJSON(s) { try { return typeof s === 'string' ? JSON.parse(s || '{}') : s || {}; } catch { return {}; } }
+
+export function extractJSON(text) {
+  const t = String(text || '').replace(/```(?:json)?/g, '');
+  const a = t.indexOf('['), o = t.indexOf('{');
+  const start = a >= 0 && (o < 0 || a < o) ? a : o;
+  if (start < 0) return null;
+  const end = Math.max(t.lastIndexOf(']'), t.lastIndexOf('}'));
+  try { return JSON.parse(t.slice(start, end + 1)); } catch { return null; }
+}
+
+// ---------- detecção (caixas, e máscaras quando o Gemini as fornece) ----------
+export async function detect({ provider, model, image, query, masks = false }) {
+  const what = query ? `every instance of: ${query}` : 'all distinct, prominent objects, people and elements';
+  const prompt = masks && provider === 'gemini'
+    ? `Give the segmentation masks for ${what}. Output a JSON list where each entry contains the 2D bounding box in the key "box_2d" ([ymin, xmin, ymax, xmax] normalized to 0-1000), the segmentation mask in key "mask", and the text label in the key "label". Use descriptive labels in ${navigator.language || 'en'}. Limit to 25 items.`
+    : `Detect ${what} in the image. Output ONLY a JSON array (max 25 items) of objects with keys "label" (short, in the user's language: ${navigator.language || 'en'}) and "box_2d" as [ymin, xmin, ymax, xmax] with integer coordinates normalized to 0-1000. No other text.`;
+  const res = await chat({ provider, model, system: 'You are a precise visual detector. Coordinates must tightly enclose each object.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 8192, temperature: 0.1 });
+  const arr = extractJSON(res.text);
+  if (!Array.isArray(arr)) throw new Error('no-json');
+  return arr.filter((d) => Array.isArray(d.box_2d || d.box) && (d.box_2d || d.box).length === 4).map((d) => {
+    const [y0, x0, y1, x1] = (d.box_2d || d.box).map(Number);
+    return { label: String(d.label || '?'), box: { x: Math.min(x0, x1) / 1000, y: Math.min(y0, y1) / 1000, w: Math.abs(x1 - x0) / 1000, h: Math.abs(y1 - y0) / 1000 }, mask: typeof d.mask === 'string' ? d.mask : null };
+  });
+}
+
+// ---------- remoção pela nuvem ----------
+export async function removeBgService(pid, pngBytes) {
+  if (pid === 'removebg') {
+    const r = await req({ provider: 'removebg', path: '/removebg', multipart: { image_file: { bytes: pngBytes, type: 'image/png', filename: 'image.png' }, size: 'auto', format: 'png' }, binary: true });
+    if (!r.ok) throw new Error(r.text || `HTTP ${r.status}`);
+    return r.bytes;
+  }
+  const r = await req({ provider: 'photoroom', path: '/segment', multipart: { image_file: { bytes: pngBytes, type: 'image/png', filename: 'image.png' } }, binary: true });
+  if (!r.ok) throw new Error(r.text || `HTTP ${r.status}`);
+  return r.bytes;
+}
+
+// Preenche a área marcada com um modelo de edição de imagem.
+export async function cloudInpaint({ provider, model, imageURL, maskURL, overlayURL, prompt }) {
+  const instruction = prompt || 'Remove the object(s) highlighted in red in the second image from the first image. Fill the area with a natural, seamless continuation of the surrounding background (texture, lighting, perspective, shadows). Do not change anything else. Return only the edited image at the same framing.';
+  if (provider === 'gemini') {
+    const res = await chatGemini({ model, system: '', maxTokens: 8192, messages: [{ role: 'user', content: instruction, images: [imageURL, overlayURL] }], raw: { responseModalities: ['IMAGE', 'TEXT'] } });
+    if (!res.images?.length) throw new Error(res.text || 'no-image');
+    return res.images[0];
+  }
+  if (provider === 'openai') {
+    const b = (u) => Uint8Array.from(atob(u.split(',')[1]), (c) => c.charCodeAt(0));
+    const r = await req({ provider: 'openai', path: '/images/edits', timeout: 300000, multipart: { model, prompt: 'Remove the masked content and fill it naturally with the surrounding background. Keep everything else identical.', image: { bytes: b(imageURL), type: 'image/png', filename: 'image.png' }, mask: { bytes: b(maskURL), type: 'image/png', filename: 'mask.png' }, size: 'auto', quality: 'high', n: '1' } });
+    if (!r.ok) throw new Error(errText(r));
+    const d = r.json.data?.[0];
+    if (d?.b64_json) return `data:image/png;base64,${d.b64_json}`;
+    throw new Error('no-image');
+  }
+  throw new Error('provider-no-edit');
+}
+
+// Edição livre por instrução (ex.: "deixe o céu ao pôr do sol").
+export async function cloudEdit({ provider, model, imageURL, prompt }) {
+  if (provider === 'gemini') {
+    const res = await chatGemini({ model, system: '', maxTokens: 8192, messages: [{ role: 'user', content: `${prompt}\nKeep the same framing and resolution. Return only the edited image.`, images: [imageURL] }], raw: { responseModalities: ['IMAGE', 'TEXT'] } });
+    if (!res.images?.length) throw new Error(res.text || 'no-image');
+    return res.images[0];
+  }
+  if (provider === 'openai') {
+    const b = Uint8Array.from(atob(imageURL.split(',')[1]), (c) => c.charCodeAt(0));
+    const r = await req({ provider: 'openai', path: '/images/edits', timeout: 300000, multipart: { model, prompt, image: { bytes: b, type: 'image/png', filename: 'image.png' }, size: 'auto', quality: 'high' } });
+    if (!r.ok) throw new Error(errText(r));
+    return `data:image/png;base64,${r.json.data[0].b64_json}`;
+  }
+  throw new Error('provider-no-edit');
+}
+
+// ---------- agente ----------
+export const AGENT_TOOLS = [
+  { name: 'get_state', description: 'Get the current app state: open image (size, name), adjustments, filter, objects on the image, open panel, library images, theme and language.', parameters: { type: 'object', properties: {} } },
+  { name: 'set_adjustments', description: 'Set image adjustments. Values from -100 to 100 (hue -180..180; sharpness, blur, grain, fade 0..100). Only include keys to change.', parameters: { type: 'object', properties: { exposure: { type: 'number' }, brightness: { type: 'number' }, contrast: { type: 'number' }, highlights: { type: 'number' }, shadows: { type: 'number' }, whites: { type: 'number' }, blacks: { type: 'number' }, temperature: { type: 'number' }, tint: { type: 'number' }, saturation: { type: 'number' }, vibrance: { type: 'number' }, hue: { type: 'number' }, clarity: { type: 'number' }, sharpness: { type: 'number' }, blur: { type: 'number' }, vignette: { type: 'number' }, grain: { type: 'number' }, fade: { type: 'number' } } } },
+  { name: 'auto_enhance', description: 'Automatically enhance exposure, contrast, white balance and color.', parameters: { type: 'object', properties: {} } },
+  { name: 'apply_filter', description: 'Apply a filter preset. ids: none, vivid, luminous, warm, cool, cinema, teal, golden, pastel, retro, film, drama, fade, arctic, rose, mono, noir, silver, sepia, vintage.', parameters: { type: 'object', properties: { id: { type: 'string' }, strength: { type: 'number', description: '0-100' } }, required: ['id'] } },
+  { name: 'rotate', description: 'Rotate the image by 90 degrees.', parameters: { type: 'object', properties: { direction: { type: 'string', enum: ['cw', 'ccw'] } }, required: ['direction'] } },
+  { name: 'flip', description: 'Mirror the image.', parameters: { type: 'object', properties: { axis: { type: 'string', enum: ['horizontal', 'vertical'] } }, required: ['axis'] } },
+  { name: 'straighten', description: 'Rotate by a precise angle in degrees (-45..45) and crop to remove empty corners.', parameters: { type: 'object', properties: { angle: { type: 'number' } }, required: ['angle'] } },
+  { name: 'crop', description: 'Crop to a rectangle given as fractions of the image (0..1), or to an aspect ratio centered on the subject.', parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, aspect: { type: 'string', description: 'e.g. 1:1, 4:5, 16:9, 9:16' } } } },
+  { name: 'resize', description: 'Resize the image in pixels (keeps aspect if only one side is given).', parameters: { type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' } } } },
+  { name: 'detect_objects', description: 'Detect objects/people in the image. Returns ids, labels and boxes (fractions 0..1) and shows them on screen.', parameters: { type: 'object', properties: { query: { type: 'string', description: 'What to look for, e.g. "people", "trash can", "text". Empty = everything.' } } } },
+  { name: 'remove_objects', description: 'Precisely remove objects from the photo and fill the background (inpainting). Use detection ids, a text query, or boxes (fractions 0..1).', parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'number' } }, query: { type: 'string' }, boxes: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } } } } },
+  { name: 'remove_people', description: 'Remove all people (or the people matched by query) from the photo, filling the background.', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
+  { name: 'remove_background', description: 'Remove the background leaving the subject on transparency (precise). Optionally replace with a color.', parameters: { type: 'object', properties: { subject: { type: 'string', description: 'auto, person, product, object' }, replace_color: { type: 'string', description: 'hex color, optional' } } } },
+  { name: 'remove_signature_background', description: 'Remove the paper background from a scanned signature/stamp/drawing, keeping the ink on transparency.', parameters: { type: 'object', properties: { ink: { type: 'string', enum: ['original', 'black', 'blue'] } } } },
+  { name: 'keep_only', description: 'Cut out only the matched object(s) onto a transparent background.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
+  { name: 'generative_edit', description: 'Free-form generative edit of the whole image from an instruction (requires an image-editing model).', parameters: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] } },
+  { name: 'add_text', description: 'Add text on the image. x,y are the CENTER of the text as fractions (0..1); the text is kept inside the image.', parameters: { type: 'object', properties: { text: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, size: { type: 'number', description: 'font size as fraction of image height, e.g. 0.06' }, color: { type: 'string' }, background: { type: 'string' }, bold: { type: 'boolean' }, font: { type: 'string', enum: ['sans', 'mono', 'serif', 'display', 'hand'] } }, required: ['text'] } },
+  { name: 'add_shape', description: 'Draw a shape: rect, ellipse, arrow, line, highlight (spotlight), blur, pixelate, counter. Coordinates are fractions 0..1.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['rect', 'ellipse', 'arrow', 'line', 'spotlight', 'blur', 'pixelate', 'counter'] }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' }, color: { type: 'string' }, width: { type: 'number' } }, required: ['type', 'x', 'y'] } },
+  { name: 'add_sticker', description: 'Add an emoji sticker or a text badge. Provide emoji (a single emoji character) or badge text.', parameters: { type: 'object', properties: { emoji: { type: 'string' }, badge: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, size: { type: 'number', description: 'fraction of image width' } } } },
+  { name: 'clear_objects', description: 'Remove all drawings, texts and stickers.', parameters: { type: 'object', properties: {} } },
+  { name: 'undo', description: 'Undo the last change.', parameters: { type: 'object', properties: { steps: { type: 'number' } } } },
+  { name: 'redo', description: 'Redo.', parameters: { type: 'object', properties: {} } },
+  { name: 'reset', description: 'Discard all edits and go back to the original image.', parameters: { type: 'object', properties: {} } },
+  { name: 'export_image', description: 'Save/export the edited image. Formats: png, jpg, webp, bmp, tiff, ico, pdf. Transparent PNG keeps transparency.', parameters: { type: 'object', properties: { format: { type: 'string' }, quality: { type: 'number' } } } },
+  { name: 'copy_to_clipboard', description: 'Copy the edited image to the clipboard.', parameters: { type: 'object', properties: {} } },
+  { name: 'open_print', description: 'Open the print dialog with a paper/layout preset.', parameters: { type: 'object', properties: { paper: { type: 'string' }, layout: { type: 'string' } } } },
+  { name: 'navigate', description: 'Open next/previous image of the library, or one by index.', parameters: { type: 'object', properties: { to: { type: 'string', enum: ['next', 'previous'] }, index: { type: 'number' } } } },
+  { name: 'open_panel', description: 'Show a tool panel: adjust, filters, crop, draw, stickers, remove, export, or viewer mode.', parameters: { type: 'object', properties: { panel: { type: 'string', enum: ['adjust', 'filters', 'crop', 'draw', 'stickers', 'remove', 'export', 'viewer'] } }, required: ['panel'] } },
+  { name: 'set_theme', description: 'Change the app theme and/or mode.', parameters: { type: 'object', properties: { theme: { type: 'string', enum: ['omarchy', 'prisma', 'obsidian', 'ocean', 'emerald', 'amethyst', 'amber', 'ruby', 'arctic', 'sakura', 'coffee', 'neon', 'forest', 'graphite'] }, mode: { type: 'string', enum: ['dark', 'light', 'auto'] } } } },
+  { name: 'set_language', description: 'Change the interface language.', parameters: { type: 'object', properties: { language: { type: 'string', enum: ['pt', 'en', 'es'] } }, required: ['language'] } },
+];
+
+export function agentSystem(lang) {
+  const names = { pt: 'Portuguese (Brazil)', en: 'English', es: 'Spanish' };
+  return `You are the built-in assistant of GCP-Prisma, a premium image editor and viewer. You have full control over the app through tools: adjustments, filters, crop/straighten, drawing, text, stickers, precise object/people/background removal, export, print, clipboard, navigation, theme and language.
+Rules:
+- Act, don't just describe: call tools to carry out the request, then confirm briefly.
+- Look at the attached image before editing. Prefer subtle, professional results.
+- For removals, be precise: use detect_objects when unsure which object the user means, then remove_objects with the ids. Never remove things the user didn't ask for.
+- Coordinates are always fractions of the image (0..1).
+- After important edits you'll receive the updated image; verify and fix if needed.
+- Reply in ${names[lang] || 'the user language'}, short and friendly. Never claim an action succeeded if the tool returned an error.`;
+}
+
+// Executa o laço do agente até o modelo parar de pedir ferramentas.
+export async function runAgent({ provider, model, lang, history, userText, getImage, execTool, onEvent, maxSteps = 10, signal }) {
+  const messages = history;
+  messages.push({ role: 'user', content: userText, images: getImage() ? [getImage().dataURL] : [] });
+  for (let step = 0; step < maxSteps; step++) {
+    if (signal?.aborted) throw new Error('aborted');
+    const res = await chat({ provider, model, system: agentSystem(lang), messages, tools: AGENT_TOOLS, maxTokens: 4096 });
+    messages.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls, raw: provider === 'gemini' || provider === 'anthropic' ? res.raw : undefined });
+    if (res.text) onEvent?.({ type: 'text', text: res.text });
+    if (!res.toolCalls?.length) return res.text;
+    for (const call of res.toolCalls) {
+      onEvent?.({ type: 'tool', name: call.name, args: call.args });
+      let out, images;
+      try {
+        const r = await execTool(call.name, call.args || {});
+        out = typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true });
+        if (['remove_objects', 'remove_people', 'remove_background', 'generative_edit', 'crop', 'straighten', 'keep_only', 'remove_signature_background'].includes(call.name) && getImage()) images = [getImage(640).dataURL];
+      } catch (err) {
+        out = JSON.stringify({ error: String(err.message || err) });
+        onEvent?.({ type: 'tool-error', name: call.name, error: String(err.message || err) });
+      }
+      messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: out, images });
+    }
+  }
+  return '';
+}
