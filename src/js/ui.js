@@ -54,7 +54,7 @@ export function iconBtn(iconName, title, onClick, cls = '') {
 // ---------- avisos ----------
 export function toast(msg, kind = 'info', ms = 3200, actions = []) {
   const root = $('#toasts');
-  const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, iconEl(kind === 'error' ? 'alert' : kind === 'ok' ? 'checkCircle' : 'info', 16), h('span', { class: 'toast-msg' }, msg),
+  const el = h('div', { class: `toast ${kind}${actions.length ? ' has-acts' : ''}`, role: kind === 'error' ? 'alert' : 'status' }, iconEl(kind === 'error' ? 'alert' : kind === 'ok' ? 'checkCircle' : 'info', 16), h('span', { class: 'toast-msg' }, msg),
     actions.length ? h('span', { class: 'toast-acts' }, actions.map((a) => h('button', { class: 'toast-act', type: 'button', onclick: (e) => { e.stopPropagation(); a.onClick(); } }, a.label))) : null);
   // A mesma mensagem repetida substitui a anterior em vez de empilhar.
   for (const old of root.querySelectorAll('.toast')) if (old.dataset.msg === String(msg)) old.remove();
@@ -66,6 +66,8 @@ export function toast(msg, kind = 'info', ms = 3200, actions = []) {
   const arm = (t2) => { clearTimeout(timer); timer = setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 260); }, t2); };
   el.addEventListener('mouseenter', () => clearTimeout(timer));
   el.addEventListener('mouseleave', () => arm(1800));
+  // No toque não há "passar o mouse": tocar no aviso segura ele por mais tempo.
+  el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') arm(Math.max(ms, 8000)); });
   arm(ms);
 }
 
