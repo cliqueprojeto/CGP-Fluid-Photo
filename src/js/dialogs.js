@@ -1,4 +1,5 @@
 // Janelas: configurações e temas, IA e chaves, apoio ao projeto, sobre, atalhos.
+import { errorLine, scrub } from './errors.js';
 import { app, emit, saveSettings } from './state.js';
 import { t, LANGS } from './i18n.js';
 import { h, modal, btn, iconBtn, iconEl, segmented, select, toggle, field, toast } from './ui.js';
@@ -64,7 +65,8 @@ export function openSettings() {
       h('p', { class: 'hint' }, t('ai_cloud_only')),
       btn(t('configure_ai'), 'key', () => openAISetup(), 'ghost')),
     h('section', {}, h('h4', {}, t('updates')),
-      toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint'))),
+      toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint')),
+      btn(t('update_check_now'), 'refresh', () => app.hooks.checkUpdates?.(true), 'ghost')),
   );
   modal({ title: t('settings'), kicker: 'GCP-Fluid Photo', body });
 }
@@ -106,7 +108,7 @@ export function openAISetup() {
       const input = h('input', { class: 'text mono', type: p.local ? 'text' : 'password', placeholder: p.local ? 'http://localhost:11434' : status || t('paste_key'), value: p.local ? app.keys.ollamaUrl || '' : '', autocomplete: 'off', spellcheck: 'false' });
       const out = h('div', { class: 'prov-result' });
       if (r?.running) out.append(h('span', { class: 'spin' }), h('span', {}, r.msg));
-      else if (r?.error) out.append(iconEl('alert', 14), h('span', { class: 'bad' }, r.error));
+      else if (r?.error) out.append(iconEl('alert', 14), h('span', { class: 'bad', title: scrub(r.error) }, errorLine(r.error)));
       else if (r?.done) {
         out.append(iconEl('checkCircle', 14), h('span', { class: 'ok' }, p.special ? t('key_valid') : t('best_model', r.best || '—')));
         if (r.tested?.length) out.append(h('div', { class: 'tested' }, r.tested.map((x) => h('span', { class: `tchip ${x.ok && x.vision && x.tools ? 'good' : x.ok ? 'mid' : 'bad'}` }, `${x.id} · ${x.ok ? `${x.ms} ms${x.vision ? ' · 👁' : ''}${x.tools ? ' · ⚙' : ''}` : '✕'}`))));
@@ -206,10 +208,12 @@ export function openAbout() {
     body: h('div', { class: 'about' },
       h('img', { class: 'about-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
       h('p', { class: 'lead' }, t('about_lead')),
-      h('p', { class: 'muted' }, `${t('version')} ${app.info.version} · Electron · ${app.info.platform}`),
+      h('p', { class: 'muted' }, `${t('version')} ${app.info.version} · ${app.info.platform === 'android' ? 'Android' : `Electron · ${app.info.platform}`} · GPL-3.0`),
       h('ul', { class: 'feature-list' }, ['about_f1', 'about_f2', 'about_f3', 'about_f4', 'about_f5', 'about_f6'].map((k) => h('li', {}, iconEl('check', 14), t(k)))),
       creditCard(),
-      h('p', { class: 'hint' }, t('licenses_note'))),
+      h('p', { class: 'hint' }, t('licenses_note')),
+      h('p', { class: 'hint' }, t('about_third_party')),
+      h('p', { class: 'hint' }, h('a', { href: '#', onclick: ext('https://github.com/cliqueprojeto/CGP-Fluid-Photo') }, t('about_source')))),
     footer: [btn(t('support'), 'heart', () => openSupport(), 'love'), btn(t('shortcuts'), 'keyboard', () => openShortcuts(), 'ghost')],
   });
 }

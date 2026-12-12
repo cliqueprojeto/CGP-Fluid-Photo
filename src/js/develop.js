@@ -18,6 +18,7 @@
 //   Máscaras antigas (sem parts) valem como uma parte só.
 // }
 
+import { lensActive } from './lens.js';
 export const BANDS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'];
 export const BAND_HUES = [0, 30, 60, 120, 180, 225, 270, 315];
 export const BAND_COLORS = ['#ff453a', '#ff9f0a', '#ffd60a', '#30d158', '#40c8e0', '#0a84ff', '#8e5cf7', '#ff2d92'];
@@ -54,6 +55,7 @@ export function isDevNeutral(dev) {
   const g = dev.grade;
   if (g && ['shadows', 'mids', 'highs', 'global'].some((k) => g[k]?.s || g[k]?.l)) return false;
   if (dev.texture || dev.dehaze || dev.nrLum || dev.nrColor) return false;
+  if (lensActive(dev.lens)) return false;
   if (dev.masks?.some((m) => m.on !== false && Object.values(m.adj || {}).some(Boolean))) return false;
   return true;
 }

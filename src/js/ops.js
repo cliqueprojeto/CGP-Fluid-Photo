@@ -8,11 +8,15 @@ import { makeCanvas, ctx2d, canvasData, dataToCanvas, scaledCanvas, cloneCanvas 
 import * as AI from './ai.js';
 import { signatureCutout, borderBackgroundMask, applyAlphaMask, featherMask, growMask, maskBounds, inpaintFast, compositeInMask, decontaminate, unionMask, subtractMask, maskArea, trimTransparent, skyInBox } from './removal.js';
 import { busy, toast } from './ui.js';
+import { errorLine } from './errors.js';
 import { t } from './i18n.js';
 import { requestRender, maskChanged, ensureMask } from './stage.js';
 import { canvasBytes } from './export.js';
 import { ADJUST_DEFAULTS } from './adjust.js';
 import { pixelJob, cancelPixel } from './pixel.js';
+import { stampCanvas, stampSpacing } from './brush.js';
+import * as R from './retouch.js';
+import * as B from './beauty.js';
 
 // ---------- utilidades ----------
 function maskToCanvas(mask, w, h) {
@@ -426,7 +430,7 @@ export async function fillMask(mask, label = 'remove', engineOverride) {
       try { patchFull = await fillCloud(d, r, rmask, check); } catch (err) {
         // No automático, uma falha da nuvem não deixa o trabalho pela metade.
         if (isCancel(err) || !auto) throw err;
-        toast(`${t('cloud_failed_content')} ${String(err.message || err).slice(0, 140)}`, 'info', 6000);
+        toast(`${t('cloud_failed_content')} ${errorLine(err)}`, 'info', 7000);
         engine = 'content';
         b.update(t('engine_content'));
       }
@@ -457,7 +461,7 @@ export function bgEngine() {
 
 const SUBJECT_QUERY = { person: 'the person or people', product: 'the main product or object', auto: 'the main foreground subject(s) (people, animals, products or objects in focus)' };
 
-export async function removeBackground({ subject = 'auto', replace = null, feather = 1, clean = true, engine } = {}) {
+export async function removeBackground({ subject = 'auto', replace = null, feather = 1, clean = true, engine, invert = false } = {}) {
   const d = app.doc;
   engine ||= bgEngine(subject);
   if (engine === 'none') throw new Error(t('need_bg_cloud'));
@@ -487,13 +491,15 @@ export async function removeBackground({ subject = 'auto', replace = null, feath
     }
     check();
     if (!mask || maskArea(mask, 60) < 32) throw new Error(t('nothing_found'));
+    // Inverter: some o assunto e fica o fundo.
+    if (invert) mask = mask.map((v) => 255 - v);
     if (feather > 0) mask = featherMask(mask, d.width, d.height, feather);
     let img = applyAlphaMask(canvasData(d.base), mask, true);
     if (clean) img = decontaminate(img, 2);
     let out = dataToCanvas(img);
     if (replace) out = replaceBackground(out, replace, d.base);
     app.refineSource = d.base;
-    d.setBase(out, 'remove-bg');
+    d.setBase(out, invert ? 'remove-subject' : 'remove-bg');
     emit('doc-changed');
     requestRender();
     return { ok: true, engine };
@@ -615,6 +621,7 @@ export function trimToContent() {
 
 // Pincéis de refinamento da transparência (apagar / restaurar do original).
 let alphaWork = null;
+let alphaSeed = 0;
 export function alphaStroke({ phase, x, y, from }) {
   const d = app.doc;
   if (phase === 'down') {
@@ -624,24 +631,22 @@ export function alphaStroke({ phase, x, y, from }) {
   if (!alphaWork) return;
   const r = app.brush.size / 2;
   const pts = [];
-  if (from) { const dist = Math.hypot(x - from[0], y - from[1]); const step = Math.max(1, r / 4); for (let s = step; s <= dist; s += step) pts.push([from[0] + ((x - from[0]) * s) / dist, from[1] + ((y - from[1]) * s) / dist]); }
+  if (from) { const dist = Math.hypot(x - from[0], y - from[1]); const step = Math.max(1, Math.min(r / 4, stampSpacing(app.brush))); for (let s = step; s <= dist; s += step) pts.push([from[0] + ((x - from[0]) * s) / dist, from[1] + ((y - from[1]) * s) / dist]); }
   pts.push([x, y]);
   const cx = ctx2d(alphaWork);
   for (const [px, py] of pts) {
     if (phase === 'up') break;
-    const g = cx.createRadialGradient(px, py, r * app.brush.hardness, px, py, r);
-    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    // Carimbo da ponta escolhida (redonda, quadrada, chata, spray, giz).
+    const stamp = stampCanvas(app.brush, makeCanvas, (alphaSeed = (alphaSeed + 1) % 8));
+    const s = stamp.width, ox = Math.round(px - s / 2), oy = Math.round(py - s / 2);
     if (app.tool === 'alpha-erase') {
-      cx.save(); cx.globalCompositeOperation = 'destination-out'; cx.fillStyle = g; cx.beginPath(); cx.arc(px, py, r, 0, Math.PI * 2); cx.fill(); cx.restore();
+      cx.save(); cx.globalCompositeOperation = 'destination-out'; cx.drawImage(stamp, ox, oy); cx.restore();
     } else if (app.refineSource) {
-      const s = Math.ceil(r * 2) + 2;
       const tmp = makeCanvas(s, s); const tx = ctx2d(tmp);
-      const g2 = tx.createRadialGradient(s / 2, s / 2, r * app.brush.hardness, s / 2, s / 2, r);
-      g2.addColorStop(0, 'rgba(0,0,0,1)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
-      tx.fillStyle = g2; tx.fillRect(0, 0, s, s);
+      tx.drawImage(stamp, 0, 0);
       tx.globalCompositeOperation = 'source-in';
-      tx.drawImage(app.refineSource, px - s / 2, py - s / 2, s, s, 0, 0, s, s);
-      cx.drawImage(tmp, px - s / 2, py - s / 2);
+      tx.drawImage(app.refineSource, ox, oy, s, s, 0, 0, s, s);
+      cx.drawImage(tmp, ox, oy);
     }
   }
   d.baseVersion++; d.touch();
@@ -698,7 +703,7 @@ export async function boxSelect(box) {
         }
         if (maskArea(m) < box.w * box.h * 0.03) m = null;
       }
-    } catch (err) { if (isCancel(err)) throw err; toast(`${t('outline_failed')} ${String(err.message || err).slice(0, 120)}`, 'info', 5000); } finally { b.done(); }
+    } catch (err) { if (isCancel(err)) throw err; toast(`${t('outline_failed')} ${errorLine(err)}`, 'info', 6000); } finally { b.done(); }
   }
   app.mask.data = unionMask(app.mask.data, m || rectMask(box, d.width, d.height));
   maskChanged();
@@ -790,3 +795,365 @@ export function snapshotForAI(max = 1024) {
   if (!app.doc) return null;
   return snapshotURL(app.doc.render(), max);
 }
+
+// ---------- retoques: trocar cor, céu, olhos vermelhos ----------
+// Troca uma faixa de cor por outra. area (texto) limita a um objeto achado pela
+// IA; sem from, usa o tom predominante (da área ou da foto).
+export async function replaceColor({ from, to, tolerance, strength = 100, area = '' } = {}) {
+  const d = app.doc;
+  const target = R.parseColor(to);
+  if (!target) throw new Error(t('recolor_bad_to', String(to || '')));
+  let mask = null;
+  if (area && (segModel() || detectRole())) {
+    mask = await maskForQuery(area);
+    if (!mask || maskArea(mask) < 32) throw new Error(t('nothing_found'));
+    mask = featherMask(mask, d.width, d.height, Math.max(2, Math.round(Math.max(d.width, d.height) / 500)));
+  }
+  const img = canvasData(d.base);
+  let src = from ? R.parseColor(from) : R.dominantHue(img, mask);
+  if (src && src.achromatic) src = R.dominantHue(img, mask);
+  if (!src) throw new Error(t('recolor_bad_from', String(from || '')));
+  const b = busy(t('recolor_working'));
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    const res = R.replaceColor(img, { from: src, to: target, tolerance, strength: Math.max(0.05, Math.min(1, strength / 100)), mask });
+    if (res.changed < Math.max(30, d.width * d.height * 0.0002)) throw new Error(t('recolor_none', t(`col_${src.name}`, src.name)));
+    d.setBase(dataToCanvas(img), 'recolor');
+    emit('doc-changed');
+    requestRender();
+    return { ok: true, from: src.name, to: target.hex, changed_pixels: res.changed };
+  } finally { b.done(); }
+}
+
+// Máscara do céu (0..255, resolução da foto): IA quando há, senão pela cor.
+export async function skyMask() {
+  const d = app.doc;
+  const W = d.width, H = d.height;
+  if (segModel()) {
+    try { const m = await aiMask({ ai: 'sky' }); return resizeMask(m.data, m.w, m.h, W, H); } catch (err) { if (isCancel(err)) throw err; }
+  }
+  const b = busy(t('sky_finding'));
+  try {
+    let m = null;
+    if (detectRole()) {
+      const role = detectRole();
+      const dets = await AI.detect({ provider: role.provider, model: role.model, image: snapshotURL(d.base, 1280), query: 'sky' }).catch((err) => { if (isCancel(err)) throw err; return []; });
+      if (dets.length) {
+        const bottom = Math.max(...dets.map((x) => (x.box.y + x.box.h) * H));
+        m = skyInBox(canvasData(d.base), { x: 0, y: 0, w: W, h: bottom });
+      }
+    }
+    if (!m || maskArea(m) < W * H * 0.01) m = skyInBox(canvasData(d.base), { x: 0, y: 0, w: W, h: Math.round(H * 0.8) });
+    if (maskArea(m) < W * H * 0.01) throw new Error(t('sky_not_found'));
+    b.update(t('refining_edges'));
+    return await refineMask(d.base, m, { coarse: false });
+  } finally { b.done(); }
+}
+
+// Desenha o céu (pronto ou foto) cobrindo a área do céu e compõe com a foto.
+export function composeSkyCanvas(source, mask, sky, harmonize = 0.4) {
+  const W = source.width, H = source.height;
+  let bottom = 0;
+  for (let y = H - 1; y >= 0 && !bottom; y--) { const row = y * W; for (let x = 0; x < W; x += 4) if (mask[row + x] > 128) { bottom = y + 1; break; } }
+  const skyH = Math.max(8, Math.min(H, Math.round(bottom * 1.04) || H));
+  const full = makeCanvas(W, H), fx = ctx2d(full);
+  if (typeof sky === 'string') {
+    // Desenha numa resolução moderada e amplia: o céu é liso, não perde nada.
+    const k = Math.min(1, 1600 / Math.max(W, skyH));
+    const c = R.drawSky(sky, Math.max(8, Math.round(W * k)), Math.max(8, Math.round(skyH * k)), makeCanvas, 7);
+    fx.imageSmoothingQuality = 'high';
+    fx.drawImage(c, 0, 0, W, skyH);
+    if (skyH < H) fx.drawImage(c, 0, c.height - 1, c.width, 1, 0, skyH, W, H - skyH);
+  } else {
+    // Foto do usuário: cobre a largura e a altura do céu, alinhada pelo horizonte.
+    const sw = sky.naturalWidth || sky.width, sh = sky.naturalHeight || sky.height;
+    const k = Math.max(W / sw, skyH / sh);
+    const dw = sw * k, dh = sh * k;
+    fx.drawImage(sky, (W - dw) / 2, skyH - dh, dw, dh);
+    if (skyH < H) fx.drawImage(full, 0, skyH - 1, W, 1, 0, skyH, W, H - skyH);
+  }
+  const out = R.composeSky(canvasData(source), canvasData(full), mask, { harmonize });
+  return dataToCanvas(new ImageData(out.data, W, H));
+}
+
+// Troca o céu de uma vez (assistente): acha o céu e aplica o pronto pedido.
+export async function replaceSky({ preset = 'blue', harmonize = 40 } = {}) {
+  const d = app.doc;
+  const p = R.SKY_PRESETS.includes(preset) ? preset : 'blue';
+  const mask = await skyMask();
+  d.setBase(composeSkyCanvas(d.base, mask, p, harmonize / 100), 'sky');
+  emit('doc-changed');
+  requestRender();
+  return { ok: true, preset: p };
+}
+
+// Olhos vermelhos: clique num olho (point) ou busca automática. A IA, quando
+// há, acha os olhos; sem ela, a busca procura pares de pupilas vermelhas.
+export async function fixRedEyes({ point = null, radius } = {}) {
+  const d = app.doc;
+  const img = canvasData(d.base);
+  let n = 0, eyes = 0;
+  if (point) {
+    const r = radius || (app.redeyeSize ?? 40) / 2;
+    n = R.fixRedEyeAt(img, point.x, point.y, r);
+    eyes = n ? 1 : 0;
+    if (!n) throw new Error(t('redeye_none_here'));
+  } else {
+    const b = busy(t('redeye_finding'));
+    try {
+      let boxes = R.findRedEyes(img);
+      if (detectRole()) {
+        const role = detectRole();
+        const dets = await AI.detect({ provider: role.provider, model: role.model, image: snapshotURL(d.base, 1536), query: 'each eye (pupil and iris), one box per eye' }).catch((err) => { if (isCancel(err)) throw err; return []; });
+        boxes = boxes.concat(dets.map((x) => pxBox(x.box, { x: 0, y: 0, w: d.width, h: d.height })));
+      }
+      for (const bx of boxes) { const k = R.fixRedEyeBox(img, bx); if (k) { n += k; eyes++; } }
+    } finally { b.done(); }
+    if (!n) throw new Error(t('redeye_none'));
+  }
+  d.setBase(dataToCanvas(img), 'red-eye');
+  emit('doc-changed');
+  requestRender();
+  return { ok: true, eyes };
+}
+
+// ---------- correções de retrato ----------
+// Rostos e corpos da foto: a IA acha os pontos (olhos, nariz, boca,
+// sobrancelhas); sem ela, o rosto é estimado pela cor da pele. Guarda o
+// resultado enquanto a foto só muda pelas próprias correções.
+let faceCache = null;
+const pt = (a, W, H) => (Array.isArray(a) && a.length >= 2 ? { x: +a[0] * W, y: +a[1] * H } : null);
+function parseFaces(text, W, H) {
+  const m = String(text || '').replace(/```(json)?/g, '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let j; try { j = JSON.parse(m[0]); } catch { return null; }
+  const faces = [];
+  for (const f of j.faces || []) {
+    const bx = f.box; if (!Array.isArray(bx) || bx.length < 4) continue;
+    const box = { x: bx[0] * W, y: bx[1] * H, w: bx[2] * W, h: bx[3] * H };
+    if (box.w < 4 || box.h < 4) continue;
+    const base = B.faceFromBox(box);
+    const er = (+f.eye_radius || 0) * W || base.leftEye.r;
+    const le = pt(f.left_eye, W, H), re = pt(f.right_eye, W, H);
+    const lb = pt(f.left_brow, W, H), rb = pt(f.right_brow, W, H), bw = (+f.brow_width || 0) * W || base.leftBrow.w;
+    const nt = pt(f.nose_tip, W, H), ntop = pt(f.nose_top, W, H), nw = (+f.nose_width || 0) * W || base.nose.w;
+    const mo = Array.isArray(f.mouth) && f.mouth.length >= 4 ? { x: f.mouth[0] * W, y: f.mouth[1] * H, w: f.mouth[2] * W, h: f.mouth[3] * H } : base.mouth;
+    faces.push({
+      box,
+      leftEye: le ? { ...le, r: er } : base.leftEye, rightEye: re ? { ...re, r: er } : base.rightEye,
+      leftBrow: lb ? { ...lb, w: bw, h: bw * 0.3 } : base.leftBrow, rightBrow: rb ? { ...rb, w: bw, h: bw * 0.3 } : base.rightBrow,
+      nose: nt ? { x: nt.x, y: nt.y, w: nw, top: ntop ? ntop.y : base.nose.top } : base.nose,
+      mouth: mo, chin: pt(f.chin, W, H) || base.chin, estimated: false,
+    });
+  }
+  const people = (j.people || []).filter((b) => Array.isArray(b) && b.length >= 4).map((b) => ({ x: b[0] * W, y: b[1] * H, w: b[2] * W, h: b[3] * H }));
+  return { faces, people };
+}
+export async function faceLandmarks({ force = false } = {}) {
+  const d = app.doc;
+  if (!force && faceCache && faceCache.base === d.base && faceCache.key === docKey(d)) return faceCache;
+  const W = d.width, H = d.height;
+  let res = null;
+  const role = detectRole() || aiRole('vision');
+  if (role) {
+    const check = guard();
+    const b = busy(t('rt_finding_faces'), role.model, CANCEL);
+    try {
+      const snap = snapshotURL(d.base, 1536);
+      const prompt = 'Find every human face in this photo. Return ONLY JSON, no text: {"faces":[{"box":[x,y,w,h],"left_eye":[x,y],"right_eye":[x,y],"eye_radius":r,"left_brow":[x,y],"right_brow":[x,y],"brow_width":w,"nose_top":[x,y],"nose_tip":[x,y],"nose_width":w,"mouth":[x,y,w,h],"chin":[x,y]}],"people":[[x,y,w,h]]}. box and mouth are [left, top, width, height]; points are [x, y]. x and widths are fractions of the image WIDTH, y and heights fractions of the image HEIGHT (0 to 1). eye_radius is the iris radius. "left" means the left side of the image. people: one box per whole visible person (body).';
+      const r = await AI.chat({ provider: role.provider, model: role.model, system: 'You are a precise face landmark detector. Output JSON only.', messages: [{ role: 'user', content: prompt, images: [snap.dataURL] }], maxTokens: 2000 });
+      check();
+      res = parseFaces(r.text, W, H);
+    } catch (err) { if (isCancel(err)) throw err; res = null; }
+    finally { b.done(); }
+  }
+  if (!res || !res.faces.length) {
+    // Sem IA (ou sem resposta): rosto estimado pela maior mancha de pele.
+    const small = scaledCanvas(d.base, 900);
+    const k = d.width / small.width;
+    const g = B.guessFace(canvasData(small));
+    const faces = g ? [B.faceFromBox({ x: g.box.x * k, y: g.box.y * k, w: g.box.w * k, h: g.box.h * k })] : [];
+    res = { faces, people: res?.people || [] };
+  }
+  faceCache = { base: d.base, key: docKey(d), ...res };
+  return faceCache;
+}
+
+// Recorta a região (com folga), processa e cola de volta: as correções
+// trabalham só onde precisam, mesmo em fotos grandes.
+function regionOf(img, box, pad = 0.35) {
+  const W = img.width, H = img.height;
+  const x = Math.max(0, Math.floor(box.x - box.w * pad)), y = Math.max(0, Math.floor(box.y - box.h * pad));
+  const x1 = Math.min(W, Math.ceil(box.x + box.w * (1 + pad))), y1 = Math.min(H, Math.ceil(box.y + box.h * (1 + pad)));
+  const w = Math.max(1, x1 - x), h = Math.max(1, y1 - y);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let r = 0; r < h; r++) data.set(img.data.subarray(((y + r) * W + x) * 4, ((y + r) * W + x + w) * 4), r * w * 4);
+  return { x, y, img: { width: w, height: h, data } };
+}
+function pasteRegionData(img, reg, out) {
+  const W = img.width;
+  for (let r = 0; r < reg.img.height; r++) img.data.set(out.data.subarray(r * reg.img.width * 4, (r + 1) * reg.img.width * 4), ((reg.y + r) * W + reg.x) * 4);
+}
+const shiftF = (f, dx, dy) => {
+  const mv = (p) => (p ? { ...p, x: p.x - dx, y: p.y - dy, ...(p.top !== undefined ? { top: p.top - dy } : {}) } : p);
+  return { ...f, box: mv(f.box), leftEye: mv(f.leftEye), rightEye: mv(f.rightEye), leftBrow: mv(f.leftBrow), rightBrow: mv(f.rightBrow), nose: mv(f.nose), mouth: mv(f.mouth), chin: mv(f.chin) };
+};
+// Pele do rosto: cor de pele dentro de uma elipse do rosto (fora dela, nada).
+function faceSkinMask(img, f) {
+  const m = B.skinMask(img);
+  const cx = f.box.x + f.box.w / 2, cy = f.box.y + f.box.h * 0.52, rx = f.box.w * 0.62, ry = f.box.h * 0.66;
+  for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+    const e = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+    const p = y * img.width + x;
+    m[p] = e >= 1 ? 0 : Math.round(m[p] * Math.min(1, (1 - e) * 3));
+  }
+  // Fora sobrancelhas, narinas e boca: não são pele (nem manchas).
+  const cut = (ex, ey, rx, ry) => {
+    for (let y = Math.max(0, Math.floor(ey - ry)); y <= Math.min(img.height - 1, ey + ry); y++) for (let x = Math.max(0, Math.floor(ex - rx)); x <= Math.min(img.width - 1, ex + rx); x++) {
+      const q = ((x - ex) / rx) ** 2 + ((y - ey) / ry) ** 2;
+      if (q < 1) m[y * img.width + x] = Math.round(m[y * img.width + x] * Math.min(1, q * q));
+    }
+  };
+  for (const b of [f.leftBrow, f.rightBrow]) cut(b.x, b.y, b.w * 0.62, b.h * 1.4 + 3);
+  cut(f.nose.x, f.nose.y - f.nose.w * 0.05, f.nose.w * 0.75, f.nose.w * 0.42);
+  cut(f.mouth.x + f.mouth.w / 2, f.mouth.y + f.mouth.h / 2, f.mouth.w * 0.62, f.mouth.h * 0.8);
+  // Fora os olhos (não são pele para alisar).
+  for (const e of [f.leftEye, f.rightEye]) for (let y = Math.floor(e.y - e.r * 1.4); y <= e.y + e.r * 1.4; y++) for (let x = Math.floor(e.x - e.r * 2); x <= e.x + e.r * 2; x++) {
+    if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+    const q = ((x - e.x) / (e.r * 2)) ** 2 + ((y - e.y) / (e.r * 1.4)) ** 2;
+    if (q < 1) m[y * img.width + x] = Math.round(m[y * img.width + x] * q);
+  }
+  return m;
+}
+
+export const BEAUTY_FACE = ['beautify', 'smooth', 'pimples', 'spots', 'eyes_bright', 'eyes_big', 'dark_circles', 'eye_color', 'teeth', 'lips', 'brow_define', 'brow_lift', 'face_slim', 'face_long', 'nose_small', 'nose_long', 'nose_flat', 'nose_thin'];
+// Aplica uma correção pronta em todos os rostos (ou na pele, ou nos corpos).
+export async function beautyApply(kind, { amount = 0.5, color = null } = {}) {
+  const d = app.doc;
+  const a = Math.max(0.05, Math.min(1, amount));
+  const img = canvasData(d.base);
+  const W = d.width, H = d.height;
+  let changed = 0;
+  if (kind === 'hair') {
+    if (!segModel() && !detectRole()) throw new Error(t('rt_need_ai_hair'));
+    const mask = await maskForQuery('hair on the head of every person');
+    if (!mask || maskArea(mask) < 64) throw new Error(t('rt_no_hair'));
+    const out = B.hairColor(img, mask, color || 'castanho', a);
+    d.setBase(dataToCanvas(new ImageData(out.data, W, H)), 'rt-hair');
+    if (faceCache) faceCache.base = d.base;
+    emit('doc-changed'); requestRender();
+    return { ok: true };
+  }
+  const { faces, people } = await faceLandmarks();
+  const tone = kind.startsWith('tone_');
+  if (!faces.length && (BEAUTY_FACE.includes(kind) || kind === 'slim' || kind === 'widen')) throw new Error(t('rt_no_face'));
+  const b = busy(t(`rt_${kind}`, kind));
+  try {
+    await new Promise((r) => setTimeout(r, 20));
+    if (tone) {
+      // Tom de pele: rostos e corpos (ou a foto toda, se não houver rosto).
+      const areas = faces.length ? [...faces.map((f) => f.box), ...people] : [{ x: 0, y: 0, w: W, h: H }];
+      const P = { tone_light: { dl: a }, tone_tan: { dl: -0.6 * a, warm: 0.7 * a, ds: 0.25 * a }, tone_rosy: { warm: -0.25 * a, ds: 0.3 * a, dl: 0.1 * a }, tone_even: { red: a }, tone_warm: { warm: a }, tone_cool: { warm: -a } }[kind] || {};
+      for (const box of areas) {
+        const reg = regionOf(img, box, faces.length ? 0.6 : 0);
+        const out = B.skinTone(reg.img, B.skinMask(reg.img), P);
+        pasteRegionData(img, reg, out); changed++;
+      }
+    } else if (kind === 'slim' || kind === 'widen') {
+      const bodies = people.length ? people : faces.map((f) => ({ x: f.box.x + f.box.w / 2 - f.box.w * 1.4, y: f.box.y, w: f.box.w * 2.8, h: Math.min(H - f.box.y, f.box.h * 7) }));
+      for (const bx of bodies) {
+        const reg = regionOf(img, bx, 0.25);
+        const cx = bx.x + bx.w / 2 - reg.x, cy = bx.y + bx.h * 0.58 - reg.y;
+        const out = B.warp(reg.img, [{ kind: 'squeeze', cx, cy, rx: bx.w * 0.7, ry: bx.h * 0.62, s: (kind === 'slim' ? 0.14 : -0.12) * a }]);
+        pasteRegionData(img, reg, out); changed++;
+      }
+    } else {
+      for (const F of faces) {
+        const reg = regionOf(img, F.box, 0.45);
+        const f = shiftF(F, reg.x, reg.y);
+        const sc = Math.max(0.6, f.box.w / 220);
+        let r = reg.img;
+        const skin = () => faceSkinMask(r, f);
+        const eyes = [f.leftEye, f.rightEye], brows = [f.leftBrow, f.rightBrow];
+        const cx = f.box.x + f.box.w / 2;
+        switch (kind) {
+          case 'beautify':
+            r = B.healSpots(r, B.findBlemishes(r, skin(), sc), sc);
+            r = B.smoothSkin(r, skin(), 0.5 * a, sc);
+            r = B.evenTone(r, skin(), 0.35 * a, sc);
+            for (const e of eyes) { r = B.brightenEyes(r, e, 0.45 * a); r = B.darkCircles(r, e, 0.35 * a); }
+            r = B.whitenTeeth(r, f.mouth, 0.4 * a);
+            break;
+          case 'smooth': r = B.smoothSkin(r, skin(), a, sc); break;
+          case 'pimples': r = B.healSpots(r, B.findBlemishes(r, skin(), sc), sc); if (a > 0.6) r = B.healSpots(r, B.findBlemishes(r, skin(), sc * 1.3), sc * 1.3); break;
+          case 'spots': r = B.evenTone(r, skin(), a, sc); r = B.healSpots(r, B.findBlemishes(r, skin(), sc * 1.6), sc * 1.6); break;
+          case 'eyes_bright': for (const e of eyes) r = B.brightenEyes(r, e, a); break;
+          case 'eyes_big': r = B.warp(r, eyes.map((e) => ({ kind: 'bloat', cx: e.x, cy: e.y, r: e.r * 2.6, s: 0.22 * a }))); break;
+          case 'dark_circles': for (const e of eyes) r = B.darkCircles(r, e, a); break;
+          case 'eye_color': for (const e of eyes) r = B.eyeColor(r, e, color || 'azul', Math.min(1, 0.45 + a * 0.55)); break;
+          case 'teeth': r = B.whitenTeeth(r, f.mouth, a); break;
+          case 'lips': r = B.lipColor(r, f.mouth, color || 'vermelho', a); break;
+          case 'brow_define': for (const br of brows) r = B.browDefine(r, br, a); break;
+          case 'brow_lift': r = B.warp(r, brows.map((br) => ({ kind: 'push', x: br.x, y: br.y + br.h, dx: 0, dy: -br.h * 1.1 * a, r: br.w * 0.75 }))); break;
+          case 'face_slim': r = B.warp(r, [{ kind: 'squeeze', cx, cy: f.box.y + f.box.h * 0.72, rx: f.box.w * 0.62, ry: f.box.h * 0.45, s: 0.16 * a }]); break;
+          case 'face_long': r = B.warp(r, [{ kind: 'stretch', cx, cy: f.box.y + f.box.h * 0.9, rx: f.box.w * 0.6, ry: f.box.h * 0.42, ay: f.nose.y, s: 0.12 * a }]); break;
+          case 'nose_small': r = B.warp(r, [{ kind: 'bloat', cx: f.nose.x, cy: (f.nose.top + f.nose.y * 2) / 3, r: f.nose.w * 1.6, s: -0.3 * a }]); break;
+          case 'nose_long': r = B.warp(r, [{ kind: 'stretch', cx: f.nose.x, cy: f.nose.y, rx: f.nose.w * 0.95, ry: Math.max(4, (f.nose.y - f.nose.top) * 0.75), ay: f.nose.top, s: 0.16 * a }]); break;
+          case 'nose_flat': r = B.warp(r, [{ kind: 'squeeze', cx: f.nose.x, cy: f.nose.y, rx: f.nose.w * 1.1, ry: f.nose.w * 0.8, s: -0.14 * a }, { kind: 'stretch', cx: f.nose.x, cy: f.nose.y, rx: f.nose.w, ry: Math.max(4, (f.nose.y - f.nose.top) * 0.7), ay: f.nose.top, s: -0.12 * a }]); break;
+          case 'nose_thin': r = B.warp(r, [{ kind: 'squeeze', cx: f.nose.x, cy: (f.nose.top + f.nose.y) / 2, rx: f.nose.w * 1.15, ry: Math.max(6, (f.nose.y - f.nose.top) * 0.9), s: 0.18 * a }]); break;
+          default: throw new Error(`retouch ${kind}`);
+        }
+        pasteRegionData(img, reg, r); changed++;
+      }
+    }
+  } finally { b.done(); }
+  if (!changed) throw new Error(t('rt_no_face'));
+  d.setBase(dataToCanvas(new ImageData(img.data, W, H)), `rt-${kind}`);
+  if (faceCache) faceCache.base = d.base;
+  emit('doc-changed');
+  requestRender();
+  return { ok: true, faces: faces.length, estimated: faces.some((f) => f.estimated) };
+}
+
+// Pincéis manuais de correção: deformar, inflar, encolher, corretor e alisar.
+let rtWork = null, rtLast = null;
+export function retouchStroke({ phase, x, y, from }) {
+  const d = app.doc;
+  if (phase === 'down') { rtWork = cloneCanvas(d.base); d.setBase(rtWork, app.tool); rtLast = null; }
+  if (!rtWork || phase === 'up') { rtWork = null; if (phase === 'up') { if (faceCache) faceCache.base = d.base; emit('doc-changed'); } return; }
+  const r = Math.max(2, app.brush.size / 2);
+  const k = (app.retouchStrength ?? 50) / 100;
+  const tool = app.tool;
+  // Inflar/encolher/corretor/alisar: um carimbo a cada 1/3 do raio.
+  if (tool !== 'rt-push' && rtLast && Math.hypot(x - rtLast[0], y - rtLast[1]) < r / 3) return;
+  const cx0 = tool === 'rt-push' && from ? from[0] : x, cy0 = tool === 'rt-push' && from ? from[1] : y;
+  const pad = r + (from ? Math.hypot(x - from[0], y - from[1]) : 0) + 4;
+  const bx = Math.max(0, Math.floor(cx0 - pad)), by = Math.max(0, Math.floor(cy0 - pad));
+  const bw = Math.min(d.width, Math.ceil(cx0 + pad)) - bx, bh = Math.min(d.height, Math.ceil(cy0 + pad)) - by;
+  if (bw < 2 || bh < 2) return;
+  const ctx = ctx2d(rtWork);
+  const id = ctx.getImageData(bx, by, bw, bh);
+  const im = { width: bw, height: bh, data: id.data };
+  let out = null;
+  if (tool === 'rt-push') {
+    if (!from) return;
+    out = B.warp(im, [{ kind: 'push', x: from[0] - bx, y: from[1] - by, dx: (x - from[0]) * (0.5 + k * 0.6), dy: (y - from[1]) * (0.5 + k * 0.6), r }]);
+  } else if (tool === 'rt-bloat' || tool === 'rt-pinch') {
+    out = B.warp(im, [{ kind: 'bloat', cx: x - bx, cy: y - by, r, s: (tool === 'rt-bloat' ? 1 : -1) * (0.04 + 0.12 * k) }]);
+  } else {
+    const m = new Uint8Array(bw * bh);
+    const hard = normalizeHard();
+    for (let yy = 0; yy < bh; yy++) for (let xx = 0; xx < bw; xx++) {
+      const dd = Math.hypot(xx + bx - x, yy + by - y) / r;
+      if (dd < 1) m[yy * bw + xx] = Math.round(255 * (dd <= hard ? 1 : 1 - (dd - hard) / (1 - hard)));
+    }
+    const sc = Math.max(0.6, r / 30);
+    out = tool === 'rt-heal' ? B.healSpots(im, m, sc) : B.smoothSkin(im, m, 0.35 + 0.6 * k, sc);
+  }
+  id.data.set(out.data);
+  ctx.putImageData(id, bx, by);
+  rtLast = [x, y];
+  d.baseVersion++; d.touch();
+  requestRender();
+}
+const normalizeHard = () => Math.max(0, Math.min(0.95, app.brush?.hardness ?? 0.5));

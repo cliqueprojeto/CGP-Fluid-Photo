@@ -2,6 +2,7 @@
 // indicador de trabalho em andamento.
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { describeError, errorDetails, logError } from './errors.js';
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -51,12 +52,33 @@ export function iconBtn(iconName, title, onClick, cls = '') {
 }
 
 // ---------- avisos ----------
-export function toast(msg, kind = 'info', ms = 3200) {
+export function toast(msg, kind = 'info', ms = 3200, actions = []) {
   const root = $('#toasts');
-  const el = h('div', { class: `toast ${kind}`, role: 'status' }, iconEl(kind === 'error' ? 'alert' : kind === 'ok' ? 'checkCircle' : 'info', 16), h('span', {}, msg));
+  const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, iconEl(kind === 'error' ? 'alert' : kind === 'ok' ? 'checkCircle' : 'info', 16), h('span', { class: 'toast-msg' }, msg),
+    actions.length ? h('span', { class: 'toast-acts' }, actions.map((a) => h('button', { class: 'toast-act', type: 'button', onclick: (e) => { e.stopPropagation(); a.onClick(); } }, a.label))) : null);
+  // A mesma mensagem repetida substitui a anterior em vez de empilhar.
+  for (const old of root.querySelectorAll('.toast')) if (old.dataset.msg === String(msg)) old.remove();
+  el.dataset.msg = String(msg);
   root.append(el);
   requestAnimationFrame(() => el.classList.add('in'));
-  setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 260); }, ms);
+  // Parado sob o mouse: dá tempo de ler e de copiar os detalhes.
+  let timer = 0;
+  const arm = (t2) => { clearTimeout(timer); timer = setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 260); }, t2); };
+  el.addEventListener('mouseenter', () => clearTimeout(timer));
+  el.addEventListener('mouseleave', () => arm(1800));
+  arm(ms);
+}
+
+// Erro para quem usa o app: frase simples no idioma escolhido, código para o
+// desenvolvedor e botão para copiar os detalhes técnicos.
+export function showError(err, context = '') {
+  if (isCancel(err) || /\baborted\b/.test(String(err?.message || err))) { toast(t('cancelled'), 'info'); return; }
+  const e = describeError(err, context);
+  logError(e, err);
+  console.error(`[${e.code}]`, err);
+  const text = context && e.text !== context ? `${context}: ${e.text.charAt(0).toLowerCase()}${e.text.slice(1)}` : e.text;
+  toast(h('span', {}, text, h('small', { class: 'err-code' }, `${t('err_code')}: ${e.code}`)), 'error', 9000,
+    [{ label: t('err_copy'), onClick: () => window.prisma.clip.writeText(errorDetails(e, err)).then(() => toast(t('err_copied'), 'ok')) }]);
 }
 
 // ---------- modais ----------
@@ -150,6 +172,14 @@ let busyDepth = 0;
 const cancelStack = [];
 // Tela de espera. Com opts.onCancel mostra "Cancelar" (e Esc cancela): o trabalho
 // para na hora e a CPU é liberada.
+// Caminho como o usuário reconhece: no Android, "Pictures/…" em vez de
+// "/storage/emulated/0/Pictures/…", e só o nome para documentos do seletor.
+export function shownPath(p) {
+  if (!p || typeof p !== 'string') return p;
+  if (p.startsWith('content://')) return p.slice(p.lastIndexOf('#/') + 2) || p;
+  return p.replace(/^\/storage\/emulated\/\d+\//, '');
+}
+
 export function busy(msg, sub = '', opts = {}) {
   busyDepth++;
   const el = $('#busy');

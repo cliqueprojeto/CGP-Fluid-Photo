@@ -256,7 +256,7 @@ async function chatGemini({ model, system, messages, tools = [], maxTokens = 204
   };
   for (const m of messages) {
     if (m.role === 'user') push('user', [{ text: m.content }, ...(m.images || []).map((u) => { const { mime, data } = splitDataURL(u); return { inlineData: { mimeType: mime, data } }; })]);
-    else if (m.role === 'assistant') push('model', m.raw || [...(m.content ? [{ text: m.content }] : []), ...(m.toolCalls || []).map((c) => ({ functionCall: { name: c.name, args: c.args || {} } }))]);
+    else if (m.role === 'assistant') push('model', (m.rawProvider === undefined || m.rawProvider === 'gemini') && m.raw ? m.raw : [...(m.content ? [{ text: m.content }] : []), ...(m.toolCalls || []).map((c) => ({ functionCall: { name: c.name, args: c.args || {} }, thoughtSignature: 'skip_thought_signature_validator' }))]);
     else if (m.role === 'tool') push('user', [{ functionResponse: { name: m.name, response: { result: m.content } } }, ...(m.images || []).map((u) => { const { mime, data } = splitDataURL(u); return { inlineData: { mimeType: mime, data } }; })]);
   }
   const body = { contents, generationConfig: { maxOutputTokens: Math.max(maxTokens, 2048) } };
@@ -427,9 +427,15 @@ export const AGENT_TOOLS = [
   { name: 'detect_objects', description: 'Detect objects/people in the image. Returns ids, labels and boxes (fractions 0..1) and shows them on screen.', parameters: { type: 'object', properties: { query: { type: 'string', description: 'What to look for, e.g. "people", "trash can", "text". Empty = everything.' } } } },
   { name: 'remove_objects', description: 'Precisely remove objects from the photo and fill the background (inpainting). Use detection ids, a text query, or boxes (fractions 0..1).', parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'number' } }, query: { type: 'string' }, boxes: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } } } } },
   { name: 'remove_people', description: 'Remove all people (or the people matched by query) from the photo, filling the background.', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
-  { name: 'remove_background', description: 'Remove the background leaving the subject on transparency (precise). Optionally replace with a color.', parameters: { type: 'object', properties: { subject: { type: 'string', description: 'auto, person, product, object' }, replace_color: { type: 'string', description: 'hex color, optional' } } } },
+  { name: 'remove_background', description: 'Remove the background leaving the subject on transparency (precise). Optionally replace with a color.', parameters: { type: 'object', properties: { subject: { type: 'string', description: 'auto, person, product, object' }, replace_color: { type: 'string', description: 'hex color, optional' }, invert: { type: 'boolean', description: 'true = remove the SUBJECT and keep the background' } } } },
   { name: 'remove_signature_background', description: 'Remove the paper background from a scanned signature/stamp/drawing, keeping the ink on transparency.', parameters: { type: 'object', properties: { ink: { type: 'string', enum: ['original', 'black', 'blue'] } } } },
   { name: 'keep_only', description: 'Cut out only the matched object(s) onto a transparent background.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
+  { name: 'replace_color', description: 'Change one color of the photo into another, keeping light and texture (e.g. a green aurora to purple, a red car to blue, yellow flowers to pink). from/to: color names in any language (verde, roxo, green, purple…) or #hex. area (optional): which object to limit it to, e.g. "car", "dress", "aurora". Omit from to recolor the dominant color of the area. tolerance (optional) in hue degrees.', parameters: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, area: { type: 'string' }, tolerance: { type: 'number' }, strength: { type: 'number', description: '10..100, default 100' } }, required: ['to'] } },
+  { name: 'replace_sky', description: 'Replace the sky with a new one. presets: blue, clouds, sunset, golden, pastel, dramatic, night, aurora. harmonize 0..100 matches the light and color of the rest of the photo to the new sky (default 40).', parameters: { type: 'object', properties: { preset: { type: 'string', enum: ['blue', 'clouds', 'sunset', 'golden', 'pastel', 'dramatic', 'night', 'aurora'] }, harmonize: { type: 'number' } }, required: ['preset'] } },
+  { name: 'fix_red_eye', description: 'Remove red eyes caused by camera flash.', parameters: { type: 'object', properties: {} } },
+  { name: 'portrait_retouch', description: 'Portrait retouching on every face (or body). kinds: beautify (all-in-one), smooth (skin), pimples, spots (blemishes/marks), tone_even (less redness), tone_light, tone_tan, tone_rosy, tone_warm, tone_cool, eyes_bright, eyes_big, dark_circles, eye_color (color required), teeth (whiten), lips (color required), brow_define, brow_lift, face_slim, face_long, nose_small, nose_long, nose_flat, nose_thin, slim (body), widen (body), hair (hair color, color required). amount 0..100 (default 50). color: a color name or #hex.', parameters: { type: 'object', properties: { kind: { type: 'string' }, amount: { type: 'number' }, color: { type: 'string' } }, required: ['kind'] } },
+  { name: 'set_vignette', description: 'Vignette. amount -100..100 (negative lightens). preset: classic, soft, dramatic, white, cinema, spot, focus, dream, tilt, warm, cool, frame. Or configure: style highlight|color|paint|blur, shape oval|circle|rect|hbars|vbars, mid 0..100, feather 0..100, round -100..100, color #hex (paint style), invert boolean (affect the center), cx/cy -100..100 (center offset).', parameters: { type: 'object', properties: { amount: { type: 'number' }, preset: { type: 'string' }, style: { type: 'string' }, shape: { type: 'string' }, mid: { type: 'number' }, feather: { type: 'number' }, round: { type: 'number' }, color: { type: 'string' }, invert: { type: 'boolean' }, cx: { type: 'number' }, cy: { type: 'number' } } } },
+  { name: 'describe_image', description: 'Get a short description of what the photo shows (objects, colors, people, sky). Use it when you cannot see the image yourself.', parameters: { type: 'object', properties: {} } },
   { name: 'generative_edit', description: 'Free-form generative edit of the whole image from an instruction (requires an image-editing model).', parameters: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] } },
   { name: 'add_text', description: 'Add text on the image. x,y are the CENTER of the text as fractions (0..1); the text is kept inside the image.', parameters: { type: 'object', properties: { text: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, size: { type: 'number', description: 'font size as fraction of image height, e.g. 0.06' }, color: { type: 'string' }, background: { type: 'string' }, bold: { type: 'boolean' }, font: { type: 'string', enum: ['sans', 'mono', 'serif', 'display', 'hand'] } }, required: ['text'] } },
   { name: 'add_shape', description: 'Draw a shape: rect, ellipse, arrow, line, highlight (spotlight), blur, pixelate, counter. Coordinates are fractions 0..1.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['rect', 'ellipse', 'arrow', 'line', 'spotlight', 'blur', 'pixelate', 'counter'] }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' }, color: { type: 'string' }, width: { type: 'number' } }, required: ['type', 'x', 'y'] } },
@@ -455,41 +461,74 @@ export const AGENT_TOOLS = [
   { name: 'set_language', description: 'Change the interface language.', parameters: { type: 'object', properties: { language: { type: 'string', enum: ['pt', 'en', 'es'] } }, required: ['language'] } },
 ];
 
-export function agentSystem(lang) {
+export function agentSystem(lang, seeing = true) {
   const names = { pt: 'Portuguese (Brazil)', en: 'English', es: 'Spanish' };
-  return `You are the built-in assistant of GCP-Fluid Photo, a premium image editor and viewer. You have full control over the app through tools: adjustments, filters, crop/straighten, drawing, text, stickers, precise object/people/background removal, export, print, clipboard, navigation, theme and language.
+  return `You are the built-in assistant of GCP-Fluid Photo, a premium image editor and viewer. You have full control over the app through tools: adjustments, filters, color replacement, sky replacement, red-eye fix, crop/straighten, drawing, text, stickers, precise object/people/background removal, export, print, clipboard, navigation, theme and language.
 Rules:
-- Act, don't just describe: call tools to carry out the request, then confirm briefly.
-- Look at the attached image before editing. Prefer subtle, professional results.
+- Act, don't just describe: ALWAYS carry out edit requests by calling tools, then confirm briefly. Never answer that you cannot do it or cannot see the image while a tool can do it.
+- To change the color of something (a green aurora to purple, a red car to blue), call replace_color with from/to (and area to limit it to one object). To replace the sky call replace_sky. For red eyes call fix_red_eye. For faces and bodies (skin, pimples, eyes, nose, face shape, teeth, lips, eyebrows, hair color, slimming) call portrait_retouch. For vignettes call set_vignette. To remove the subject and keep the background call remove_background with invert true. Use generative_edit only for changes no other tool can make.
+- ${seeing ? 'Look at the attached image before editing. Prefer subtle, professional results.' : 'This model cannot see images: call describe_image when you need to know what the photo shows, then act.'}
 - For removals, be precise: use detect_objects when unsure which object the user means, then remove_objects with the ids. Never remove things the user didn't ask for.
 - Coordinates are always fractions of the image (0..1).
-- After important edits you'll receive the updated image; verify and fix if needed.
-- Reply in ${names[lang] || 'the user language'}, short and friendly. Never claim an action succeeded if the tool returned an error.`;
+- After important edits you'll receive the updated image when possible; verify and fix if needed.
+- The user may write in any language. Reply in ${names[lang] || 'the user language'}, short, friendly and without technical jargon. Never claim an action succeeded if the tool returned an error.`;
 }
 
+// Erros que pedem outra tentativa sem imagens (modelo só de texto).
+export const NO_VISION_ERR = /image input modality|modality is not enabled|does not support (images?|vision)|images? (is|are) not supported|vision is not supported|support image input|no endpoints found that support image|image_url.{0,40}not supported|unsupported.{0,20}image|model does not accept images|invalid content type.{0,20}image/i;
+const ABORT_ERR = /abort|cancel/i;
+const stripImages = (msgs) => { for (const m of msgs) if (m.images?.length) m.images = []; };
+const IMAGE_TOOLS = ['remove_objects', 'remove_people', 'remove_background', 'generative_edit', 'crop', 'straighten', 'keep_only', 'remove_signature_background', 'replace_color', 'replace_sky', 'fix_red_eye', 'portrait_retouch'];
+
 // Executa o laço do agente até o modelo parar de pedir ferramentas.
-export async function runAgent({ provider, model, lang, history, userText, getImage, execTool, onEvent, maxSteps = 10, signal }) {
+// vision false: o modelo não recebe imagens. fallbacks: outros modelos
+// configurados, tentados em ordem se o escolhido falhar. Devolve
+// { text, tools } (quantas ferramentas rodaram).
+export async function runAgent({ provider, model, lang, history, userText, getImage, execTool, onEvent, maxSteps = 10, signal, vision = true, onNoVision, fallbacks = [] }) {
   const messages = history;
-  messages.push({ role: 'user', content: userText, images: getImage() ? [getImage().dataURL] : [] });
+  let seeing = vision;
+  if (!seeing) stripImages(messages);
+  const snap = (max) => (seeing ? getImage(max) : null);
+  const first = snap();
+  messages.push({ role: 'user', content: userText, images: first ? [first.dataURL] : [] });
+  const models = [{ provider, model }, ...fallbacks.filter((f) => f && !(f.provider === provider && f.model === model))];
+  let mi = 0, tools = 0, text = '';
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) throw new Error('aborted');
-    const res = await chat({ provider, model, system: agentSystem(lang), messages, tools: AGENT_TOOLS, maxTokens: 4096 });
-    messages.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls, raw: provider === 'gemini' || provider === 'anthropic' ? res.raw : undefined });
-    if (res.text) onEvent?.({ type: 'text', text: res.text });
-    if (!res.toolCalls?.length) return res.text;
+    let res;
+    for (;;) {
+      const cur = models[mi];
+      // Histórico de outro provedor: usa só os campos comuns (sem o formato bruto).
+      for (const m of messages) if (m.raw && m.rawProvider && m.rawProvider !== cur.provider) delete m.raw;
+      try {
+        res = await chat({ provider: cur.provider, model: cur.model, system: agentSystem(lang, seeing), messages, tools: AGENT_TOOLS, maxTokens: 4096 });
+        break;
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (signal?.aborted || ABORT_ERR.test(msg)) throw err;
+        if (seeing && NO_VISION_ERR.test(msg)) { seeing = false; stripImages(messages); onNoVision?.(cur); continue; }
+        if (mi + 1 < models.length) { mi++; onEvent?.({ type: 'fallback', model: models[mi].model, error: msg }); continue; }
+        throw err;
+      }
+    }
+    const cur = models[mi];
+    messages.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls, raw: cur.provider === 'gemini' || cur.provider === 'anthropic' ? res.raw : undefined, rawProvider: cur.provider });
+    if (res.text) { text = res.text; onEvent?.({ type: 'text', text: res.text }); }
+    if (!res.toolCalls?.length) return { text, tools };
     for (const call of res.toolCalls) {
       onEvent?.({ type: 'tool', name: call.name, args: call.args });
       let out, images;
       try {
         const r = await execTool(call.name, call.args || {});
+        tools++;
         out = typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true });
-        if (['remove_objects', 'remove_people', 'remove_background', 'generative_edit', 'crop', 'straighten', 'keep_only', 'remove_signature_background'].includes(call.name) && getImage()) images = [getImage(640).dataURL];
+        if (IMAGE_TOOLS.includes(call.name) && seeing) { const sn = snap(640); if (sn) images = [sn.dataURL]; }
       } catch (err) {
         out = JSON.stringify({ error: String(err.message || err) });
-        onEvent?.({ type: 'tool-error', name: call.name, error: String(err.message || err) });
+        onEvent?.({ type: 'tool-error', name: call.name, error: err });
       }
       messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: out, images });
     }
   }
-  return '';
+  return { text, tools };
 }

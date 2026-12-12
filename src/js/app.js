@@ -1,17 +1,23 @@
 // GCP-Fluid Photo — núcleo da interface.
 import { app, on, emit, saveSettings, DEFAULT_SETTINGS } from './state.js';
+import { isRaw, readExif } from './exif.js';
+import { rawThumbCanvas } from './raw.js';
+import { VIG_PRESETS, VIG_DEFAULTS } from './vignette.js';
 import { t, tn, setLang, lang, resolveLang, LANGS } from './i18n.js';
-import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, field, isBusy, cancelBusy, isCancel } from './ui.js';
+import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, field, isBusy, cancelBusy, isCancel, showError, shownPath } from './ui.js';
 import { resolveTheme, tokens, applyTokens, THEMES } from './themes.js';
 import { Doc, decodeBytes, makeCanvas, ctx2d, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc } from './doc.js';
-import { initStage, fit, zoomBy, zoom100, zoomTo, view, requestRender, updateCursor, insertPoint, closeTextEditor, selectionScreenBox, toImage } from './stage.js';
-import { initPanels, openPanel, renderPanel, setTool, duplicateSelected, deleteSelected, reorder, applyCrop, enterCrop, addSticker, detectTilt, palette } from './panels.js';
+import { initStage, fit, zoomBy, zoom100, zoomTo, view, requestRender, updateCursor, insertPoint, closeTextEditor, selectionScreenBox, toImage, pixelBrushActive } from './stage.js';
+import { initPanels, openPanel, renderPanel, setTool, duplicateSelected, deleteSelected, reorder, applyCrop, enterCrop, addSticker, detectTilt, palette, leaveModes, magicErase } from './panels.js';
+import { brushKey } from './brush-ui.js';
+import { setErrorInfo, errorLine } from './errors.js';
+import { normBrush } from './brush.js';
 import { initAssistant } from './assistant.js';
 import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShortcuts, creditCard } from './dialogs.js';
 import { openPrint } from './print.js';
 import { encode, FORMATS, canvasBytes, flattenOn } from './export.js';
 import { autoEnhance, ADJUST_DEFAULTS, FILTERS } from './adjust.js';
-import { rankModels, editModels, segModels } from './ai.js';
+import { rankModels, editModels, segModels, chat as aiChat } from './ai.js';
 import { canvasData } from './doc.js';
 import { newId, measureText, loadFonts } from './objects.js';
 import { badgeSVG, svgURL, emojiURL } from './stickers.js';
@@ -30,11 +36,14 @@ const P = window.prisma;
 async function init() {
   const [info, settings, omarchy, rounding, keys] = await Promise.all([P.info(), P.settings.get(), P.theme.omarchy(), P.theme.rounding(), P.keys.status()]);
   app.info = info;
+  setErrorInfo({ version: info.version });
   app.settings = deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {});
   app.omarchy = omarchy;
   app.rounding = rounding ?? 0;
   app.keys = keys;
   migrateSettings();
+  // Pincel escolhido da última vez (ponta, tamanho, dureza, fluxo).
+  if (app.settings.brush) app.brush = normBrush(app.settings.brush);
   setLang(resolveLang(app.settings.lang, info));
   applyTheme();
   buildShell();
@@ -49,6 +58,26 @@ async function init() {
   P.onOpenFiles((files) => openTargets(files));
   // Fontes salvas (pastas importadas).
   app.sources = (app.settings.sources || []).map((s) => ({ ...s, items: [] }));
+  // Android: a primeira abertura já mostra a Câmera, as Imagens e os Downloads.
+  if (info.platform === 'android' && !app.settings.androidFolders) {
+    app.settings.androidFolders = true;
+    for (const p of [info.camera, info.pictures, info.downloads]) if (p && !app.sources.some((s) => s.path === p)) app.sources.push({ path: p, recursive: p !== info.downloads, items: [] });
+    app.settings.sources = app.sources.filter((s) => !s.temp).map(({ path: p, recursive: r }) => ({ path: p, recursive: r }));
+    saveSettings();
+  }
+  P.onMediaPermission?.((ok) => { if (ok) refreshSources(true); });
+  app.hooks.navigate = (dir) => navigate(dir);
+  // Botão/gesto de voltar do Android: fecha o que estiver aberto, um passo por vez.
+  window.__gcpBack = () => {
+    if (isBusy()) { cancelBusy(); return true; }
+    if (closeDrawer()) return true;
+    const esc = () => new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+    if (modalOpen() || !$('#ctxmenu').hidden) { document.dispatchEvent(esc()); return true; }
+    document.activeElement?.blur?.();
+    if (app.mode === 'gallery' && !app.gsel.size && !slideTimer && $('#assistant').hidden) return false;
+    onKey(esc());
+    return true;
+  };
   await refreshSources(true);
   const pending = await P.pendingFiles();
   if (pending.length) await openTargets(pending);
@@ -107,8 +136,9 @@ async function applyTheme() {
   document.body.classList.toggle('light', light);
   document.body.classList.toggle('rounded', app.rounding > 0);
   const svg = await P.theme.iconSVG({ colors: { ...pal, accent: tk['--accent'], red: tk['--red'], orange: tk['--orange'], yellow: tk['--yellow'], green: tk['--green'], cyan: tk['--cyan'], blue: tk['--blue'], magenta: tk['--magenta'] } });
-  app.iconURL = svgURL(svg);
+  app.iconURL = svg ? svgURL(svg) : 'assets/icon.svg';
   for (const img of $$('img.app-icon')) img.src = app.iconURL;
+  P.ui?.setTheme?.(tk['--bg'] || '#0f1117', light);
   let link = document.querySelector('link[rel=icon]');
   if (!link) { link = h('link', { rel: 'icon' }); document.head.append(link); }
   link.href = app.iconURL;
@@ -118,6 +148,11 @@ async function applyTheme() {
 // ---------------------------------------------------------------- casca
 function buildShell() {
   document.documentElement.lang = { pt: 'pt-BR', en: 'en', es: 'es' }[lang()];
+  if (!$('#scrim')) {
+    document.body.append(h('div', { id: 'scrim', onclick: () => closeDrawer() }));
+    $('#sidebar').addEventListener('click', (e) => { if (isCompact() && e.target.closest('.nav-item, .side-actions .btn')) setTimeout(closeDrawer, 0); });
+    compactQuery.addEventListener('change', () => { app.drawerOpen = false; syncSidebar(); renderTopbar(); });
+  }
   renderSidebar();
   renderTopbar();
   renderStatus();
@@ -152,7 +187,7 @@ function renderSidebar() {
       srcItem('recent', 'clock', t('recent'), Math.min(60, allCount)),
       catalogSection(srcItem),
       app.sources.length ? h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('folders')), iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')) : null,
-      app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : 'folder', s.temp ? t('opened_files') : baseName(s.path), s.items.length,
+      app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
         iconBtn('x', t('remove_folder'), (e) => { e.stopPropagation(); removeSource(s.path); }, 'xs hover-only')))),
     h('nav', { class: 'side-nav' },
       navBtn('sparkles', t('ai_and_models'), () => openAISetup()),
@@ -162,6 +197,17 @@ function renderSidebar() {
       navBtn('heart', t('support'), () => openSupport(), 'love'),
       navBtn('info', t('about'), () => openAbout())),
     h('div', { class: 'side-foot' }, h('div', { class: 'version' }, `${t('version')} ${app.info.version}`), creditCard(true)));
+}
+
+// Pastas padrão do Android com nome traduzido; as demais pelo nome da pasta.
+function folderLabel(p) {
+  const i = app.info;
+  if (i.platform === 'android') {
+    if (p === i.camera) return t('folder_camera');
+    if (p === i.pictures) return t('folder_pictures');
+    if (p === i.downloads) return t('folder_downloads');
+  }
+  return shownPath(baseName(p));
 }
 
 const navBtn = (ic, label, fn, cls = '') => h('button', { class: `nav-item ${cls}`, onclick: fn }, iconEl(ic, 16), h('span', {}, label));
@@ -178,9 +224,10 @@ function renderTopbar() {
   const langSeg = h('div', { class: 'seg lang' }, LANGS.map((l) => h('button', { class: `seg-btn ${lang() === l ? 'on' : ''}`, onclick: () => { app.settings.lang = l; saveSettings(); emit('lang'); }, title: t(`lang_${l}`) }, l.toUpperCase())));
   tb.replaceChildren(
     h('div', { class: 'tb-left' },
-      iconBtn('sidebar', t('toggle_sidebar'), () => {
+      iconBtn(isCompact() ? 'menu' : 'sidebar', t('toggle_sidebar'), () => {
         // No editor a barra começa recolhida para dar espaço à imagem; fora dele a escolha é salva.
-        if (app.mode === 'edit') app.sidebarInEdit = !app.sidebarInEdit;
+        if (isCompact()) app.drawerOpen = !app.drawerOpen;
+        else if (app.mode === 'edit') app.sidebarInEdit = !app.sidebarInEdit;
         else { app.settings.sidebar = !app.settings.sidebar; saveSettings(); }
         syncSidebar();
       }),
@@ -207,9 +254,41 @@ function renderTopbar() {
       d ? h('button', { class: 'btn ghost tb-save', title: `${t('save_as')} (Ctrl+Shift+S)`, onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
       h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: 'Ctrl+J' }, iconEl('sparkles', 15), h('span', {}, t('assistant'))),
       langSeg,
-      iconBtn(app.themeLight ? 'moon' : 'sun', t('toggle_mode'), () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); }),
-      iconBtn('palette', t('themes'), () => openThemes()),
-      iconBtn('heart', t('support'), () => openSupport(), 'love')));
+      iconBtn(app.themeLight ? 'moon' : 'sun', t('toggle_mode'), () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); }, 'tb-wide'),
+      iconBtn('palette', t('themes'), () => openThemes(), 'tb-wide'),
+      iconBtn('heart', t('support'), () => openSupport(), 'love tb-wide'),
+      iconBtn('more', t('more'), (e) => moreMenu(e.currentTarget), 'tb-more')));
+}
+
+// Menu "mais" do celular: o que não cabe na barra superior.
+function moreMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  const d = app.doc;
+  contextMenu(r.right - 220, r.bottom + 6, [
+    d && app.mode !== 'gallery' ? { label: t('fit'), icon: 'fit', action: () => fit() } : null,
+    d && app.mode !== 'gallery' && P.share ? { label: t('share_photo'), icon: 'share', action: () => shareNative() } : null,
+    d && app.mode !== 'gallery' ? { label: t('wa_send_quick'), icon: 'whatsapp', action: () => whatsappMenu(anchor) } : null,
+    d && app.mode !== 'gallery' ? { label: t('print'), icon: 'printer', action: () => printCurrent() } : null,
+    app.mode === 'gallery' ? { label: t('print'), icon: 'printer', action: () => printGallery() } : null,
+    '-',
+    { label: t('toggle_mode'), icon: app.themeLight ? 'moon' : 'sun', action: () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); } },
+    { label: t('themes'), icon: 'palette', action: () => openThemes() },
+    { label: t('language'), icon: 'globe', sub: LANGS.map((l) => ({ label: t(`lang_${l}`), icon: lang() === l ? 'checkCircle' : 'circle', action: () => { app.settings.lang = l; saveSettings(); emit('lang'); } })) },
+    { label: t('settings'), icon: 'settings', action: () => openSettings() },
+    { label: t('support'), icon: 'heart', action: () => openSupport() },
+  ]);
+}
+
+// Compartilhar pela folha do sistema (Android): a foto como está, em JPEG.
+async function shareNative() {
+  const d = app.doc;
+  if (!d || !P.share) return;
+  closeTextEditor();
+  const b = busy(t('wa_preparing'));
+  try {
+    const bytes = await encode(flattenOn(d.render(), '#ffffff'), 'jpg', { quality: 0.92 });
+    await P.share({ bytes, name: `${(d.meta.name || 'foto').replace(/\.[^.]+$/, '')}.jpg`, title: t('share_photo') });
+  } catch (err) { showError(err); } finally { b.done(); }
 }
 
 function renderStatus() {
@@ -235,9 +314,20 @@ function statusHint() {
   return t(`hint_tool_${app.tool}`, t('hint_edit'));
 }
 
+// Celular, tablet e janelas estreitas: a barra lateral vira uma gaveta por cima.
+const compactQuery = matchMedia('(max-width: 1024px)');
+const isCompact = () => compactQuery.matches;
+function closeDrawer() {
+  if (!app.drawerOpen) return false;
+  app.drawerOpen = false;
+  syncSidebar();
+  return true;
+}
 function syncSidebar() {
-  const open = app.mode === 'edit' ? !!app.sidebarInEdit : app.settings.sidebar;
+  const drawer = isCompact();
+  const open = drawer ? !!app.drawerOpen : app.mode === 'edit' ? !!app.sidebarInEdit : app.settings.sidebar;
   $('#sidebar').classList.toggle('collapsed', !open);
+  document.body.classList.toggle('drawer-open', drawer && open);
 }
 
 // Sem nenhuma imagem, a galeria dá lugar à tela de boas-vindas (que vive no visualizador).
@@ -293,6 +383,7 @@ function setMode(mode) {
 }
 
 // Simples ou Revelação: muda o painel de ajustes (os valores são os mesmos).
+app.hooks.setEditorMode = (v) => setEditorMode(v);
 function setEditorMode(v) {
   app.settings.editorMode = v;
   saveSettings();
@@ -602,7 +693,8 @@ async function pumpThumbs() {
         const blob = new Blob([bytes], { type: item.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : '' });
         let url;
         try {
-          const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+          // Cru de câmera: a miniatura vem da prévia embutida (rápida).
+          const bmp = isRaw(item.name) ? await rawThumbCanvas(bytes) : await createImageBitmap(blob, { imageOrientation: 'from-image' });
           const k = Math.min(1, 360 / Math.max(bmp.width, bmp.height));
           const c = makeCanvas(bmp.width * k, bmp.height * k);
           const x = ctx2d(c); x.imageSmoothingQuality = 'medium'; x.drawImage(bmp, 0, 0, c.width, c.height);
@@ -958,13 +1050,18 @@ async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode)
   const b = app.mode === 'gallery' ? null : null;
   try {
     const bytes = await P.fs.read(it.path);
-    const canvas = await decodeBytes(bytes, it.name);
-    openDoc(new Doc(canvas, { name: it.name, path: it.path, size: it.size || bytes.length, mtime: it.mtime }), mode);
+    const raw = isRaw(it.name);
+    const rb = raw ? busy(t('raw_developing')) : null;
+    let canvas;
+    try { canvas = await decodeBytes(bytes, it.name); } finally { rb?.done(); }
+    openDoc(new Doc(canvas, { name: it.name, path: it.path, size: it.size || bytes.length, mtime: it.mtime, raw: raw || undefined }), mode);
+    if (canvas.rawInfo?.preview) toast(t('raw_preview_only'), 'info', 7000);
+    app.doc.meta.exif = canvas.rawInfo?.exif || readExif(bytes);
     app.index = i;
     renderFilmstrip();
     renderStatus();
   } catch (err) {
-    toast(`${t('cannot_open')} ${it.name}: ${err.message}`, 'error', 6000);
+    showError(err, `${t('cannot_open')} ${it.name}`);
   }
   void b;
 }
@@ -1026,7 +1123,7 @@ async function trashItem(i) {
     } else if (app.mode === 'gallery') renderGallery();
     renderSidebar();
     toast(t('moved_to_trash'), 'ok');
-  } catch (err) { toast(String(err.message || err), 'error'); }
+  } catch (err) { showError(err); }
 }
 
 // ---------------------------------------------------------------- salvar e exportar
@@ -1058,24 +1155,32 @@ async function writeOutput(file, fmtId) {
       const { b64 } = await import('./print.js');
       const bytes = await canvasBytes(c, 'image/png');
       const wmm = (c.width / 300) * 25.4, hmm = (c.height / 300) * 25.4;
+      if (P.android) {
+        const { pdfFromCanvases } = await import('./pdfwrite.js');
+        const where = await P.fs.write(file, await pdfFromCanvases([{ canvas: flattenOn(c, '#ffffff'), wmm, hmm }]));
+        if (typeof where === 'string') file = where;
+      } else {
       const html = `<!DOCTYPE html><html><head><style>@page{size:${wmm}mm ${hmm}mm;margin:0}body{margin:0}img{display:block;width:${wmm}mm;height:${hmm}mm}</style></head><body><img src="data:image/png;base64,${b64(bytes)}"></body></html>`;
       await P.print.pdf(html, file, { pageSize: { width: wmm, height: hmm } });
+      }
     } else {
       // PNG e outros formatos com transparência: o fundo pode ser preenchido.
       const fmtAlpha = FORMATS.find((x) => x.id === fmtId)?.alpha;
       const bytes = await encode(fmtAlpha && ex.transparent === false ? flattenOn(c, ex.background || '#ffffff') : c, fmtId, { quality: ex.quality / 100, background: ex.background || '#ffffff' });
-      await P.fs.write(file, bytes);
+      const where = await P.fs.write(file, bytes);
+      // O Android pode gravar em outra pasta (Imagens/GCP-Fluid Photo) quando a escolhida não aceita.
+      if (typeof where === 'string') file = where;
     }
     app.doc.markSaved();
     renderTopbar();
-    toast(t('saved_to', file), 'ok', 4200);
+    toast(t('saved_to', shownPath(file)), 'ok', 4200);
     // Se salvou numa pasta da biblioteca, atualiza a lista.
     const dir = file.slice(0, file.lastIndexOf('/'));
     const src = app.sources.find((s) => !s.temp && (dir === s.path || (s.recursive && dir.startsWith(`${s.path}/`)))) || app.sources.find((s) => s.temp && s.items.some((x) => x.path.startsWith(`${dir}/`)));
     if (src) { src.items = src.temp ? (await P.fs.list(dir, false)) : await P.fs.list(src.path, src.recursive); app.images = currentList(); renderSidebar(); }
     return file;
   } catch (err) {
-    toast(err.message === 'avif-unsupported' ? t('avif_unsupported') : `${t('save_failed')}: ${err.message}`, 'error', 6000);
+    if (err.message === 'avif-unsupported') toast(t('avif_unsupported'), 'error', 6000); else showError(err, t('save_failed'));
     return null;
   } finally { b.done(); }
 }
@@ -1124,6 +1229,7 @@ function exportMenu(anchor) {
     alpha ? { label: t('export_transparent'), icon: ex.transparent !== false ? 'checkCircle' : 'square', action: () => { ex.transparent = ex.transparent === false; saveSettings(); toast(ex.transparent ? t('export_transparent_on') : t('export_transparent_off'), 'info'); exportMenu(anchor); } } : null,
     { label: `${t('save_as')} (${ex.format.toUpperCase()})`, icon: 'save', kbd: 'Ctrl+Shift+S', action: () => exportDialog() },
     { label: t('copy_image'), icon: 'copy', kbd: 'Ctrl+C', action: () => copyImage() },
+    P.share ? { label: t('share_photo'), icon: 'share', action: () => shareNative() } : null,
     { label: t('wa_send_photo'), icon: 'whatsapp', action: () => shareCurrent() },
     { label: t('export_options'), icon: 'sliders', action: () => { if (app.mode !== 'edit') setMode('edit'); openPanel('export'); } },
   ]);
@@ -1134,7 +1240,8 @@ async function exportDialog(fmt) {
   closeTextEditor();
   const fmtId = fmt || app.settings.export.format;
   const d = app.doc;
-  const dir = d.meta.path ? d.meta.path.slice(0, d.meta.path.lastIndexOf('/')) : app.info.pictures;
+  let dir = d.meta.path ? d.meta.path.slice(0, d.meta.path.lastIndexOf('/')) : app.info.pictures;
+  if (dir.startsWith('content:')) dir = app.info.pictures;
   const filters = FORMATS.map((f) => ({ name: f.id.toUpperCase(), extensions: [f.ext] }));
   const first = filters.findIndex((f) => f.extensions[0] === (FORMATS.find((x) => x.id === fmtId)?.ext));
   if (first > 0) filters.unshift(filters.splice(first, 1)[0]);
@@ -1156,8 +1263,11 @@ async function quickSave() {
   if (app.project?.pages.length > 1 || d.collage) return exportProject();
   closeTextEditor();
   if (!d.meta.path) return exportDialog();
-  const fmtId = d.meta.path.toLowerCase().endsWith('.png') || hasAlpha() ? 'png' : (FORMATS.find((f) => d.meta.name.toLowerCase().endsWith(`.${f.ext}`))?.id || 'png');
-  const dir = d.meta.path.slice(0, d.meta.path.lastIndexOf('/'));
+  // Cru de câmera nunca é regravado: a cópia editada sai em JPEG.
+  const fmtId = isRaw(d.meta.name) ? (FORMATS.find((f) => f.id === 'jpg' || f.id === 'jpeg')?.id || 'png') : d.meta.path.toLowerCase().endsWith('.png') || hasAlpha() ? 'png' : (FORMATS.find((f) => d.meta.name.toLowerCase().endsWith(`.${f.ext}`))?.id || 'png');
+  let dir = d.meta.path.slice(0, d.meta.path.lastIndexOf('/'));
+  // Foto recebida de outro app (Android): a cópia vai para Imagens/GCP-Fluid Photo.
+  if (dir.startsWith('content:')) dir = `${app.info.pictures}/GCP-Fluid Photo`;
   let name = outName(fmtId);
   // Não apaga uma cópia anterior: numera se já existir.
   let n = 2;
@@ -1179,7 +1289,7 @@ async function copyImage() {
   if (!app.doc) return;
   closeTextEditor();
   const b = busy(t('copying'));
-  try { await P.clip.writeImage(await canvasBytes(app.doc.render())); toast(t('copied_image'), 'ok'); } catch (err) { toast(String(err.message), 'error'); } finally { b.done(); }
+  try { await P.clip.writeImage(await canvasBytes(app.doc.render())); toast(t('copied_image'), 'ok'); } catch (err) { showError(err); } finally { b.done(); }
 }
 
 async function pasteImage() {
@@ -1282,6 +1392,9 @@ async function execTool(name, a = {}) {
   const d = app.doc;
   const needDoc = !['get_state', 'set_theme', 'set_language', 'navigate', 'open_panel', 'list_filters', 'create_collage', 'set_editor_mode'].includes(name);
   if (needDoc && !d) throw new Error(t('open_first'));
+  // Qualquer modo aberto (corte, máscara, remover cor, céu…) fecha antes: o
+  // pedido vale qualquer que seja a opção selecionada na tela.
+  if (needDoc && !['get_state', 'list_filters', 'describe_image', 'detect_objects'].includes(name)) { leaveModes(); renderPanel(); }
   const done = (extra = {}) => { renderTopbar(); renderPanel(); requestRender(); return { ok: true, ...extra }; };
   switch (name) {
     case 'get_state':
@@ -1336,9 +1449,27 @@ async function execTool(name, a = {}) {
     case 'remove_people': await ops.removePeople(a.query || ''); return done();
     case 'remove_background': {
       const subj = /person|people|pessoa|persona|retrato|portrait/i.test(a.subject || '') ? 'person' : 'auto';
-      const r = await ops.removeBackground({ subject: subj, replace: a.replace_color || null });
+      const r = await ops.removeBackground({ subject: subj, replace: a.replace_color || null, invert: !!a.invert });
       return done({ transparent: !a.replace_color, ...r });
     }
+    case 'replace_color': return done(await ops.replaceColor({ from: a.from, to: a.to, area: a.area || '', tolerance: a.tolerance, strength: a.strength ?? 100 }));
+    case 'replace_sky': return done(await ops.replaceSky({ preset: a.preset, harmonize: a.harmonize ?? 40 }));
+    case 'fix_red_eye': return done(await ops.fixRedEyes());
+    case 'portrait_retouch': {
+      const kinds = [...ops.BEAUTY_FACE, 'tone_even', 'tone_light', 'tone_tan', 'tone_rosy', 'tone_warm', 'tone_cool', 'slim', 'widen', 'hair'];
+      if (!kinds.includes(a.kind)) return { ok: false, error: `unknown kind; use one of ${kinds.join(', ')}` };
+      return done(await ops.beautyApply(a.kind, { amount: Math.max(5, Math.min(100, a.amount ?? 50)) / 100, color: a.color || null }));
+    }
+    case 'set_vignette': {
+      const pr = VIG_PRESETS.find((p) => p[0] === a.preset);
+      const base = pr ? { ...VIG_DEFAULTS, ...pr[2] } : { ...VIG_DEFAULTS, ...(d.adjust.vig || {}) };
+      for (const k of ['style', 'shape', 'mid', 'feather', 'round', 'color', 'invert', 'cx', 'cy']) if (a[k] !== undefined) base[k] = a[k];
+      d.checkpoint('vignette');
+      d.adjust = { ...d.adjust, vignette: Math.max(-100, Math.min(100, a.amount ?? (pr ? pr[1] : d.adjust.vignette || 35))), vig: base };
+      d.touch(); emit('doc-changed');
+      return done();
+    }
+    case 'describe_image': return describeImage();
     case 'remove_signature_background': {
       d.checkpoint('signature');
       app.signatureSource = d.base;
@@ -1477,6 +1608,14 @@ async function execTool(name, a = {}) {
     default: throw new Error(`unknown tool ${name}`);
   }
 }
+// Descrição curta da foto por um modelo com visão (para modelos só de texto).
+async function describeImage() {
+  const role = ops.detectRole() || ops.aiRole('vision');
+  if (!role) throw new Error(t('need_ai_vision'));
+  const snap = ops.snapshotForAI(1024);
+  const r = await aiChat({ provider: role.provider, model: role.model, system: 'You describe photos for an editing assistant. Be factual and brief.', messages: [{ role: 'user', content: 'Describe this photo in 3 to 6 short sentences: main subject, objects and where they are, dominant colors (name them), sky, number of people, lighting.', images: [snap.dataURL] }], maxTokens: 600 });
+  return { description: r.text || '' };
+}
 app.hooks.execTool = async (name, args) => {
   const r = await execTool(name, args);
   emit('doc-changed');
@@ -1513,6 +1652,12 @@ function bindGlobal() {
     if (phase === 'box') ops.boxSelect(box).then(() => renderPanel()).catch((err) => reportError(err));
   });
   on('alpha-stroke', (ev) => ops.alphaStroke(ev));
+  on('magic-erase', () => magicErase());
+  on('retouch-stroke', (ev) => ops.retouchStroke(ev));
+  on('redeye-click', async ({ x, y }) => {
+    try { await ops.fixRedEyes({ point: { x, y } }); toast(t('redeye_done'), 'ok'); }
+    catch (err) { showError(err); }
+  });
   on('stage-context', (e) => stageMenu(e));
 
   window.addEventListener('keydown', onKey);
@@ -1571,6 +1716,16 @@ function bindGlobal() {
 }
 
 function renderStatusLight() { const el = $('#status-hint'); if (el) el.textContent = statusHint(); }
+// Aviso curto na barra de status (ex.: tamanho do pincel); volta sozinho.
+let hintTimer = 0;
+function setStatusHint(text) {
+  const el = $('#status-hint');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('flash');
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { el.classList.remove('flash'); renderStatusLight(); }, 1400);
+}
 
 // Botão direito no palco: o que está sob o cursor vem primeiro (quadro da
 // colagem, objeto, seleção), depois a imagem, agrupada em submenus.
@@ -1660,10 +1815,7 @@ async function quit() {
 }
 
 // Erros: cancelar não é falha.
-function reportError(err) {
-  if (isCancel(err)) toast(t('cancelled'), 'info');
-  else toast(String(err?.message || err), 'error', 7000);
-}
+function reportError(err, context = '') { showError(err, context); }
 
 function onKey(e) {
   // Processando: Esc cancela, Ctrl+Q cancela e sai; o resto espera.
@@ -1703,6 +1855,17 @@ function onKey(e) {
   }
   if (isTyping()) return;
   if (k === 'F1' || k === '?') { e.preventDefault(); openShortcuts(); return; }
+  // [ e ]: tamanho do pincel (Shift: dureza), em qualquer pincel ou na caneta.
+  if (app.mode === 'edit' && (k === '[' || k === ']' || e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+    const target = pixelBrushActive() ? 'pixel' : app.panel === 'draw' && app.tool === 'pen' ? 'pen' : null;
+    if (target && brushKey(e, target)) {
+      e.preventDefault();
+      const size = target === 'pen' ? app.draw.width : Math.round(app.brush.size);
+      setStatusHint(target === 'pixel' && e.shiftKey ? `${t('hardness')}: ${Math.round(app.brush.hardness * 100)}%` : `${t('brush_size')}: ${size}px`);
+      renderPanel();
+      return;
+    }
+  }
   if (k === 'F11' || (k.toLowerCase() === 'f' && app.mode !== 'edit')) { e.preventDefault(); if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); return; }
   if (k === 'Escape') {
     if (slideTimer) return toggleSlideshow(false);
@@ -1710,6 +1873,7 @@ function onKey(e) {
     if (app.detections.some((x) => x.on)) { for (const x of app.detections) x.on = false; requestRender(); renderFloatbar(); return; }
     if (app.crop && app.mode === 'edit') { enterCrop(); renderPanel(); return; }
     if (app.maskActive) { app.maskActive = false; app.mask = null; renderPanel(); requestRender(); return; }
+    if (app.tool === 'redeye') { app.tool = 'select'; updateCursor(); renderPanel(); return; }
     if (app.selected) { app.selected = null; emit('selection'); requestRender(); return; }
     if (app.wbPick) { app.wbPick = false; updateCursor(); renderPanel(); return; }
     if (app.beforeAfter) { app.beforeAfter = null; requestRender(); renderPanel(); return; }
@@ -1788,15 +1952,30 @@ function toggleInfo() {
 }
 
 // ---------------------------------------------------------------- atualizações (GitHub)
-async function checkUpdates() {
-  const r = await P.fetchJSON('https://api.github.com/repos/cliqueprojeto/gcp-fluid-photo/releases/latest');
-  if (!r.ok || !r.json?.tag_name) return;
-  const latest = r.json.tag_name.replace(/^v/, '');
-  const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
-  if (cmp(latest, app.info.version) > 0) {
-    toast(t('update_available', latest), 'info', 9000);
-    app.update = { version: latest, url: r.json.html_url };
-  }
+// Atualizações: o app procura a nova versão, baixa, confere e aplica sozinho
+// (sem desinstalar). manual = aberto pelo botão das Configurações.
+async function checkUpdates(manual = false) {
+  if (!P.update) return;
+  const r = await P.update.check();
+  if (!r?.ok) { if (manual) toast(t('update_check_failed'), 'warn', 6000); return; }
+  app.update = r;
+  if (!r.available) { if (manual) toast(t('update_none', r.current), 'ok'); return; }
+  toast(t('update_available', r.version), 'info', 20000, [
+    ...(r.canInstall ? [{ label: t('update_now'), onClick: () => installUpdate() }] : []),
+    { label: t('update_notes'), onClick: () => P.open(r.url) },
+  ]);
+}
+app.hooks.checkUpdates = (manual) => checkUpdates(manual);
+async function installUpdate() {
+  const u = app.update;
+  if (!u) return;
+  const b = busy(t('update_downloading', u.version), u.asset?.name || '');
+  const off = P.update.onProgress?.(({ got, total }) => { if (total) b.progress?.(got / total, `${fmtBytes(got)} / ${fmtBytes(total)}`); });
+  let r;
+  try { r = await P.update.install(); } finally { b.done(); off?.(); }
+  if (r?.ok) { toast(r.action === 'dmg' ? t('update_dmg') : t('update_restarting'), 'ok', 9000); return; }
+  if (r?.error === 'cancelled') { toast(t('cancelled'), 'info'); return; }
+  toast(r?.error === 'checksum' ? t('update_checksum') : t('update_failed'), 'warn', 12000, [{ label: t('update_page'), onClick: () => P.open(u.url) }]);
 }
 
 init().catch((err) => {

@@ -2,13 +2,15 @@
 // gradação, detalhe, efeitos, máscaras locais e predefinições.
 import { app, emit, on, saveSettings } from './state.js';
 import { t } from './i18n.js';
-import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, field, toast, modal } from './ui.js';
+import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, field, toast, modal, showError } from './ui.js';
 import { ADJUST_DEFAULTS, autoEnhance, curveLUT } from './adjust.js';
 import { scaledCanvas, canvasData, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, toScreen, toImage, view } from './stage.js';
 import { filterBanner } from './panels.js';
 import { devDefaults, BANDS, BAND_COLORS, LOCAL_KEYS, DEV_PRESETS, presetAdjust, neutralWB, maskWeights, maskNeedsColor, paramCurveLUT, IDENT } from './develop.js';
 import * as ops from './ops.js';
+import { vignetteSection } from './vignette-ui.js';
+import { lensSection } from './lens-ui.js';
 import { isCancel, contextMenu } from './ui.js';
 
 const RANGES = { exposure: [-100, 100], contrast: [-100, 100], highlights: [-100, 100], shadows: [-100, 100], whites: [-100, 100], blacks: [-100, 100], temperature: [-100, 100], tint: [-100, 100], vibrance: [-100, 100], saturation: [-100, 100], clarity: [-100, 100], sharpness: [0, 150], vignette: [-100, 100], grain: [0, 100] };
@@ -315,7 +317,7 @@ async function runAI(ai, target, extra = {}) {
     commitPart(newPart('ai', { ai, query: extra.query || '', boxF: frac, pointF: pt, label: raster.labels?.[0] || '', raster }), target);
   } catch (err) {
     if (isCancel(err) || /abort/i.test(err.message)) toast(t('cancelled'), 'info');
-    else toast(`${t('mask_ai_failed')} ${String(err.message || err).slice(0, 160)}`, 'error', 7000);
+    else showError(err, t('mask_ai_failed').replace(/[:.\s]+$/, ''));
   }
 }
 
@@ -329,7 +331,7 @@ async function refreshPart(p) {
     const raster = await ops.aiMask(spec);
     begin('mask-refresh'); p.raster = raster; p.stale = false; touched(); end();
     app.hooks.renderPanel?.();
-  } catch (err) { if (!isCancel(err)) toast(`${t('mask_ai_failed')} ${String(err.message || err).slice(0, 160)}`, 'error', 7000); }
+  } catch (err) { if (!isCancel(err)) showError(err, t('mask_ai_failed').replace(/[:.\s]+$/, '')); }
 }
 
 function askText(title, placeholder, value = '') {
@@ -384,7 +386,7 @@ async function savePreset() {
   });
   if (!name) return;
   const a = {};
-  for (const [k, v] of Object.entries(d.adjust)) if (k !== 'dev' && v) a[k] = v;
+  for (const [k, v] of Object.entries(d.adjust)) if (k !== 'dev' && k !== 'vig' && v) a[k] = v;
   const D = d.adjust.dev || devDefaults();
   const pr = { id: `u${Date.now().toString(36)}`, name, a, dev: { pc: D.pc, curve: D.curve, hsl: D.hsl, bw: D.bw, grade: D.grade, texture: D.texture, dehaze: D.dehaze } };
   (app.settings.devPresets ||= []).unshift(structuredClone(pr));
@@ -548,16 +550,12 @@ export function developPanel(el) {
   // Efeitos.
   el.append(fold('effects', t('grp_effects'),
     dv('texture', t('texture')), flat('clarity'), dv('dehaze', t('dehaze')),
-    h('h5', {}, t('vignette_postcrop')),
-    flat('vignette', t('amount')),
-    dv('vigMid', t('vig_mid'), { min: 0, max: 100, reset: 50 }),
-    dv('vigRound', t('vig_round')),
-    dv('vigFeather', t('vig_feather'), { min: 0, max: 100, reset: 50 }),
-    dv('vigHigh', t('vig_high'), { min: 0, max: 100 }),
     h('h5', {}, t('grain')),
     flat('grain', t('amount'), { min: 0, max: 100 }),
     dv('grainSize', t('grain_size'), { min: 0, max: 100, reset: 25 }),
     dv('grainRough', t('grain_rough'), { min: 0, max: 100, reset: 50 })));
+  el.append(fold('vignette', t('vig_title'), vignetteSection()));
+  el.append(fold('lens', t('lens_title'), lensSection()));
 
   // Máscaras.
   const masks = D.masks;

@@ -3,7 +3,7 @@
 import { zipStore } from './zip.js';
 import { app, emit, on, saveSettings } from './state.js';
 import { t, tn } from './i18n.js';
-import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, modal, confirmDialog, choiceDialog } from './ui.js';
+import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, modal, confirmDialog, choiceDialog, showError, shownPath } from './ui.js';
 import { Doc, decodeBytes, makeCanvas, ctx2d, scaledCanvas, canvasData, dataToCanvas } from './doc.js';
 import { applyAdjustments, ADJUST_DEFAULTS, FILTERS, FILTER_CATS } from './adjust.js';
 import { PAGE_SIZES, FAMILIES, DESIGNS, BG_TYPES, newSpec, makeLayout, familiesFor, computeCells, renderCollage, layoutThumb, pointInPoly, photoScale } from './collage.js';
@@ -722,8 +722,15 @@ export async function exportProject() {
       for (const d of list) imgs.push(`data:image/jpeg;base64,${b64(await canvasBytes(d.render(), 'image/jpeg', 0.93))}`);
       const pg = list[0].collage?.page || { w: list[0].width, h: list[0].height };
       const wmm = (pg.w / 300) * 25.4, hmm = (pg.h / 300) * 25.4;
+      if (P.android) {
+        const { pdfBuilder } = await import('./pdfwrite.js');
+        const pdf = pdfBuilder(0.93);
+        for (const d of list) await pdf.addPage(d.render(), wmm, hmm);
+        await P.fs.write(file, pdf.finish());
+      } else {
       const html = `<!DOCTYPE html><html><head><style>@page{size:${wmm}mm ${hmm}mm;margin:0}body{margin:0}img{display:block;width:${wmm}mm;height:${hmm}mm;object-fit:contain;page-break-after:always}img:last-child{page-break-after:auto}</style></head><body>${imgs.map((u) => `<img src="${u}">`).join('')}</body></html>`;
       await P.print.pdf(html, file, { pageSize: { width: wmm, height: hmm } });
+      }
     } else if (choice === 'cbz') {
       const entries = [];
       for (let i = 0; i < list.length; i++) entries.push({ name: `${String(i + 1).padStart(3, '0')}.jpg`, data: await canvasBytes(list[i].render(), 'image/jpeg', 0.93) });
@@ -737,10 +744,10 @@ export async function exportProject() {
     }
     for (const d of list) d.markSaved();
     emit('doc-changed');
-    toast(multi ? t('saved_n_pages', list.length, file) : t('saved_to', file), 'ok', 5000);
+    toast(multi ? t('saved_n_pages', list.length, shownPath(file)) : t('saved_to', shownPath(file)), 'ok', 5000);
     return file;
   } catch (err) {
-    toast(`${t('save_failed')}: ${err.message || err}`, 'error', 6000);
+    showError(err, t('save_failed'));
     return null;
   } finally { b.done(); }
 }

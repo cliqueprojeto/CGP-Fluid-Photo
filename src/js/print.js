@@ -2,7 +2,7 @@
 // para a impressora, para PDF ou para um arquivo de imagem.
 import { app, saveSettings } from './state.js';
 import { t, tn } from './i18n.js';
-import { h, modal, btn, select, segmented, slider, toggle, field, toast, busy } from './ui.js';
+import { h, modal, btn, select, segmented, slider, toggle, field, toast, busy, showError, shownPath } from './ui.js';
 import { makeCanvas, ctx2d, decodeBytes } from './doc.js';
 import { canvasBytes, encode } from './export.js';
 import { meta } from './library.js';
@@ -266,18 +266,30 @@ export async function openPrint({ current = null, selected = [], all = [], sourc
       const { html: doc, plan } = await html(b);
       b.done();
       const r = await window.prisma.print.print(doc, { pageSize: { width: plan.pg.w, height: plan.pg.h }, copies: o.copies || 1, color: o.color === 'color' });
-      if (r?.ok) toast(t('sent_to_printer'), 'ok'); else if (r?.reason && r.reason !== 'cancelled') toast(`${t('print_failed')}: ${r.reason}`, 'error');
-    } catch (err) { b.done(); toast(String(err.message || err), 'error'); }
+      if (r?.ok) toast(t('sent_to_printer'), 'ok'); else if (r?.reason && r.reason !== 'cancelled') showError(new Error(r.reason), t('print_failed'));
+    } catch (err) { b.done(); showError(err, t('print_failed')); }
   };
   const doPDF = async () => {
-    const file = await window.prisma.fs.save({ title: t('save_pdf'), defaultPath: `${baseName()}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    let file = await window.prisma.fs.save({ title: t('save_pdf'), defaultPath: `${baseName()}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
     if (!file) return;
     const b = busy(t('creating_pdf'));
+    // Android: o PDF é montado no app, página por página, sem diálogo de impressão.
+    if (window.prisma.android) {
+      try {
+        const { pdfBuilder } = await import('./pdfwrite.js');
+        const pdf = pdfBuilder(0.94);
+        await eachPage(async (c, i, pl) => { await pdf.addPage(c, pl.pg.w, pl.pg.h); }, b);
+        const where = await window.prisma.fs.write(file, pdf.finish());
+        if (typeof where === 'string') file = where;
+        toast(t('saved_to', shownPath(file)), 'ok');
+      } catch (err) { showError(err); } finally { b.done(); }
+      return;
+    }
     try {
       const { html: doc, plan } = await html(b);
       await window.prisma.print.pdf(doc, file, { pageSize: { width: plan.pg.w, height: plan.pg.h } });
-      toast(t('saved_to', file), 'ok');
-    } catch (err) { toast(String(err.message || err), 'error'); } finally { b.done(); }
+      toast(t('saved_to', shownPath(file)), 'ok');
+    } catch (err) { showError(err); } finally { b.done(); }
   };
   const doImage = async () => {
     const file = await window.prisma.fs.save({ title: t('export_page'), defaultPath: `${baseName()}-${o.paper}.png`, filters: [{ name: 'PNG', extensions: ['png'] }, { name: 'JPEG', extensions: ['jpg'] }, { name: 'TIFF', extensions: ['tiff'] }] });
@@ -285,15 +297,17 @@ export async function openPrint({ current = null, selected = [], all = [], sourc
     const b = busy(t('exporting'));
     try {
       const ext = file.split('.').pop().toLowerCase();
+      let last = file;
       const fmt = ext === 'jpg' || ext === 'jpeg' ? 'jpg' : ext === 'tiff' || ext === 'tif' ? 'tiff' : 'png';
       let count = 0;
       const plan = await eachPage(async (c, i, pl) => {
         const fname = pl.pages.length > 1 ? file.replace(/(\.[^.]+)$/, `-${String(i + 1).padStart(2, '0')}$1`) : file;
-        await window.prisma.fs.write(fname, await encode(c, fmt, { quality: 0.95 }));
+        const where = await window.prisma.fs.write(fname, await encode(c, fmt, { quality: 0.95 }));
+        if (i === 0 && typeof where === 'string') last = where;
         count++;
       }, b);
-      toast(plan.pages.length > 1 ? t('saved_n_pages', count, file.slice(0, file.lastIndexOf('/'))) : t('saved_to', file), 'ok', 5000);
-    } catch (err) { toast(String(err.message || err), 'error'); } finally { b.done(); }
+      toast(plan.pages.length > 1 ? t('saved_n_pages', count, shownPath(last.slice(0, last.lastIndexOf('/')))) : t('saved_to', shownPath(last)), 'ok', 5000);
+    } catch (err) { showError(err); } finally { b.done(); }
   };
 
   modal({

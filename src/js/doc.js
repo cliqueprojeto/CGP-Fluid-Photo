@@ -2,6 +2,7 @@
 // histórico de desfazer/refazer. A base nunca é alterada no lugar: cada operação
 // gera um novo canvas, então o histórico só guarda referências.
 import { ADJUST_DEFAULTS, applyAdjustments, isIdentity } from './adjust.js';
+import { isRaw } from './exif.js';
 import { drawAll, transformObject } from './objects.js';
 
 const PREVIEW_MAX = 2200;
@@ -44,6 +45,8 @@ const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'i
 export function mimeFor(name) { return MIME[(name.split('.').pop() || '').toLowerCase()] || 'image/png'; }
 
 export async function decodeBytes(bytes, name = 'image.png') {
+  // Arquivo cru de câmera: revelado à parte (LibRaw em WebAssembly).
+  if (isRaw(name)) return (await import('./raw.js')).decodeRaw(bytes);
   const type = mimeFor(name);
   const blob = new Blob([bytes], { type });
   if (type === 'image/tiff') {

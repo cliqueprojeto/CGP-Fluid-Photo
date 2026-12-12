@@ -269,5 +269,140 @@ await test('remove a cor clicada só na região conectada', () => {
   assert.equal(inv.data[(10 * 30 + 10) * 4 + 3], 0);
 });
 
+
+console.log('Retoques');
+const retouch = await import(path.join(JS, 'retouch.js'));
+const brush = await import(path.join(JS, 'brush.js'));
+const { localIntent } = await import(path.join(JS, 'intent.js'));
+const errors = await import(path.join(JS, 'errors.js'));
+const mkImg = (w, h, fill) => { const data = new Uint8ClampedArray(w * h * 4); for (let p = 0; p < w * h; p++) { const c = fill(p % w, (p / w) | 0); data.set([...c, 255], p * 4); } return { width: w, height: h, data }; };
+const hueAt = (im, x, y) => { const i = (y * im.width + x) * 4; return retouch.rgbToHsl(im.data[i], im.data[i + 1], im.data[i + 2])[0]; };
+
+await test('trocar cor: verde vira roxo e o resto não muda', () => {
+  const im = mkImg(40, 20, (x) => (x < 20 ? [40, 200, 70] : [40, 80, 220]));
+  const r = retouch.replaceColor(im, { from: 'verde', to: 'roxo' });
+  assert.ok(r.changed > 300, `mudou ${r.changed}`);
+  const h = hueAt(im, 5, 5);
+  assert.ok(h > 250 && h < 300, `tom ${h}`);
+  assert.deepEqual([...im.data.slice((5 * 40 + 30) * 4, (5 * 40 + 30) * 4 + 3)], [40, 80, 220], 'azul intacto');
+});
+await test('trocar cor: nomes em inglês, espanhol e #hex', () => {
+  for (const n of ['purple', 'morado', '#8e44ff', 'lilás']) assert.ok(retouch.parseColor(n)?.h > 250, n);
+  assert.equal(retouch.parseColor('cor que não existe'), null);
+});
+await test('trocar cor: tom predominante sem cor de origem', () => {
+  const im = mkImg(30, 30, (x, y) => (y < 25 ? [30, 190, 80] : [250, 250, 250]));
+  assert.equal(retouch.dominantHue(im).name, 'verde');
+});
+await test('olhos vermelhos: acha o par e corrige sem tocar na pele', () => {
+  const skin = [222, 170, 140];
+  const im = mkImg(400, 200, (x, y) => (Math.hypot(x - 170, y - 100) < 6 || Math.hypot(x - 230, y - 100) < 6 ? [210, 30, 35] : skin));
+  const boxes = retouch.findRedEyes(im);
+  assert.equal(boxes.length, 2, `${boxes.length} olhos`);
+  for (const b of boxes) retouch.fixRedEyeBox(im, b);
+  const i = (100 * 400 + 170) * 4;
+  assert.ok(im.data[i] < 60, `pupila escura: ${im.data[i]}`);
+  assert.deepEqual([...im.data.slice((100 * 400 + 200) * 4, (100 * 400 + 200) * 4 + 3)], skin, 'pele intacta');
+});
+await test('céu: composição respeita a máscara', () => {
+  const base = mkImg(10, 10, () => [100, 100, 100]);
+  const sky = mkImg(10, 10, () => [20, 60, 200]);
+  const mask = new Uint8Array(100); for (let p = 0; p < 50; p++) mask[p] = 255;
+  const out = retouch.composeSky(base, sky, mask, { harmonize: 0 });
+  assert.deepEqual([...out.data.slice(0, 3)], [20, 60, 200]);
+  assert.deepEqual([...out.data.slice(90 * 4, 90 * 4 + 3)], [100, 100, 100]);
+});
+await test('pontas do pincel: quadrada cobre o canto, redonda não', () => {
+  const m1 = new Uint8Array(41 * 41), m2 = new Uint8Array(41 * 41);
+  brush.stampMask(m1, 41, 41, 20, 20, { tip: 'round', size: 30, hardness: 1 });
+  brush.stampMask(m2, 41, 41, 20, 20, { tip: 'square', size: 30, hardness: 1 });
+  const corner = 7 * 41 + 7;
+  assert.equal(m1[corner], 0); assert.equal(m2[corner], 255);
+  const m3 = new Uint8Array(41 * 41);
+  brush.stampMask(m3, 41, 41, 20, 20, { tip: 'round', size: 30, hardness: 1, flow: 0.5 });
+  assert.ok(m3[20 * 41 + 20] <= 128, 'fluxo limita');
+  const m4 = new Uint8Array(41 * 41).fill(255);
+  brush.stampMask(m4, 41, 41, 20, 20, { tip: 'round', size: 10, hardness: 1 }, 0);
+  assert.equal(m4[20 * 41 + 20], 0, 'apagar');
+});
+await test('assistente sem IA entende os pedidos comuns', () => {
+  const name = (q) => localIntent(q)?.[0]?.name;
+  assert.deepEqual(localIntent('Mudar cor da aurora boreal de verde para roxo')[0], { name: 'replace_color', args: { from: 'verde', to: 'roxo' } });
+  assert.equal(localIntent('troque o céu por um pôr do sol')[0].args.preset, 'sunset');
+  assert.equal(name('remover olhos vermelhos'), 'fix_red_eye');
+  assert.equal(name('make it black and white'), 'apply_filter');
+  assert.equal(localIntent('remover a pessoa e manter o fundo')[0].args.invert, true);
+  assert.equal(name('quita el fondo'), 'remove_background');
+  assert.equal(localIntent('qual o melhor filtro?'), null);
+});
+await test('erros: frase simples traduzida e código para o desenvolvedor', () => {
+  setLang('pt');
+  const e = errors.describeError(new Error('Image input modality is not enabled for models/x'));
+  assert.equal(e.code, 'GFP-AI-101');
+  assert.ok(!/modality/i.test(e.text), e.text);
+  assert.equal(errors.describeError('HTTP 429 RESOURCE_EXHAUSTED').code, 'GFP-AI-203');
+  const g = errors.describeError(new TypeError("Cannot read properties of undefined (reading 'x')"));
+  assert.match(g.code, /^GFP-APP-[0-9A-F]{4}$/);
+  assert.ok(!/undefined/.test(g.text));
+  assert.equal(errors.scrub('key=AIzaSyA1234567890abcdefghijk&x=1 sk-abcdefghijklmnop1234'), 'key=AIza…&x=1 sk-…');
+  setLang('en');
+  assert.match(errors.describeError('ENOSPC: no space left').text, /disk is full/);
+  setLang('pt');
+});
+
+const vignette = await import(path.join(JS, 'vignette.js'));
+const beauty = await import(path.join(JS, 'beauty.js'));
+await test('vinheta configurável: bordas, centro, faixas, inversão e cor', () => {
+  const W = 120, H = 80, gray = () => mkImg(W, H, () => [160, 160, 160]);
+  const at = (im, x, y) => im.data[(y * W + x) * 4];
+  const a = gray(); vignette.applyVignette(a, 60, {}, 1);
+  assert.ok(at(a, 1, 1) < 120 && at(a, 60, 40) === 160, 'escurece canto, centro intacto');
+  const inv = gray(); vignette.applyVignette(inv, 60, { invert: true }, 1);
+  assert.ok(at(inv, 60, 40) < 120 && at(inv, 1, 1) > 150, 'invertida afeta o centro');
+  const bars = gray(); vignette.applyVignette(bars, 70, { shape: 'hbars', mid: 60, feather: 10 }, 1);
+  assert.ok(at(bars, 5, 1) < 100 && at(bars, 5, 40) === 160, 'faixas: topo escuro, meio intacto mesmo na lateral');
+  const white = gray(); vignette.applyVignette(white, 50, { style: 'paint', color: '#ffffff' }, 1);
+  assert.ok(at(white, 1, 1) > 190, 'tinta branca clareia');
+  const moved = gray(); vignette.applyVignette(moved, 60, { cx: 80 }, 1);
+  assert.ok(at(moved, 108, 40) > at(moved, 12, 40), 'centro deslocado para a direita');
+  assert.deepEqual(gray().data, vignette.applyVignette(gray(), 0, { style: 'paint' }, 1).data, 'zero não muda nada');
+  // Sem adjust.vig a vinheta antiga continua igual; com ele, os ajustes neutros seguem neutros.
+  assert.ok(isIdentity({ ...ADJUST_DEFAULTS, vig: { ...vignette.VIG_DEFAULTS } }, 'none'));
+  const out = applyAdjustments(gray(), { ...ADJUST_DEFAULTS, vignette: 50, vig: { shape: 'hbars', mid: 60, feather: 10 } }, 'none');
+  assert.ok(out.data[(1 * W + 5) * 4] < 110 && out.data[(40 * W + 5) * 4] === 160);
+});
+await test('correções: pele lisa só na pele, pontos compactos somem, borda comprida fica', () => {
+  const W = 160, H = 160;
+  const skin = [214, 168, 140];
+  const im = mkImg(W, H, (x, y) => {
+    if (Math.hypot(x - 50, y - 60) < 3) return [150, 90, 80];       // espinha
+    if (x >= 100 && x <= 102 && y > 20 && y < 140) return [120, 80, 70]; // risco comprido (contorno)
+    return skin;
+  });
+  const mask = beauty.skinMask(im);
+  assert.ok(mask[(80 * W + 20)] > 150, 'tom de pele reconhecido');
+  const spots = beauty.findBlemishes(im, mask, 1);
+  assert.ok(spots[60 * W + 50] > 0, 'espinha encontrada');
+  assert.equal(spots[80 * W + 101], 0, 'risco comprido não é espinha');
+  const healed = beauty.healSpots(im, spots, 1);
+  const p = (60 * W + 50) * 4;
+  assert.ok(Math.abs(healed.data[p] - skin[0]) < 25, `espinha some (${healed.data[p]})`);
+  const g = beauty.guessFace(mkImg(200, 240, (x, y) => (((x - 100) / 70) ** 2 + ((y - 120) / 95) ** 2 < 1 ? skin : [40, 60, 90])));
+  assert.ok(g && g.box.w > 100 && g.box.w < 170, 'rosto estimado pela pele');
+  const f = beauty.faceFromBox(g.box);
+  assert.ok(f.leftEye.x < f.rightEye.x && f.nose.y > f.leftEye.y && f.mouth.y > f.nose.y, 'pontos do rosto em ordem');
+});
+await test('camadas e correções pelo assistente sem IA', () => {
+  const k = (q) => localIntent(q)?.[0];
+  assert.deepEqual(k('diminuir o nariz'), { name: 'portrait_retouch', args: { kind: 'nose_small' } });
+  assert.deepEqual(k('deixar os olhos azuis'), { name: 'portrait_retouch', args: { kind: 'eye_color', color: 'azul' } });
+  assert.equal(k('tirar as espinhas').args.kind, 'pimples');
+  assert.equal(k('emagrecer').args.kind, 'slim');
+  assert.equal(k('colocar vinheta cinema').args.preset, 'cinema');
+  assert.equal(k('tirar a vinheta').args.amount, 0);
+  assert.equal(k('quitar manchas de la piel').args.kind, 'spots');
+  assert.equal(k('olhos vermelhos').name, 'fix_red_eye');
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

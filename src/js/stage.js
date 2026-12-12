@@ -2,7 +2,8 @@
 // conforme a ferramenta ativa.
 import { app, emit } from './state.js';
 import { drawAll, hitTest, bbox, translate, resizeTo, newId, BOX_TYPES, measureText, fontCSS } from './objects.js';
-import { paintMask, magicWand, unionMask, subtractMask } from './removal.js';
+import { magicWand, unionMask, subtractMask } from './removal.js';
+import { stampMask, stampSpacing, normBrush } from './brush.js';
 import { makeCanvas, ctx2d, canvasData } from './doc.js';
 import { t } from './i18n.js';
 import { $ } from './ui.js';
@@ -23,10 +24,10 @@ export function initStage() {
   wrap = $('#stage-wrap');
   ctx = canvas.getContext('2d');
   new ResizeObserver(() => { resize(); if (view.fitted) fit(); else requestRender(); }).observe(wrap);
-  canvas.addEventListener('pointerdown', onDown);
-  canvas.addEventListener('pointermove', onMove);
-  canvas.addEventListener('pointerup', onUp);
-  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('pointerdown', touchDown);
+  canvas.addEventListener('pointermove', touchMove);
+  canvas.addEventListener('pointerup', touchUp);
+  canvas.addEventListener('pointercancel', touchUp);
   canvas.addEventListener('pointerleave', () => { pointer.inside = false; requestRender(); });
   canvas.addEventListener('pointerenter', () => { pointer.inside = true; });
   canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -108,14 +109,15 @@ const css = (name) => getComputedStyle(document.body).getPropertyValue(name).tri
 // quadro (pincel), não na foto inteira: em fotos grandes o traço não engasga.
 let maskRect = null, maskTint = '';
 export function maskStamp(x, y, r) {
-  const b = { x0: Math.floor(x - r - 1), y0: Math.floor(y - r - 1), x1: Math.ceil(x + r + 1), y1: Math.ceil(y + r + 1) };
+  const b = { x0: Math.floor(x - r - 2), y0: Math.floor(y - r - 2), x1: Math.ceil(x + r + 2), y1: Math.ceil(y + r + 2) };
   if (!maskDirty || maskRect) maskRect = maskRect ? { x0: Math.min(maskRect.x0, b.x0), y0: Math.min(maskRect.y0, b.y0), x1: Math.max(maskRect.x1, b.x1), y1: Math.max(maskRect.y1, b.y1) } : b;
   maskDirty = true;
 }
 function updateMaskCanvas() {
   const m = app.mask;
   if (!m) { maskCanvas = null; maskRect = null; return; }
-  const tint = css('--accent') || '#8bdbfa';
+  // Vermelho para remover, verde para manter: visível sobre qualquer foto.
+  const tint = app.maskKeep ? '#19d68c' : '#ff2e63';
   const full = !maskCanvas || maskCanvas.width !== m.w || maskCanvas.height !== m.h || !maskRect || tint !== maskTint;
   if (!maskCanvas || maskCanvas.width !== m.w || maskCanvas.height !== m.h) maskCanvas = makeCanvas(m.w, m.h);
   maskTint = tint;
@@ -133,7 +135,11 @@ function updateMaskCanvas() {
     for (let xx = 0; xx < w; xx++, p++, i += 4) {
       const v = M[p];
       if (!v) continue;
-      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = v * 0.5;
+      // Borda da seleção em branco: dá para ver o contorno mesmo em áreas da mesma cor.
+      const gx = x0 + xx, gy = y0 + yy;
+      const edge = v > 127 && (gx === 0 || gy === 0 || gx === m.w - 1 || gy === m.h - 1 || M[p - 1] < 128 || M[p + 1] < 128 || M[p - m.w] < 128 || M[p + m.w] < 128);
+      if (edge) { d[i] = 255; d[i + 1] = 255; d[i + 2] = 255; d[i + 3] = 235; continue; }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = v * 0.55;
     }
   }
   ctx2d(maskCanvas).putImageData(id, x0, y0);
@@ -217,15 +223,29 @@ function render() {
       }
     }
     if (pointer.inside && app.colorKey) drawLoupe();
-    if (pointer.inside && brushTool()) {
-      const r = (app.brush.size / 2) * view.zoom;
-      ctx.beginPath(); ctx.arc(pointer.x, pointer.y, Math.max(2, r), 0, Math.PI * 2);
-      ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.stroke();
-      ctx.beginPath(); ctx.arc(pointer.x, pointer.y, Math.max(2, r) - 1.2, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke();
-    }
+    if (pointer.inside && brushTool()) drawBrushCursor(pointer.x, pointer.y, (app.brush.size / 2) * view.zoom, normBrush(app.brush));
+    else if (pointer.inside && app.mode === 'edit' && app.panel === 'draw' && app.tool === 'pen' && !drag && (app.draw.width || 0) >= 6) drawBrushCursor(pointer.x, pointer.y, app.draw.width / 2, { tip: 'round', hardness: 1 });
   }
   emit('rendered');
+}
+
+// Contorno da ponta sob o cursor (duas linhas, clara e escura, para aparecer
+// em qualquer foto), com uma cruz quando o pincel é muito pequeno.
+function drawBrushCursor(x, y, r, b) {
+  r = Math.max(2, r);
+  const path = (rr) => {
+    ctx.beginPath();
+    if (b.tip === 'square') ctx.rect(x - rr, y - rr, rr * 2, rr * 2);
+    else if (b.tip === 'flat') ctx.ellipse(x, y, rr, Math.max(1, rr * 0.28), (b.angle * Math.PI) / 180, 0, Math.PI * 2);
+    else ctx.arc(x, y, rr, 0, Math.PI * 2);
+  };
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  path(r); ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.stroke();
+  path(Math.max(1, r - 1.2)); ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.stroke();
+  if (b.tip !== 'square' && b.tip !== 'flat' && b.hardness < 0.95 && r > 10) { ctx.setLineDash([3, 3]); path(r * Math.max(0.15, b.hardness)); ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.stroke(); ctx.setLineDash([]); }
+  if (r < 6) { ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.moveTo(x, y - 8); ctx.lineTo(x, y + 8); ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke(); }
+  ctx.restore();
 }
 
 // Antes e depois lado a lado (só para ver; a edição continua no modo normal).
@@ -517,8 +537,11 @@ function cropHandle(x, y) {
 }
 
 // ---------- ponteiro ----------
-export function isMaskTool() { return ['sam', 'brush', 'erase', 'box', 'wand'].includes(app.maskTool) && app.panel === 'remove' && app.maskActive; }
-function brushTool() { return (isMaskTool() && (app.maskTool === 'brush' || app.maskTool === 'erase')) || app.tool === 'alpha-erase' || app.tool === 'alpha-restore'; }
+export function isMaskTool() { return ['sam', 'brush', 'erase', 'magic', 'box', 'wand'].includes(app.maskTool) && app.panel === 'remove' && app.maskActive; }
+const PAINT_TOOLS = ['brush', 'erase', 'magic'];
+function brushTool() { return (isMaskTool() && PAINT_TOOLS.includes(app.maskTool)) || app.tool === 'alpha-erase' || app.tool === 'alpha-restore' || (app.panel === 'retouch' && app.tool.startsWith('rt-')); }
+// Pincel de pixels ativo (máscara, borracha mágica, refino): as teclas [ e ] mudam o tamanho.
+export const pixelBrushActive = () => brushTool();
 
 export function updateCursor() {
   if (!canvas) return;
@@ -562,15 +585,88 @@ function onDblClick(e) {
   }
 }
 
+// ---------- toque (celular, tablet, tela sensível) ----------
+// Dois dedos: pinça para zoom e arrasto da foto, em qualquer modo e ferramenta.
+// Um dedo: a ferramenta só começa após um instante ou um movimento, para que o
+// segundo dedo da pinça não risque a foto. No visualizador, deslizar troca de foto
+// e o toque duplo amplia.
+const touches = new Map();
+let pinch = null;
+let held = null;
+let lastTap = null;
+function touchDown(e) {
+  if (e.pointerType !== 'touch') return onDown(e);
+  touches.set(e.pointerId, local(e));
+  if (touches.size === 2) {
+    if (held) { clearTimeout(held.timer); held = null; }
+    else if (drag) { if (drag.type === 'pan' || drag.type === 'dev') drag = null; else onUp(e); }
+    const [a, b] = [...touches.values()];
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
+    return;
+  }
+  if (touches.size > 2 || pinch) return;
+  held = { e, timer: setTimeout(flushHeld, 70) };
+}
+function flushHeld() {
+  if (!held) return;
+  const ev = held.e;
+  clearTimeout(held.timer);
+  held = null;
+  onDown(ev);
+}
+function touchMove(e) {
+  if (e.pointerType !== 'touch') return onMove(e);
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, local(e));
+  if (pinch) {
+    if (touches.size < 2 || !app.doc) return;
+    const [a, b] = [...touches.values()];
+    const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    zoomTo(view.zoom * (d / pinch.d), mx, my);
+    view.ox += mx - pinch.mx;
+    view.oy += my - pinch.my;
+    pinch = { d, mx, my };
+    requestRender();
+    return;
+  }
+  if (held && held.e.pointerId === e.pointerId) {
+    const [x0, y0] = local(held.e), [x, y] = local(e);
+    if (Math.hypot(x - x0, y - y0) < 8) return;
+    flushHeld();
+  }
+  onMove(e);
+}
+function touchUp(e) {
+  if (e.pointerType !== 'touch') return onUp(e);
+  touches.delete(e.pointerId);
+  if (pinch) { if (!touches.size) pinch = null; return; }
+  if (held && held.e.pointerId === e.pointerId) flushHeld();
+  const dr = drag;
+  if (dr?.type === 'pan' && app.mode === 'viewer' && dr.fitted) {
+    const [sx, sy] = local(e);
+    const dx = sx - dr.sx, dy = sy - dr.sy;
+    onUp(e);
+    if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.4) { app.hooks.navigate?.(dx < 0 ? 1 : -1); return; }
+    if (Math.abs(dx) + Math.abs(dy) < 10) {
+      const now = performance.now();
+      if (lastTap && now - lastTap.t < 320 && Math.hypot(sx - lastTap.x, sy - lastTap.y) < 30) { lastTap = null; onDblClick(e); return; }
+      lastTap = { t: now, x: sx, y: sy };
+    }
+    if (dr.moved) fit();
+    return;
+  }
+  onUp(e);
+}
+
 function onDown(e) {
   if (!app.doc) return;
-  canvas.setPointerCapture(e.pointerId);
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* o dedo já saiu da tela */ }
   const [sx, sy] = local(e);
   const [ix, iy] = toImage(sx, sy);
   const d = app.doc;
 
   if (e.button === 1 || spaceDown || app.tool === 'pan' || (app.mode === 'viewer' && e.button === 0)) {
-    drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy, moved: false };
+    drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy, moved: false, fitted: view.fitted };
     canvas.style.cursor = 'grabbing';
     return;
   }
@@ -605,10 +701,12 @@ function onDown(e) {
 
   if (isMaskTool()) {
     emit('mask-pointer', { phase: 'down', x: ix, y: iy, e });
-    if (app.maskTool === 'brush' || app.maskTool === 'erase') {
-      drag = { type: 'mask-paint', last: [ix, iy] };
+    if (PAINT_TOOLS.includes(app.maskTool)) {
+      // Alt com o pincel desmarca, como numa borracha temporária.
+      const value = app.maskTool === 'erase' || (e.altKey && app.maskTool === 'brush') ? 0 : 255;
+      drag = { type: 'mask-paint', last: [ix, iy], value, seed: (Math.random() * 1e6) | 0, n: 0 };
       ensureMask();
-      paintMask(app.mask.data, app.mask.w, app.mask.h, ix, iy, app.brush.size / 2, app.brush.hardness, app.maskTool === 'erase' ? 0 : 255);
+      stampMask(app.mask.data, app.mask.w, app.mask.h, ix, iy, app.brush, value, drag.seed);
       maskStamp(ix, iy, app.brush.size / 2);
       requestRender();
     } else if (app.maskTool === 'box') drag = { type: 'box-select', x0: ix, y0: iy, x1: ix, y1: iy };
@@ -625,6 +723,13 @@ function onDown(e) {
   if (app.tool === 'alpha-erase' || app.tool === 'alpha-restore') {
     emit('alpha-stroke', { phase: 'down', x: ix, y: iy });
     drag = { type: 'alpha', last: [ix, iy] };
+    return;
+  }
+
+  if (app.tool === 'redeye' && app.panel === 'remove') { emit('redeye-click', { x: ix, y: iy }); return; }
+  if (app.panel === 'retouch' && app.tool.startsWith('rt-')) {
+    emit('retouch-stroke', { phase: 'down', x: ix, y: iy });
+    drag = { type: 'retouch', last: [ix, iy] };
     return;
   }
 
@@ -670,7 +775,7 @@ function onDown(e) {
   const base = { id: newId(), color: s.color, width: sw, opacity: s.opacity, shadow: s.shadow };
   let o = null;
   switch (app.tool) {
-    case 'pen': o = { ...base, type: 'pen', points: [[ix, iy]] }; break;
+    case 'pen': o = { ...base, type: 'pen', tip: s.tip || 'round', points: [[ix, iy]] }; break;
     case 'highlighter': o = { ...base, type: 'highlighter', width: Math.max(14 / view.zoom, sw * 3), shadow: false, points: [[ix, iy]] }; break;
     case 'line': o = { ...base, type: 'line', x1: ix, y1: iy, x2: ix, y2: iy, dash: s.dash }; break;
     case 'arrow': o = { ...base, type: 'arrow', x1: ix, y1: iy, x2: ix, y2: iy, head: s.arrowHead, dash: s.dash, both: s.arrowBoth, curve: s.arrowCurve }; break;
@@ -718,7 +823,7 @@ function onMove(e) {
     requestRender();
   }
   if (!drag) {
-    if (brushTool() || app.devMask) requestRender();
+    if (brushTool() || app.devMask || (app.tool === 'pen' && app.panel === 'draw')) requestRender();
     const dc = app.mode === 'edit' && !app.crop ? app.hooks.devCursor?.(ix, iy, sx, sy) : '';
     if (dc) { canvas.style.cursor = dc; return; }
     if (app.mode === 'edit' && app.tool === 'select' && !app.crop) {
@@ -831,15 +936,16 @@ function dragMove(e, sx, sy, ix, iy) {
     case 'mask-paint': {
       const [lx, ly] = drag.last;
       const dist = Math.hypot(ix - lx, iy - ly);
-      // Carimbos a cada 1/8 do diâmetro (no máximo 2 px): traço contínuo, sem contas.
-      const step = Math.max(1, Math.min(2, app.brush.size / 8));
-      for (let s = step; s <= dist; s += step) paintMask(app.mask.data, app.mask.w, app.mask.h, lx + ((ix - lx) * s) / dist, ly + ((iy - ly) * s) / dist, app.brush.size / 2, app.brush.hardness, app.maskTool === 'erase' ? 0 : 255);
+      // Carimbos com espaçamento da ponta: traço contínuo, sem contas.
+      const step = normBrush(app.brush).tip === 'round' || normBrush(app.brush).tip === 'soft' ? Math.max(1, Math.min(2, app.brush.size / 8)) : stampSpacing(app.brush);
+      for (let s = step; s <= dist; s += step) stampMask(app.mask.data, app.mask.w, app.mask.h, lx + ((ix - lx) * s) / dist, ly + ((iy - ly) * s) / dist, app.brush, drag.value, drag.seed + ++drag.n);
       if (dist > 0) { maskStamp(lx, ly, app.brush.size / 2); maskStamp(ix, iy, app.brush.size / 2); }
       drag.last = [ix, iy];
       break;
     }
     case 'box-select': drag.x1 = ix; drag.y1 = iy; break;
     case 'alpha': emit('alpha-stroke', { phase: 'move', x: ix, y: iy, from: drag.last }); drag.last = [ix, iy]; break;
+    case 'retouch': emit('retouch-stroke', { phase: 'move', x: ix, y: iy, from: drag.last }); drag.last = [ix, iy]; break;
     default: break;
   }
 }
@@ -896,8 +1002,9 @@ function onUp(e) {
     const box = { x: Math.min(dr.x0, dr.x1), y: Math.min(dr.y0, dr.y1), w: Math.abs(dr.x1 - dr.x0), h: Math.abs(dr.y1 - dr.y0) };
     if (box.w > 3 && box.h > 3) emit('mask-pointer', { phase: 'box', box, e });
   }
-  if (dr.type === 'mask-paint') { maskChanged(); emit('mask-updated'); }
+  if (dr.type === 'mask-paint') { maskChanged(); emit('mask-updated'); if (app.maskTool === 'magic') emit('magic-erase'); }
   if (dr.type === 'alpha') emit('alpha-stroke', { phase: 'up' });
+  if (dr.type === 'retouch') emit('retouch-stroke', { phase: 'up' });
   if (['move', 'resize', 'rotate', 'endpoint', 'create', 'tail'].includes(dr.type)) { d.touch(); emit('doc-changed'); }
   requestRender();
 }

@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('prisma', {
     reveal: call('fs:reveal'),
     exists: call('fs:exists'),
   },
+  logError: call('log:error'),
+  update: { check: call('update:check'), install: call('update:install'), onProgress: on('update:progress') },
   clip: { readImage: call('clip:read-image'), writeImage: call('clip:write-image'), writeText: call('clip:write-text'), writeFiles: call('clip:write-files') },
   whatsapp: call('share:whatsapp'),
   startDrag: (files, icon) => ipcRenderer.send('drag:start', { files, icon }),

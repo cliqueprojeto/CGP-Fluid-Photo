@@ -11,7 +11,7 @@
 // quadro a quadro, no contêiner RIFF (VP8X + ANIM + ANMF).
 import { app, saveSettings } from './state.js';
 import { t } from './i18n.js';
-import { h, iconEl, btn, toast, modal, toggle, busy, field, segmented } from './ui.js';
+import { h, iconEl, btn, toast, modal, toggle, busy, field, segmented, showError } from './ui.js';
 import { makeCanvas, ctx2d, canvasData } from './doc.js';
 import { canvasBytes } from './export.js';
 import { trimTransparent } from './removal.js';
@@ -247,6 +247,11 @@ async function iconFrom(canvas) {
   return canvasBytes(c, 'image/png');
 }
 export async function sendToWhatsApp({ files, preview, imageBytes, sticker = false }) {
+  // Android: entrega direto ao WhatsApp (ou à folha de compartilhar, se ele não estiver instalado).
+  if (P.android) {
+    try { await P.whatsapp({ files: files?.length ? files : undefined, bytes: files?.length ? undefined : imageBytes }); } catch (err) { showError(err); }
+    return null;
+  }
   try {
     if (imageBytes) await P.clip.writeImage(imageBytes);
     else await P.clip.writeFiles(files);
@@ -287,7 +292,7 @@ export async function shareImage(canvas, name = 'foto') {
     const png = await canvasBytes(canvas, 'image/png');
     b.done();
     return sendToWhatsApp({ files: [file], preview: canvas, imageBytes: png });
-  } catch (err) { b.done(); toast(String(err.message || err), 'error'); return null; }
+  } catch (err) { b.done(); showError(err); return null; }
 }
 
 // Fotos da galeria: vão os próprios arquivos (copiados como arquivos).
@@ -351,7 +356,7 @@ export async function stickerDialog(src, name = 'figurinha') {
     footer: [
       btn(`${t('wa_pack_add')} (${pack().items.length}/${WA.packMax})`, 'plus', async (e) => {
         const label = e.currentTarget.querySelector('span');
-        try { await savePackItem(result); if (label) label.textContent = `${t('wa_pack_add')} (${pack().items.length}/${WA.packMax})`; toast(t('wa_pack_added'), 'ok'); } catch (err) { toast(String(err.message || err), 'error'); }
+        try { await savePackItem(result); if (label) label.textContent = `${t('wa_pack_add')} (${pack().items.length}/${WA.packMax})`; toast(t('wa_pack_added'), 'ok'); } catch (err) { showError(err); }
       }, 'ghost'),
       btn(t('wa_pack'), 'layers', () => packDialog(), 'ghost'),
       btn(t('save_as'), 'save', () => save(), 'ghost'),

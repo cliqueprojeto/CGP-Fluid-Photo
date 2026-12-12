@@ -24,6 +24,8 @@ export const ADJUST_RANGES = {
 // Filtros: um conjunto de ajustes mais um tom (mono, sépia, divisão de tons).
 import { FILM_FILTERS, BASE_CATS, FILTER_CATS } from './films.js';
 import { isDevNeutral, prepareDev, devPixel, dehaze, detailPass, finishPass } from './develop.js';
+import { applyVignette } from './vignette.js';
+import { applyLens, lensActive } from './lens.js';
 export { FILTER_CATS };
 
 const BASE_FILTERS = [
@@ -106,7 +108,7 @@ export function effectiveParams(adjust, filterId, strength = 100) {
 
 export function isIdentity(adjust, filterId) {
   if (filterId && filterId !== 'none') return false;
-  return Object.entries(adjust || {}).every(([k, v]) => (k === 'dev' ? isDevNeutral(v) : !v));
+  return Object.entries(adjust || {}).every(([k, v]) => (k === 'dev' ? isDevNeutral(v) : k === 'vig' ? true : !v));
 }
 
 // Tabelas por canal: exposição, brilho, contraste, brancos/pretos, desbotar.
@@ -177,8 +179,10 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
   const { width: w, height: h } = img;
   const dev = adjust?.dev || null;
   let src = img.data;
+  // Correções de lente primeiro: geometria e vinheta da lente valem para tudo.
+  if (dev?.lens && lensActive(dev.lens)) src = applyLens({ width: w, height: h, data: src }, dev.lens).data;
   // Revelação: remover névoa trabalha sobre a imagem de entrada.
-  if (dev?.dehaze) { src = Uint8ClampedArray.from(src); dehaze(src, w, h, dev.dehaze / 100, scale); }
+  if (dev?.dehaze) { if (src === img.data) src = Uint8ClampedArray.from(src); dehaze(src, w, h, dev.dehaze / 100, scale); }
   const D = dev ? prepareDev(dev, w, h) : null;
   const px = [0, 0, 0];
   const out = new Uint8ClampedArray(src.length);
@@ -204,7 +208,9 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
   const sat = p.saturation / 100, vib = p.vibrance / 100;
   const hue = (p.hue * Math.PI) / 180;
   const cosH = Math.cos(hue), sinH = Math.sin(hue);
-  const vig = p.vignette / 100, grain = p.grain / 100;
+  // Com adjust.vig a vinheta configurável substitui a antiga (aplicada no fim).
+  const vigCfg = adjust?.vig || null;
+  const vig = vigCfg ? 0 : p.vignette / 100, grain = p.grain / 100;
   const cx = w / 2, cy = h / 2, maxD = Math.sqrt(cx * cx + cy * cy);
   let seed = 1234567;
   const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
@@ -315,8 +321,9 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
   let result = { width: w, height: h, data: out };
   if (dev) {
     detailPass(result, dev, p.sharpness / 100, scale);
-    finishPass(result, dev, p.vignette, p.grain, scale);
+    finishPass(result, dev, vigCfg ? 0 : p.vignette, p.grain, scale);
   }
+  if (vigCfg && p.vignette) applyVignette(result, p.vignette, vigCfg, scale, gaussianRGBA);
   if (film?.halation) halation(result, film.halation * film.k);
   if (film?.leak) lightLeak(result, film.leak, film.k);
   if (film?.fx) result = comicFX(result, film.fx, film.k);

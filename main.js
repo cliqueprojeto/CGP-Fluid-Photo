@@ -13,7 +13,9 @@ const { execFile } = require('node:child_process');
 
 const APP_ID = 'gcp-fluid-photo';
 const VERSION = require('./package.json').version;
-const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.svg', '.ico', '.tif', '.tiff', '.jfif', '.pjpeg', '.apng', '.heic', '.heif']);
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.svg', '.ico', '.tif', '.tiff', '.jfif', '.pjpeg', '.apng', '.heic', '.heif',
+  // Arquivos crus de câmera (negativo digital): revelados pelo LibRaw no app.
+  '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf', '.kdc', '.mef', '.mos', '.mrw', '.rwl']);
 
 app.setName('GCP-Fluid Photo');
 // Um esquema próprio dá à página um contexto seguro (Cache API, WebGPU, WASM com
@@ -286,27 +288,42 @@ function iconSVG(t) {
   const acc = c.accent || '#8bdbfa';
   // Espectro do próprio tema: o ícone muda de cor junto com o Omarchy.
   const spec = [c.red || '#ff6b6b', c.orange || c.yellow || '#ffa94d', c.yellow || '#ffd43b', c.green || '#69db7c', c.cyan || '#3bc9db', c.blue || '#4dabf7', c.magenta || '#b197fc'];
-  const arcs = spec.map((col, i) => {
-    const r = 168 - i * 13;
-    return `<path d="M${256 - r} 372 A${r} ${r} 0 0 1 ${256 + r} 372" fill="none" stroke="${col}" stroke-width="13"/>`;
+  // Prisma de linhas arredondadas: a luz entra pela face esquerda e sai pela
+  // direita como uma onda fluida de cores (cada faixa entre duas curvas).
+  const A = [236, 128], L = [114, 376], R = [358, 376];
+  const lerp = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+  const inP = lerp(L, A, 0.46);
+  const exits = Array.from({ length: 8 }, (_, j) => lerp(A, R, 0.38 + j * 0.037));
+  const curve = (j) => {
+    const [x0, y0] = exits[j];
+    const y1 = 214 + j * 17;
+    return { s: [x0, y0], c1: [x0 + 70, y0 - 46 + j * 2], c2: [404, y1 + 58 + j * 3], e: [500, y1] };
+  };
+  const f = (n) => Math.round(n * 10) / 10;
+  const bands = spec.map((col, i) => {
+    const u = curve(i), v = curve(i + 1);
+    return `<path d="M${f(u.s[0])} ${f(u.s[1])} C${f(u.c1[0])} ${f(u.c1[1])} ${f(u.c2[0])} ${f(u.c2[1])} ${f(u.e[0])} ${f(u.e[1])} L${f(v.e[0])} ${f(v.e[1])} C${f(v.c2[0])} ${f(v.c2[1])} ${f(v.c1[0])} ${f(v.c1[1])} ${f(v.s[0])} ${f(v.s[1])} Z" fill="${col}"/>`;
   }).join('');
+  const e0 = exits[0], e7 = exits[7];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
 <defs>
 <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg2}"/><stop offset="1" stop-color="${bg}"/></linearGradient>
-<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${acc}"/><stop offset="1" stop-color="${acc}" stop-opacity="1"/></linearGradient>
-<clipPath id="f"><rect x="104" y="128" width="304" height="264" rx="28"/></clipPath>
+<linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fg}" stop-opacity=".16"/><stop offset="1" stop-color="${fg}" stop-opacity=".03"/></linearGradient>
+<linearGradient id="l" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${fg}" stop-opacity=".75"/><stop offset="1" stop-color="${fg}" stop-opacity=".22"/></linearGradient>
+<clipPath id="q"><rect x="24" y="24" width="464" height="464" rx="104"/></clipPath>
 </defs>
 <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#g)"/>
-<rect x="25.5" y="25.5" width="461" height="461" rx="102.5" fill="none" stroke="${acc}" stroke-opacity=".3" stroke-width="3"/>
-<g clip-path="url(#f)">
-<rect x="104" y="128" width="304" height="264" fill="${bg}"/>
-<g opacity=".9">${arcs}</g>
-<path d="M104 392 L104 330 L190 262 L246 312 L300 268 L408 352 L408 392Z" fill="url(#m)"/>
-<path d="M104 392 L104 360 L170 322 L230 360 L290 336 L408 392Z" fill="${bg}" opacity=".45"/>
+<g clip-path="url(#q)">
+<path d="M${A[0]} ${A[1]} L${R[0]} ${R[1]} L${L[0]} ${L[1]} Z" fill="url(#p)"/>
+<path d="M${A[0]} ${A[1]} L272 ${R[1]}" stroke="${fg}" stroke-opacity=".13" stroke-width="5" stroke-linecap="round"/>
+<g opacity=".95">${bands}</g>
+<path d="M${f(inP[0])} ${f(inP[1])} L${f(e0[0])} ${f(e0[1])} L${f(e7[0])} ${f(e7[1])} Z" fill="url(#l)"/>
+<path d="M14 352 L${f(inP[0])} ${f(inP[1])}" stroke="${fg}" stroke-width="11" stroke-linecap="round"/>
 </g>
-<rect x="104" y="128" width="304" height="264" rx="28" fill="none" stroke="${fg}" stroke-width="16"/>
-<path d="M396 70 C400 104 410 114 444 118 C410 122 400 132 396 166 C392 132 382 122 348 118 C382 114 392 104 396 70Z" fill="${fg}" stroke="${bg2}" stroke-width="10" paint-order="stroke"/>
-<circle cx="448" cy="186" r="9" fill="${acc}"/>
+<path d="M${A[0]} ${A[1]} L${R[0]} ${R[1]} L${L[0]} ${L[1]} Z" fill="none" stroke="${fg}" stroke-width="16" stroke-linejoin="round"/>
+<rect x="25.5" y="25.5" width="461" height="461" rx="102.5" fill="none" stroke="${acc}" stroke-opacity=".3" stroke-width="3"/>
+<path d="M392 62 C396 96 406 106 440 110 C406 114 396 124 392 158 C388 124 378 114 344 110 C378 106 388 96 392 62Z" fill="${fg}" stroke="${bg2}" stroke-width="10" paint-order="stroke"/>
+<circle cx="446" cy="176" r="9" fill="${acc}"/>
 </svg>`;
 }
 
@@ -344,11 +361,13 @@ async function listImages(dir, recursive, depth = 0, out = []) {
 // ---------- janela ----------
 function createWindow() {
   const area = screen.getPrimaryDisplay().workAreaSize;
+  // No modo de verificação, GCP_FLUID_TEST_SIZE=1280x800 testa telas menores.
+  const testSize = SCREENSHOT && /^(\d+)x(\d+)$/.exec(process.env.GCP_FLUID_TEST_SIZE || '');
   win = new BrowserWindow({
-    width: Math.min(1560, Math.round(area.width * 0.9)),
-    height: Math.min(980, Math.round(area.height * 0.9)),
-    minWidth: 900,
-    minHeight: 600,
+    width: testSize ? +testSize[1] : Math.min(1560, Math.round(area.width * 0.9)),
+    height: testSize ? +testSize[2] : Math.min(980, Math.round(area.height * 0.9)),
+    minWidth: 360,
+    minHeight: 360,
     show: false,
     backgroundColor: readOmarchyTheme()?.colors.background || '#0f1117',
     title: 'GCP-Fluid Photo',
@@ -371,7 +390,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('prisma://')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
   });
-  if (SCREENSHOT) win.setSize(1500, 940);
+  if (SCREENSHOT) win.setSize(testSize ? +testSize[1] : 1500, testSize ? +testSize[2] : 940);
   win.loadURL('prisma://app/index.html');
   win.once('ready-to-show', () => { if (!SCREENSHOT) win.show(); });
   win.on('closed', () => { win = null; abortAI(); });
@@ -461,6 +480,11 @@ handle('keys:set', async (name, value) => {
   return true;
 });
 handle('ai:request', (req) => aiRequest(req));
+// Atualizações direto das Releases do GitHub (baixa, confere e aplica).
+const { Updater } = require('./updater.js');
+const updater = new Updater({ send: (ch, data) => { try { win?.webContents.send(ch, data); } catch { /* janela fechada */ } } });
+handle('update:check', () => updater.check());
+handle('update:install', () => updater.install());
 handle('net:fetch-json', async (url) => {
   try { const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Photo' } }); return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null }; }
   catch (e) { return { ok: false, error: String(e) }; }
@@ -475,7 +499,7 @@ handle('fs:open-dialog', async (opts = {}) => {
     title: opts.title,
     defaultPath: opts.defaultPath || app.getPath('pictures'),
     properties: opts.folder ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
-    filters: opts.folder ? undefined : [{ name: opts.filterName || 'Imagens', extensions: [...IMAGE_EXT].map((e) => e.slice(1)) }],
+    filters: opts.folder ? undefined : [{ name: opts.filterName || 'Imagens', extensions: Array.isArray(opts.extensions) && opts.extensions.length ? opts.extensions.map((e) => String(e).replace(/[^a-z0-9]/gi, '')).filter(Boolean) : [...IMAGE_EXT].map((e) => e.slice(1)) }],
   });
   return r.canceled ? [] : r.filePaths;
 });
@@ -555,6 +579,18 @@ async function clipReadImage() {
 handle('clip:read-image', () => clipReadImage());
 handle('clip:write-image', (bytes) => clipWriteImage(bytes));
 handle('clip:write-text', async (t) => { await clipboard.writeText(String(t)); return true; });
+// Registro de erros (sem chaves: o app já limpa a mensagem). Fica no perfil e
+// troca de arquivo ao passar de 512 KB.
+handle('log:error', async (e) => {
+  const file = path.join(app.getPath('userData'), 'errors.log');
+  try {
+    const st = await fsp.stat(file).catch(() => null);
+    if (st && st.size > 512 * 1024) await fsp.rename(file, path.join(app.getPath('userData'), 'errors.old.log')).catch(() => {});
+    const line = JSON.stringify({ at: new Date().toISOString(), version: app.getVersion(), code: String(e?.code || '').slice(0, 40), context: String(e?.context || '').slice(0, 120), message: String(e?.message || '').slice(0, 2000), stack: String(e?.stack || '').slice(0, 4000) });
+    await fsp.appendFile(file, `${line}\n`, { mode: 0o600 });
+  } catch { /* sem registro, segue */ }
+  return true;
+});
 
 // Arquivos na área de transferência (como o gerenciador de arquivos copia):
 // colar numa conversa anexa o arquivo, e a figurinha .webp vai como figurinha.

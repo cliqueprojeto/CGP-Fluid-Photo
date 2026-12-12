@@ -1,5 +1,6 @@
 // Objetos sobre a imagem (desenhos, textos, figurinhas). Ficam em coordenadas da
 // imagem e continuam editáveis até a exportação.
+import { strokePen } from './brush.js';
 
 let nextId = 1;
 export const newId = () => `o${Date.now().toString(36)}${(nextId++).toString(36)}`;
@@ -45,7 +46,8 @@ export function bbox(o) {
   if (o.points) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of o.points) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-    const pad = (o.width || 4) / 2;
+    // Spray e neon passam da linha central: a caixa acompanha.
+    const pad = (o.width || 4) * (o.tip === 'spray' ? 1.7 : o.tip === 'neon' ? 1.6 : o.tip === 'calligraphy' ? 0.6 : 0.5);
     return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 };
   }
   if (o.type === 'line' || o.type === 'arrow') {
@@ -74,7 +76,7 @@ export function toLocal(o, x, y) {
 }
 
 export function hitTest(o, x, y, tol) {
-  if (o.hidden) return false;
+  if (o.hidden || o.locked) return false;
   if (o.points) {
     for (let i = 1; i < o.points.length; i++) if (segDist(x, y, ...o.points[i - 1], ...o.points[i]) <= tol + (o.width || 4) / 2) return true;
     return o.points.length === 1 && Math.hypot(x - o.points[0][0], y - o.points[0][1]) <= tol + o.width;
@@ -343,7 +345,39 @@ function arrowHead(ctx, x1, y1, x2, y2, size, style) {
 }
 
 // source: canvas da imagem já ajustada (para desfoque e pixelização).
+// Estilos de camada (brilho externo e contorno) e modo de mesclagem envolvem o
+// desenho do elemento. O brilho e o contorno usam só a sombra do elemento,
+// desenhado fora da tela, para não repetir o próprio elemento por cima.
+const FAR = 20000;
+function shadowOnly(ctx, o, source, redraw, k, color, blur, offs) {
+  const m = ctx.getTransform();
+  const sx = Math.hypot(m.a, m.b) || 1;
+  ctx.save();
+  ctx.translate(-FAR / sx, 0);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = blur * sx;
+  for (const [dx, dy] of offs) {
+    ctx.shadowOffsetX = FAR + dx * sx; ctx.shadowOffsetY = dy * sx;
+    drawObjectRaw(ctx, { ...o, shadow: false }, source, redraw, k);
+  }
+  ctx.restore();
+}
 export function drawObject(ctx, o, source, redraw, k = 1) {
+  if (o.hidden) return;
+  const styled = (o.blend && o.blend !== 'normal') || o.glow || o.outline;
+  if (!styled) return drawObjectRaw(ctx, o, source, redraw, k);
+  ctx.save();
+  if (o.blend && o.blend !== 'normal') ctx.globalCompositeOperation = o.blend;
+  if (o.glow) shadowOnly(ctx, o, source, redraw, k, o.glow, Math.max(4, o.glowSize ?? 18), [[0, 0], [0, 0]]);
+  if (o.outline) {
+    const r = Math.max(1, o.outlineWidth ?? 4);
+    const offs = Array.from({ length: 16 }, (_, i) => [Math.cos((i / 16) * Math.PI * 2) * r, Math.sin((i / 16) * Math.PI * 2) * r]);
+    shadowOnly(ctx, o, source, redraw, k, o.outline, 0, offs);
+  }
+  drawObjectRaw(ctx, o, source, redraw, k);
+  ctx.restore();
+}
+function drawObjectRaw(ctx, o, source, redraw, k = 1) {
   if (o.hidden) return;
   ctx.save();
   ctx.globalAlpha = o.opacity ?? 1;
@@ -365,6 +399,7 @@ export function drawObject(ctx, o, source, redraw, k = 1) {
   switch (o.type) {
     case 'pen':
     case 'highlighter': {
+      if (o.type === 'pen' && o.tip && o.tip !== 'round') { strokePen(ctx, o); break; }
       if (o.type === 'highlighter') { ctx.globalAlpha = (o.opacity ?? 1) * 0.42; ctx.globalCompositeOperation = 'multiply'; ctx.lineCap = 'square'; }
       const p = o.points;
       ctx.beginPath();

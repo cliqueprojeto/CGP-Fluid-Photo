@@ -1,7 +1,7 @@
 // Painel lateral do modo de edição: uma aba por grupo de ferramentas.
 import { app, emit, on, saveSettings } from './state.js';
 import { t, tn } from './i18n.js';
-import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog, isCancel, contextMenu, modal } from './ui.js';
+import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog, isCancel, contextMenu, modal, showError } from './ui.js';
 import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, FILTER_CATS, applyAdjustments, autoEnhance, isIdentity } from './adjust.js';
 import { canvasData, dataToCanvas, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, fit, ensureMask, maskChanged, insertPoint, shrinkToFit, cropInside, updateCursor, view } from './stage.js';
@@ -15,6 +15,11 @@ import { FORMATS } from './export.js';
 import { collagePanel } from './collage-ui.js';
 import { comicPanel } from './comic-ui.js';
 import { developPanel } from './develop-ui.js';
+import { brushControls, penControls } from './brush-ui.js';
+import { SKY_PRESETS, drawSky } from './retouch.js';
+import { retouchPanel } from './retouch-ui.js';
+import { layersPanel } from './layers-ui.js';
+import { vignetteSection } from './vignette-ui.js';
 
 const TABS = [
   { id: 'collage', icon: 'layout', when: () => !!app.doc?.collage },
@@ -25,6 +30,8 @@ const TABS = [
   { id: 'stickers', icon: 'sticker' },
   { id: 'comic', icon: 'balloon' },
   { id: 'remove', icon: 'wand' },
+  { id: 'retouch', icon: 'face' },
+  { id: 'layers', icon: 'layers' },
   { id: 'export', icon: 'download' },
 ];
 
@@ -47,12 +54,22 @@ export function syncRail() {
   const rail = $('#panel-rail');
   rail.innerHTML = '';
   for (const tab of tabs) {
-    rail.append(h('button', { class: `rail-btn ${app.panel === tab.id ? 'on' : ''}`, dataset: { tab: tab.id }, title: t(`tab_${tab.id}`), onclick: () => openPanel(tab.id) },
+    rail.append(h('button', { class: `rail-btn ${app.panel === tab.id ? 'on' : ''}`, dataset: { tab: tab.id }, title: t(`tab_${tab.id}`), onclick: () => railTap(tab.id) },
       iconEl(tab.icon, 19), h('span', {}, t(`tab_${tab.id}`))));
   }
 }
 app.hooks.renderPanel = () => renderPanel();
 app.hooks.openPanel = (id) => openPanel(id);
+
+// Celular em pé: tocar de novo na aba ativa recolhe a folha (mais espaço para a foto);
+// tocar numa aba com a folha recolhida abre de novo.
+const sheetQuery = matchMedia('(max-width: 760px)');
+function railTap(id) {
+  const panel = document.getElementById('panel');
+  if (sheetQuery.matches && app.panel === id) { panel.classList.toggle('sheet-min'); return; }
+  panel.classList.remove('sheet-min');
+  openPanel(id);
+}
 
 export function openPanel(id) {
   if (app.panel === id) return renderPanel();
@@ -60,6 +77,8 @@ export function openPanel(id) {
   app.panel = id;
   if (body) body.scrollTop = 0;
   for (const b of document.querySelectorAll('.rail-btn')) b.classList.toggle('on', b.dataset.tab === id);
+  // Na faixa rolável do celular, a aba aberta fica sempre à vista.
+  if (sheetQuery.matches) document.querySelector('.rail-btn.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   if (id === 'crop') enterCrop();
   if (id !== 'draw' && !['select', 'pan'].includes(app.tool)) app.tool = 'select';
   renderPanel();
@@ -72,6 +91,7 @@ function leavePanel(from) {
   if (from === 'crop' && app.crop) { app.crop = null; fit(); }
   if (from === 'remove') { exitMask(); app.signatureMode = false; app.colorKey = null; app.ckPreview = null; if (app.tool.startsWith('alpha')) app.tool = 'select'; app.detections = []; }
   if (from === 'draw' && app.tool === 'pick') app.tool = 'select';
+  if (from === 'retouch' && app.tool.startsWith('rt-')) app.tool = 'select';
 }
 
 export function renderPanel() {
@@ -81,7 +101,7 @@ export function renderPanel() {
   body.innerHTML = '';
   if (!app.doc) { body.append(h('div', { class: 'panel-empty' }, iconEl('image', 32), h('p', {}, t('open_to_edit')))); return; }
   const develop = app.settings.editorMode === 'develop';
-  const fn = { collage: collagePanel, adjust: develop ? developPanel : adjustPanel, filters: filtersPanel, crop: cropPanel, draw: drawPanel, stickers: stickersPanel, comic: comicPanel, remove: removePanel, export: exportPanel }[app.panel];
+  const fn = { collage: collagePanel, adjust: develop ? developPanel : adjustPanel, filters: filtersPanel, crop: cropPanel, draw: drawPanel, stickers: stickersPanel, comic: comicPanel, retouch: retouchPanel, layers: layersPanel, remove: removePanel, export: exportPanel }[app.panel];
   const headKey = app.panel === 'adjust' && develop ? 'develop' : app.panel;
   body.append(h('div', { class: 'panel-head' }, h('h3', {}, t(`tab_${headKey}`)), h('p', {}, t(`tab_${headKey}_desc`))));
   fn?.(body);
@@ -112,6 +132,7 @@ function adjustPanel(el) {
   for (const g of ADJUST_GROUPS) {
     const sec = section(t(`grp_${g.id}`));
     for (const k of g.keys) {
+      if (k === 'vignette') continue;
       const [min, max] = ADJUST_RANGES[k];
       const s = slider({
         label: t(`adj_${k}`), min, max, value: d.adjust[k] || 0, reset: 0,
@@ -124,7 +145,24 @@ function adjustPanel(el) {
     }
     el.append(sec);
   }
+  el.append(vignetteSection({ sliderRef: (s) => { sliderRefs.vignette = s; } }));
+  el.append(recolorSection());
   el.append(h('p', { class: 'hint' }, t('dblclick_reset')));
+}
+
+// Trocar uma cor por outra (ex.: aurora verde → roxa), sem IA.
+const RECOLOR_FROM = [['vermelho', '#e02424'], ['laranja', '#ff8a00'], ['amarelo', '#ffd400'], ['verde', '#2ecc40'], ['ciano', '#00c8d6'], ['azul', '#2f6bff'], ['roxo', '#8e44ff'], ['rosa', '#ff4fa3']];
+function recolorSection() {
+  const st = (app.recolor ||= { from: 'verde', to: '#8e44ff', tolerance: 0, strength: 100 });
+  const sw = (list, val, onPick) => h('div', { class: 'swatches' }, list.map(([id, hex]) => h('button', { class: `sw ${val === id || val === hex ? 'on' : ''}`, type: 'button', title: t(`col_${id}`), style: `--c:${hex}`, onclick: () => { onPick(id, hex); renderPanel(); } })));
+  return section(t('recolor_title'),
+    h('p', { class: 'hint' }, t('recolor_hint')),
+    field(t('recolor_from'), sw(RECOLOR_FROM, st.from, (id) => { st.from = id; })),
+    field(t('recolor_to'), h('div', { class: 'row gap wrap' }, sw(RECOLOR_FROM, st.to, (_id, hex) => { st.to = hex; }),
+      h('input', { type: 'color', class: 'color-in', value: /^#/.test(st.to) ? st.to : '#8e44ff', title: t('recolor_custom'), oninput: (e) => { st.to = e.target.value; } }))),
+    slider({ label: t('recolor_range'), min: 0, max: 60, value: st.tolerance, format: (v) => (v ? `${v}°` : t('auto')), reset: 0, onInput: (v) => { st.tolerance = v; } }),
+    slider({ label: t('strength'), min: 10, max: 100, value: st.strength, format: (v) => `${v}%`, reset: 100, onInput: (v) => { st.strength = v; } }),
+    btn(t('recolor_apply'), 'droplet', () => run(() => ops.replaceColor({ from: st.from, to: st.to, tolerance: st.tolerance || undefined, strength: st.strength }), t('recolor_done')), 'primary full'));
 }
 
 function refreshSliders() { for (const [k, s] of Object.entries(sliderRefs)) if (s.isConnected) s.set(app.doc.adjust[k] || 0); }
@@ -399,7 +437,7 @@ function selected() { return app.doc?.objects.find((o) => o.id === app.selected)
 function setProp(k, v, objKey = k) {
   app.draw[k] = v;
   const o = selected();
-  if (o && objKey in o || (o && ['fill', 'bg', 'outline', 'shadow', 'dash', 'opacity'].includes(objKey))) {
+  if (o && objKey in o || (o && ['fill', 'bg', 'outline', 'shadow', 'dash', 'opacity'].includes(objKey)) || (o?.type === 'pen' && objKey === 'tip')) {
     app.doc.checkpoint(`prop-${k}`);
     if (objKey === 'width' && o.type === 'highlighter') o.width = Math.max(14, v * 3) / view.zoom;
     else if (objKey === 'width') o.width = Math.max(1, v / view.zoom);
@@ -421,8 +459,10 @@ function drawPanel(el) {
   if (kind !== 'pixelate' && kind !== 'blur' && kind !== 'spotlight' && kind !== 'pan' && kind !== 'sticker') {
     props.append(field(t('color'), colorRow(palette(), o?.color || s.color, (c) => setProp('color', c))));
   }
-  if (['pen', 'highlighter', 'line', 'arrow', 'rect', 'ellipse', 'select', 'counter'].includes(kind)) {
-    props.append(slider({ label: t('thickness'), min: 1, max: 40, value: s.width, onChange: (v) => setProp('width', v), onInput: (v) => { s.width = v; } }));
+  if (kind === 'pen') {
+    props.append(field(t('brush_tip_title'), penControls({ value: o?.tip || s.tip, width: s.width, onTip: (v) => setProp('tip', v), onWidth: (v, commit) => { if (commit) setProp('width', v); else s.width = v; } })));
+  } else if (['highlighter', 'line', 'arrow', 'rect', 'ellipse', 'select', 'counter'].includes(kind)) {
+    props.append(slider({ label: t('thickness'), min: 1, max: 60, value: s.width, onChange: (v) => setProp('width', v), onInput: (v) => { s.width = v; } }));
   }
   if (['rect', 'ellipse'].includes(kind)) {
     props.append(field(t('fill'), colorRow(['', '#ffffff', '#000000', ...palette().slice(0, 6), 'rgba(255,214,10,.35)'], o?.fill ?? s.fill, (c) => setProp('fill', c), true)));
@@ -701,7 +741,7 @@ async function run(fn, okMsg) {
     return r;
   } catch (err) {
     if (isCancel(err)) toast(t('cancelled'), 'info');
-    else { console.error(err); toast(String(err.message || err), 'error', 7000); }
+    else showError(err);
     renderPanel();
     return null;
   }
@@ -712,16 +752,20 @@ function removePanel(el) {
   if (app.signatureMode) return signaturePanel(el);
   if (app.colorKey) return colorKeyPanel(el);
   if (app.maskActive) return maskPanel(el);
+  if (app.skyEdit) return skyPanel(el);
+  if (app.tool === 'redeye') return redEyePanel(el);
   const selTool = () => (ops.segModel() ? 'sam' : 'brush');
 
   const card = (ic, title, desc, onClick, cls = '') => h('button', { class: `rcard ${cls}`, onclick: onClick }, h('span', { class: 'rcard-ic' }, iconEl(ic, 20)), h('span', { class: 'rcard-txt' }, h('b', {}, title), h('small', {}, desc)));
   el.append(h('div', { class: 'rcards' },
-    card('bgRemove', t('rm_bg'), t('rm_bg_desc'), () => run(() => ops.removeBackground({ subject: app.bgSubject || 'auto', replace: app.bgReplace || null, feather: app.bgFeather ?? 1 }), t('bg_removed')), 'hero'),
+    card('bgRemove', t('rm_bg'), t('rm_bg_desc'), () => run(() => ops.removeBackground({ subject: app.bgSubject || 'auto', replace: app.bgReplace || null, feather: app.bgFeather ?? 1, invert: !!app.bgInvert }), t(app.bgInvert ? 'subject_removed' : 'bg_removed')), 'hero'),
     card('users', t('rm_people'), t('rm_people_desc'), () => run(() => ops.removePeople(), t('people_removed'))),
-    card('objectRemove', t('rm_object'), t('rm_object_desc'), () => { app.maskActive = true; app.maskTool = selTool(); ensureMask(); updateCursor(); renderPanel(); requestRender(); }),
+    card('objectRemove', t('rm_object'), t('rm_object_desc'), () => { app.maskActive = true; app.maskKeep = false; app.maskTool = 'magic'; ensureMask(); updateCursor(); renderPanel(); requestRender(); }),
     card('signature', t('rm_signature'), t('rm_signature_desc'), () => { app.signatureMode = true; app.signatureSource = d.base; d.checkpoint('signature'); app.sigOpts = { threshold: 50, smooth: 35, boost: 30, ink: 'original', inkColor: '#1a1a1a' }; applySignature(); renderPanel(); }),
     card('scissors', t('rm_keep'), t('rm_keep_desc'), () => { app.maskActive = true; app.maskKeep = true; app.maskTool = selTool(); ensureMask(); updateCursor(); renderPanel(); }),
     card('droplet', t('rm_color'), t('rm_color_desc'), () => enterColorKey()),
+    card('cloud', t('rm_sky'), t('rm_sky_desc'), () => run(() => enterSky())),
+    card('eye', t('rm_redeye'), t('rm_redeye_desc'), () => { app.tool = 'redeye'; updateCursor(); renderPanel(); }),
   ));
 
   // Opções do recorte de fundo.
@@ -731,8 +775,9 @@ function removePanel(el) {
     field(t('subject'), segmented([{ value: 'auto', label: t('subj_auto') }, { value: 'person', label: t('subj_person') }, { value: 'product', label: t('subj_product') }], app.bgSubject || 'auto', (v) => { app.bgSubject = v; })),
     field(t('new_background'), segmented([{ value: '', label: t('bg_transparent') }, { value: '#ffffff', label: t('bg_white') }, { value: 'blur', label: t('bg_blur') }, { value: 'gradient', label: t('bg_gradient') }], app.bgReplace || '', (v) => { app.bgReplace = v || null; })),
     slider({ label: t('edge_softness'), min: 0, max: 8, value: app.bgFeather ?? 1, onInput: (v) => { app.bgFeather = v; } }),
-    field(t('bg_engine'), select(bgEngines.map((e) => ({ value: e, label: e === 'auto' ? `${t('engine_auto')} → ${engName(ops.bgEngine())}` : engName(e) })), app.settings.ai.bgEngine || 'auto', (v) => { app.settings.ai.bgEngine = v; saveSettings(); renderPanel(); })),
-    field(t('fill_engine'), select(ops.FILL_ENGINES.map((e) => ({ value: e, label: e === 'auto' ? `${t('engine_auto')} → ${engName(ops.fillEngine())}` : engName(e) })), app.settings.ai.fillEngine || 'auto', (v) => { app.settings.ai.fillEngine = v; saveSettings(); renderPanel(); }))));
+    toggle(t('bg_invert'), !!app.bgInvert, (v) => { app.bgInvert = v; }, t('bg_invert_hint')),
+    field(t('bg_engine'), select(bgEngines.map((e) => ({ value: e, label: e === 'auto' ? t('engine_auto') : engName(e) })), app.settings.ai.bgEngine || 'auto', (v) => { app.settings.ai.bgEngine = v; saveSettings(); renderPanel(); }), t('engine_now', engName(ops.bgEngine()))),
+    field(t('fill_engine'), select(ops.FILL_ENGINES.map((e) => ({ value: e, label: e === 'auto' ? t('engine_auto') : engName(e) })), app.settings.ai.fillEngine || 'auto', (v) => { app.settings.ai.fillEngine = v; saveSettings(); renderPanel(); }), t('engine_now', engName(ops.fillEngine())))));
 
   // Refinar a transparência.
   const hasAlpha = !!app.refineSource;
@@ -755,10 +800,80 @@ function removePanel(el) {
   aiWhere(el);
 }
 
-function brushSliders() {
-  return h('div', {},
-    slider({ label: t('brush_size'), min: 2, max: 400, value: app.brush.size, onInput: (v) => { app.brush.size = v; requestRender(); } }),
-    slider({ label: t('hardness'), min: 0, max: 100, value: Math.round(app.brush.hardness * 100), format: (v) => `${v}%`, onInput: (v) => { app.brush.hardness = v / 100; } }));
+function brushSliders() { return brushControls(); }
+
+// Borracha mágica: o traço vira máscara e some ao soltar o pincel; o modo
+// continua ativo para apagar a próxima coisa.
+export async function magicErase() {
+  if (!app.mask || !app.maskActive || app.maskTool !== 'magic') return;
+  const d = app.doc;
+  const m = app.mask.data.slice();
+  app.mask.data.fill(0); maskChanged();
+  if (maskArea(m) < 4) return;
+  await run(() => ops.fillMask(m, 'magic-erase'));
+  if (app.maskActive) { ensureMask(); maskChanged(); }
+  requestRender();
+  return d;
+}
+
+// Fecha qualquer modo de edição aberto (corte, máscara, cor, assinatura, céu,
+// olhos vermelhos) antes de outra ação, como as do assistente. O que já está
+// na foto fica; o resto é descartado.
+export function leaveModes() {
+  if (app.crop) { app.crop = null; fit(); }
+  if (app.colorKey) { app.colorKey = null; app.ckPreview = null; }
+  if (app.maskActive) { exitMask(); app.maskKeep = false; }
+  if (app.signatureMode) { app.signatureMode = false; app.refineSource = app.signatureSource; }
+  if (app.skyEdit) app.skyEdit = null;
+  if (app.tool === 'redeye' || app.tool.startsWith('alpha') || app.tool.startsWith('rt-')) app.tool = 'select';
+  updateCursor();
+}
+
+// ---------- mudar céu ----------
+async function enterSky() {
+  const d = app.doc;
+  const mask = await ops.skyMask();
+  app.skyEdit = { source: d.base, mask, preset: 'blue', custom: null, harmonize: 40 };
+  d.checkpoint('sky');
+  applySky();
+}
+function applySky() {
+  const d = app.doc, se = app.skyEdit;
+  if (!se) return;
+  d.base = ops.composeSkyCanvas(se.source, se.mask, se.custom || se.preset, se.harmonize / 100);
+  d.baseVersion++; d.touch(); requestRender(); renderPanel();
+}
+const skyThumbs = new Map();
+function skyThumb(id) {
+  if (!skyThumbs.has(id)) skyThumbs.set(id, drawSky(id, 96, 60, makeCanvas, 5).toDataURL('image/jpeg', 0.85));
+  return skyThumbs.get(id);
+}
+function skyPanel(el) {
+  const se = app.skyEdit;
+  el.append(h('div', { class: 'callout' }, iconEl('cloud', 16), h('span', {}, t('sky_hint'))));
+  el.append(section(t('sky_choose'), h('div', { class: 'sky-grid' }, SKY_PRESETS.map((id) => h('button', { class: `sky-tile ${!se.custom && se.preset === id ? 'on' : ''}`, type: 'button', title: t(`sky_${id}`), onclick: () => { se.preset = id; se.custom = null; applySky(); } },
+    h('img', { src: skyThumb(id), alt: '' }), h('span', {}, t(`sky_${id}`))))),
+    btn(t('sky_custom'), 'image', async () => {
+      const files = await window.prisma.fs.open({ title: t('sky_custom') });
+      if (!files?.length) return;
+      const bytes = await window.prisma.fs.read(files[0]);
+      const im = new Image(); im.src = URL.createObjectURL(new Blob([bytes])); await im.decode();
+      se.custom = im; applySky();
+    }, `ghost full ${se.custom ? 'active' : ''}`)));
+  el.append(section(t('sky_blend'), slider({ label: t('sky_harmonize'), min: 0, max: 100, value: se.harmonize, format: (v) => `${v}%`, reset: 40, onChange: (v) => { se.harmonize = v; applySky(); } })));
+  el.append(h('div', { class: 'sticky-actions col' },
+    btn(t('apply'), 'check', () => { app.skyEdit = null; emit('doc-changed'); renderPanel(); toast(t('sky_done'), 'ok'); }, 'primary full'),
+    btn(t('cancel'), 'x', () => { app.skyEdit = null; app.doc.undo(); app.doc.future.pop(); requestRender(); renderPanel(); }, 'ghost full')));
+}
+
+// ---------- olhos vermelhos ----------
+function redEyePanel(el) {
+  el.append(h('div', { class: 'callout' }, iconEl('eye', 16), h('span', {}, t('redeye_hint'))));
+  el.append(h('div', { class: 'col gap' },
+    btn(t('redeye_auto'), 'sparkles', () => run(() => ops.fixRedEyes(), t('redeye_done')), 'primary full'),
+    slider({ label: t('redeye_size'), min: 4, max: 200, value: app.redeyeSize ?? 40, format: (v) => `${v}px`, reset: 40, onInput: (v) => { app.redeyeSize = v; } }),
+    h('p', { class: 'hint' }, ops.detectRole() ? t('redeye_ai') : t('redeye_local')),
+    btn(t('done'), 'check', () => { app.tool = 'select'; updateCursor(); renderPanel(); }, 'ghost full')));
 }
 
 // Quem faz cada tarefa: a IA é sempre na nuvem; sem chave, valem os modos sem IA.
@@ -831,7 +946,7 @@ async function applyColorKey() {
     app.colorKey = null; app.ckPreview = null;
     emit('doc-changed');
     toast(t('ck_done'), 'ok');
-  } catch (err) { if (isCancel(err)) toast(t('cancelled'), 'info'); else toast(String(err.message || err), 'error'); }
+  } catch (err) { showError(err); }
   finally { b.done(); updateCursor(); renderPanel(); requestRender(); }
 }
 on('colorkey-pick', ({ x, y, rgb, add, remove }) => {
@@ -865,11 +980,11 @@ on('detections-to-mask', () => run(detectionsToMask));
 
 function maskPanel(el) {
   const d = app.doc;
-  const tools = [{ value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
+  const tools = [...(app.maskKeep ? [] : [{ value: 'magic', icon: 'sparkles', label: t('mt_magic') }]), { value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
   el.append(h('div', { class: 'callout' }, iconEl('info', 16), h('span', {}, t(`mt_${app.maskTool}_hint`))));
-  el.append(segmented(tools, app.maskTool, (v) => { app.maskTool = v; app.samPoints = []; updateCursor(); renderPanel(); requestRender(); }, 'tools5'));
+  el.append(segmented(tools, app.maskTool, (v) => { app.maskTool = v; app.samPoints = []; updateCursor(); renderPanel(); requestRender(); }, tools.length > 5 ? 'tools6' : 'tools5'));
   if ((app.maskTool === 'sam' || app.maskTool === 'box') && !ops.segModel()) el.append(h('p', { class: 'hint' }, iconEl('cloud', 12), ' ', t(app.maskTool === 'sam' ? 'need_seg' : 'box_no_cloud')));
-  if (app.maskTool === 'brush' || app.maskTool === 'erase') el.append(brushSliders());
+  if (app.maskTool === 'brush' || app.maskTool === 'erase' || app.maskTool === 'magic') el.append(section(t('brush_tip_title'), brushSliders()));
   if (app.maskTool === 'wand') {
     el.append(slider({ label: t('tolerance'), min: 1, max: 100, value: app.wandTolerance ?? 32, onInput: (v) => { app.wandTolerance = v; } }));
     el.append(toggle(t('contiguous'), app.wandContiguous !== false, (v) => { app.wandContiguous = v; }));
