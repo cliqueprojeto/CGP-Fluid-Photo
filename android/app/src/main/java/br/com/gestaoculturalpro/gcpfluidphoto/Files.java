@@ -1,0 +1,397 @@
+package br.com.gestaoculturalpro.gcpfluidphoto;
+
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentSender;
+import android.database.Cursor;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Arquivos como a página os vê: caminhos comuns ("/storage/emulated/0/DCIM/Camera/x.jpg")
+ * quando o Android permite, ou "content://…#/Nome.ext" para o que veio do seletor do sistema.
+ * O nome depois do "#" deixa a página tratar os dois do mesmo jeito (extensão, nome, pasta).
+ */
+final class Files {
+    private final Context ctx;
+    private final ContentResolver cr;
+
+    static final Set<String> IMAGE_EXT = new HashSet<>(Arrays.asList(
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg", "ico", "tif", "tiff", "jfif", "pjpeg", "apng", "heic", "heif",
+            "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "x3f", "3fr", "iiq", "erf", "kdc", "mef", "mos", "mrw", "rwl"));
+
+    private static final Map<String, String> MIME = new HashMap<>();
+    static {
+        String[][] m = {
+                {"html", "text/html"}, {"htm", "text/html"}, {"js", "text/javascript"}, {"mjs", "text/javascript"}, {"css", "text/css"},
+                {"json", "application/json"}, {"wasm", "application/wasm"}, {"svg", "image/svg+xml"}, {"png", "image/png"},
+                {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"}, {"jfif", "image/jpeg"}, {"pjpeg", "image/jpeg"}, {"webp", "image/webp"}, {"gif", "image/gif"},
+                {"bmp", "image/bmp"}, {"avif", "image/avif"}, {"ico", "image/x-icon"}, {"tif", "image/tiff"}, {"tiff", "image/tiff"},
+                {"apng", "image/apng"}, {"heic", "image/heic"}, {"heif", "image/heif"}, {"ttf", "font/ttf"}, {"otf", "font/otf"},
+                {"woff", "font/woff"}, {"woff2", "font/woff2"}, {"txt", "text/plain"}, {"md", "text/markdown"}, {"pdf", "application/pdf"},
+                {"zip", "application/zip"}, {"cbz", "application/vnd.comicbook+zip"}, {"wastickers", "application/octet-stream"},
+                {"dng", "image/x-adobe-dng"}, {"cr2", "image/x-canon-cr2"}, {"cr3", "image/x-canon-cr3"}, {"nef", "image/x-nikon-nef"},
+                {"arw", "image/x-sony-arw"}, {"raf", "image/x-fuji-raf"}, {"orf", "image/x-olympus-orf"}, {"rw2", "image/x-panasonic-rw2"},
+                {"pef", "image/x-pentax-pef"}, {"srw", "image/x-samsung-srw"}, {"nrw", "image/x-nikon-nrw"},
+        };
+        for (String[] e : m) MIME.put(e[0], e[1]);
+    }
+
+    Files(Context ctx) {
+        this.ctx = ctx;
+        this.cr = ctx.getContentResolver();
+    }
+
+    static String ext(String name) {
+        if (name == null) return "";
+        int h = name.indexOf('?');
+        if (h >= 0) name = name.substring(0, h);
+        int i = name.lastIndexOf('.');
+        int s = name.lastIndexOf('/');
+        return i > s && i >= 0 ? name.substring(i + 1).toLowerCase(Locale.ROOT) : "";
+    }
+
+    static String mimeOf(String name) {
+        String m = MIME.get(ext(name));
+        return m == null ? "application/octet-stream" : m;
+    }
+
+    static String[] mimesFor(JSONArray extensions) {
+        Set<String> out = new HashSet<>();
+        if (extensions == null || extensions.length() == 0) {
+            out.add("image/*");
+            for (String e : IMAGE_EXT) { String m = MIME.get(e); if (m != null) out.add(m); }
+            out.add("application/octet-stream");
+        } else {
+            for (int i = 0; i < extensions.length(); i++) {
+                String m = MIME.get(extensions.optString(i).toLowerCase(Locale.ROOT).replace(".", ""));
+                out.add(m == null ? "application/octet-stream" : m);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    static String sniffExt(byte[] d) {
+        if (d.length > 8 && (d[0] & 0xff) == 0x89 && d[1] == 'P') return "png";
+        if (d.length > 3 && (d[0] & 0xff) == 0xff && (d[1] & 0xff) == 0xd8) return "jpg";
+        if (d.length > 12 && d[0] == 'R' && d[8] == 'W' && d[9] == 'E') return "webp";
+        if (d.length > 3 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F') return "gif";
+        return "png";
+    }
+
+    static byte[] readAll(InputStream in, long max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[64 * 1024];
+        long total = 0;
+        for (int n; (n = in.read(buf)) != -1;) {
+            total += n;
+            if (total > max) throw new IOException("too-large");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    /** Grava num temporário ao lado e renomeia: nunca deixa um arquivo pela metade. */
+    static void writeAtomic(File f, byte[] data) throws IOException {
+        File dir = f.getParentFile();
+        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) throw new IOException("mkdir");
+        // O temporário mantém a extensão: nas pastas de fotos o Android só aceita
+        // arquivos cujo tipo combina com a pasta (um ".tmp" em Imagens é recusado).
+        String name = f.getName();
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        File tmp = new File(dir, "." + stem + ".gcp-tmp" + ext);
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(data);
+            out.getFD().sync();
+        } catch (IOException e) {
+            tmp.delete();
+            // Sem temporário possível: grava direto no destino.
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(data);
+                out.getFD().sync();
+            }
+            return;
+        }
+        if (!tmp.renameTo(f)) {
+            // Algumas pastas compartilhadas não aceitam renomear sobre um arquivo existente.
+            if (f.exists() && !f.delete()) { tmp.delete(); throw new IOException("replace"); }
+            if (!tmp.renameTo(f)) { tmp.delete(); throw new IOException("rename"); }
+        }
+    }
+
+    // ---------- caminhos ----------
+    static boolean isContent(String p) { return p != null && p.startsWith("content://"); }
+
+    static Uri contentUri(String p) {
+        int i = p.indexOf('#');
+        return Uri.parse(i >= 0 ? p.substring(0, i) : p);
+    }
+
+    static String nameOf(String p) {
+        int i = p.lastIndexOf('/');
+        return i >= 0 ? p.substring(i + 1) : p;
+    }
+
+    String displayName(Uri u) {
+        try (Cursor c = cr.query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        } catch (Exception ignored) { }
+        String last = u.getLastPathSegment();
+        return last == null ? "imagem" : nameOf(last);
+    }
+
+    /** Converte o que o Android entregou num caminho que a página entende. */
+    String pagePath(Uri u, boolean preferFile) {
+        if ("file".equals(u.getScheme()) && u.getPath() != null) return u.getPath();
+        if (preferFile) {
+            String real = realPath(u);
+            if (real != null && new File(real).canRead()) return real;
+        }
+        String name = displayName(u).replace('/', '_').replace('#', '_');
+        return u.toString() + "#/" + name;
+    }
+
+    static String pagePathStatic(Context c, Uri u) {
+        return new Files(c).pagePath(u, true);
+    }
+
+    /** Pasta escolhida no seletor: caminho real quando possível (lista mais rápido). */
+    String treePath(Uri tree) {
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        if (id != null && id.startsWith("primary:")) {
+            File f = new File(Environment.getExternalStorageDirectory(), id.substring(8));
+            if (f.isDirectory() && f.canRead()) return f.getPath();
+        }
+        return tree.toString() + "#/" + (id == null ? "pasta" : nameOf(id.replace(':', '/')));
+    }
+
+    /**
+     * Documento recém-criado pelo "Salvar como" do sistema numa pasta comum do aparelho:
+     * devolve o caminho real e apaga o documento vazio, para o app gravar ali direto
+     * (e gravar as páginas seguintes na mesma pasta). Se não der, segue com o documento.
+     */
+    String savedPath(Uri u) {
+        try {
+            if (DocumentsContract.isDocumentUri(ctx, u) && "com.android.externalstorage.documents".equals(u.getAuthority())) {
+                String id = DocumentsContract.getDocumentId(u);
+                if (id.startsWith("primary:")) {
+                    File f = new File(Environment.getExternalStorageDirectory(), id.substring(8));
+                    File dir = f.getParentFile();
+                    if (dir != null && dir.isDirectory() && DocumentsContract.deleteDocument(cr, u)) return f.getPath();
+                }
+            }
+        } catch (Exception ignored) { }
+        return pagePath(u, false);
+    }
+
+    private String realPath(Uri u) {
+        try {
+            String auth = u.getAuthority();
+            if (DocumentsContract.isDocumentUri(ctx, u)) {
+                String id = DocumentsContract.getDocumentId(u);
+                if ("com.android.externalstorage.documents".equals(auth) && id.startsWith("primary:")) {
+                    return new File(Environment.getExternalStorageDirectory(), id.substring(8)).getPath();
+                }
+                if ("com.android.providers.media.documents".equals(auth) && id.contains(":")) {
+                    String[] parts = id.split(":", 2);
+                    Uri base = "image".equals(parts[0]) ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Files.getContentUri("external");
+                    return dataColumn(ContentUris.withAppendedId(base, Long.parseLong(parts[1])));
+                }
+                if ("com.android.providers.downloads.documents".equals(auth) && id.startsWith("raw:")) return id.substring(4);
+                return null;
+            }
+            if ("media".equals(auth)) return dataColumn(u);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private String dataColumn(Uri u) {
+        try (Cursor c = cr.query(u, new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    InputStream open(String p) throws IOException {
+        if (p == null) throw new FileNotFoundException();
+        if (isContent(p)) {
+            InputStream in = cr.openInputStream(contentUri(p));
+            if (in == null) throw new FileNotFoundException(p);
+            return in;
+        }
+        return new FileInputStream(p);
+    }
+
+    // ---------- listar, consultar ----------
+    JSONArray list(String dir, boolean recursive) throws JSONException {
+        JSONArray out = new JSONArray();
+        if (dir == null || dir.isEmpty()) return out;
+        if (isContent(dir)) {
+            Uri u = contentUri(dir);
+            // Só pastas (árvores) do seletor são listadas; um documento solto não tem "pasta".
+            if (u.getPath() != null && u.getPath().startsWith("/tree/") && !u.getPath().contains("/document/")) listTree(u, out);
+            return out;
+        }
+        walk(new File(dir), recursive, 0, out);
+        return out;
+    }
+
+    private void walk(File dir, boolean recursive, int depth, JSONArray out) throws JSONException {
+        File[] entries = dir.listFiles();
+        if (entries == null) return;
+        Arrays.sort(entries, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File e : entries) {
+            if (e.getName().startsWith(".")) continue;
+            if (e.isDirectory()) {
+                if (recursive && depth < 6 && out.length() < 20000) walk(e, true, depth + 1, out);
+            } else if (IMAGE_EXT.contains(ext(e.getName()))) {
+                out.put(new JSONObject().put("path", e.getPath()).put("name", e.getName())
+                        .put("size", e.length()).put("mtime", e.lastModified()).put("dir", dir.getPath()));
+            }
+        }
+    }
+
+    private void listTree(Uri tree, JSONArray out) throws JSONException {
+        String docId = DocumentsContract.getTreeDocumentId(tree);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try (Cursor c = cr.query(children, cols, null, null, null)) {
+            if (c == null) return;
+            String parent = tree.toString() + "#/" + nameOf(docId.replace(':', '/'));
+            while (c.moveToNext()) {
+                String name = c.getString(1);
+                if (name == null || !IMAGE_EXT.contains(ext(name))) continue;
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+                out.put(new JSONObject().put("path", doc.toString() + "#/" + name.replace('#', '_')).put("name", name)
+                        .put("size", c.getLong(2)).put("mtime", c.getLong(3)).put("dir", parent));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    JSONObject stat(String p) throws Exception {
+        if (isContent(p)) {
+            try (Cursor c = cr.query(contentUri(p), new String[]{OpenableColumns.SIZE}, null, null, null)) {
+                long size = c != null && c.moveToFirst() && !c.isNull(0) ? c.getLong(0) : 0;
+                return new JSONObject().put("size", size).put("mtime", 0).put("ctime", 0);
+            }
+        }
+        File f = new File(p);
+        if (!f.exists()) throw new FileNotFoundException("ENOENT: " + p);
+        return new JSONObject().put("size", f.length()).put("mtime", f.lastModified()).put("ctime", f.lastModified());
+    }
+
+    boolean exists(String p) {
+        if (p == null || p.isEmpty()) return false;
+        if (isContent(p)) {
+            try (Cursor c = cr.query(contentUri(p), new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                return c != null && c.moveToFirst();
+            } catch (Exception e) { return false; }
+        }
+        return new File(p).exists();
+    }
+
+    // ---------- gravar ----------
+    /** Pasta própria do app nas Imagens: sempre gravável. */
+    File ownDir() {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "GCP-Fluid Photo");
+    }
+
+    /**
+     * Grava e devolve onde gravou. Um documento escolhido no seletor é regravado no lugar;
+     * um caminho onde o Android não deixa criar arquivos vai para Imagens/GCP-Fluid Photo.
+     */
+    String write(String p, byte[] data) throws IOException {
+        if (data == null) throw new IOException("empty");
+        if (isContent(p)) {
+            Uri u = contentUri(p);
+            try (OutputStream out = cr.openOutputStream(u, "wt")) {
+                if (out != null) { out.write(data); return p; }
+            } catch (Exception ignored) { /* irmão de um documento (página 2…): vai para a pasta própria */ }
+            return writeFile(new File(ownDir(), nameOf(p)), data);
+        }
+        File f = new File(p);
+        try {
+            return writeFile(f, data);
+        } catch (IOException | SecurityException e) {
+            return writeFile(new File(ownDir(), f.getName()), data);
+        }
+    }
+
+    private String writeFile(File f, byte[] data) throws IOException {
+        writeAtomic(f, data);
+        MediaScannerConnection.scanFile(ctx, new String[]{f.getPath()}, null, null);
+        return f.getPath();
+    }
+
+    // ---------- lixeira, abrir, compartilhar ----------
+    private Uri mediaUri(String path) {
+        Uri base = MediaStore.Files.getContentUri("external");
+        try (Cursor c = cr.query(base, new String[]{MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{path}, null)) {
+            if (c != null && c.moveToFirst()) return ContentUris.withAppendedId(base, c.getLong(0));
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** Arquivos próprios vão direto; fotos de outros apps pedem a confirmação do Android. */
+    IntentSender trash(String p) throws IOException {
+        if (isContent(p)) {
+            Uri u = contentUri(p);
+            try { if (DocumentsContract.deleteDocument(cr, u)) return null; } catch (Exception ignored) { }
+            throw new IOException("trash");
+        }
+        Uri media = mediaUri(p);
+        if (media != null) {
+            return MediaStore.createTrashRequest(cr, Collections.singletonList(media), true).getIntentSender();
+        }
+        File f = new File(p);
+        if (f.delete()) return null;
+        throw new IOException("trash");
+    }
+
+    void view(String p) {
+        try {
+            Uri u = isContent(p) ? contentUri(p) : mediaUri(p);
+            if (u == null) u = ShareProvider.uriFor(ctx, stageForShare(p));
+            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, mimeOf(isContent(p) ? nameOf(p) : p))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception ignored) { }
+    }
+
+    /** Cópia temporária na pasta de compartilhamento do app (servida pelo ShareProvider). */
+    File stageForShare(String p) throws IOException {
+        try (InputStream in = open(p)) {
+            return ShareProvider.stage(ctx, nameOf(p), readAll(in, 1024L * 1024 * 1024));
+        }
+    }
+}
