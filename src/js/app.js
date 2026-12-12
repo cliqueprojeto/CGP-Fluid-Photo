@@ -25,6 +25,9 @@ import { layerName } from './layers-ui.js';
 import * as KM from './keymap.js';
 import { badgeSVG, svgURL, emojiURL } from './stickers.js';
 import * as ops from './ops.js';
+import { initTouch } from './touch.js';
+import { anyAnim } from './anim.js';
+import { animExportDialog, animPreview, sceneOf } from './animexport.js';
 import { startCollage, exportProject, collageMenu } from './collage-ui.js';
 import * as WApp from './whatsapp.js';
 import * as Lib from './library.js';
@@ -42,7 +45,8 @@ async function init() {
   setErrorInfo({ version: info.version });
   app.settings = deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {});
   app.omarchy = omarchy;
-  app.rounding = rounding ?? 0;
+  // Android: cantos suaves por padrão (no desktop, os cantos seguem o Hyprland).
+  app.rounding = rounding ?? (P.android ? 12 : 0);
   app.keys = keys;
   migrateSettings();
   // Pincel escolhido da última vez (ponta, tamanho, dureza, fluxo).
@@ -81,6 +85,7 @@ async function init() {
     onKey(esc());
     return true;
   };
+  initTouch({ back: goBack, forward: goForward });
   await refreshSources(true);
   const pending = await P.pendingFiles();
   if (pending.length) await openTargets(pending);
@@ -89,6 +94,40 @@ async function init() {
   // Gancho só para o modo de captura (verificação visual automatizada).
   if (info.screenshot) window.__prisma = { app, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
   if (app.settings.updates && !info.screenshot) checkUpdates();
+}
+
+// ---------------------------------------------------------------- voltar e avançar
+// Voltar fecha o que estiver aberto e sobe um nível (editor → foto → galeria),
+// como o gesto do Android. A tela deixada fica guardada para Avançar, como num
+// navegador; abrir outra coisa limpa o que havia para avançar.
+const DEPTH = { gallery: 0, viewer: 1, edit: 2 };
+const navFwd = [];
+let navReplay = false;
+function noteNav(mode) {
+  if (mode === app.mode || !app.mode) return;
+  if (DEPTH[mode] < DEPTH[app.mode]) {
+    navFwd.push({ mode: app.mode, panel: app.panel, path: app.doc?.meta.path || null, index: app.index });
+    if (navFwd.length > 20) navFwd.shift();
+  } else if (!navReplay) navFwd.length = 0;
+}
+function goBack() {
+  if (window.__gcpBack?.()) return true;
+  return false;
+}
+async function goForward() {
+  const s = navFwd.pop();
+  if (!s) { toast(t('nav_nothing_forward'), 'info', 1600); return false; }
+  navReplay = true;
+  try {
+    if (s.mode === 'gallery') setMode('gallery');
+    else if (app.doc && (!s.path || app.doc.meta.path === s.path)) setMode(s.mode);
+    else {
+      const i = app.images.findIndex((x) => x.path === s.path);
+      if (i >= 0) await openIndex(i, s.mode); else if (app.doc) setMode(s.mode);
+    }
+    if (s.mode === 'edit' && s.panel && app.panel !== s.panel) openPanel(s.panel);
+  } finally { navReplay = false; }
+  return true;
 }
 
 // Ajustes de versões anteriores: onde a IA trabalha, modelo recomendado e ordem
@@ -364,6 +403,8 @@ function setMode(mode) {
     if (app.images.length) { openIndex(app.index >= 0 ? app.index : 0, mode); return; }
     mode = 'gallery';
   }
+  noteNav(mode);
+  if (mode !== 'edit' && app.animPlaying) animPreview(false);
   if (app.mode === 'edit' && mode !== 'edit') { closeTextEditor(); if (app.crop) app.crop = null; app.maskActive = false; app.mask = null; app.detections = []; }
   app.mode = mode;
   document.body.dataset.mode = mode;
@@ -956,7 +997,8 @@ function stickerFromCurrent() {
   const d = app.doc;
   if (!d) return;
   closeTextEditor();
-  WApp.stickerDialog(d.render(), d.meta.name);
+  // Camadas animadas: a figurinha animada pode usar a própria animação delas.
+  WApp.stickerDialog(d.render(), d.meta.name, anyAnim(d.objects) ? sceneOf(d, 1024) : null);
 }
 function whatsappMenu(anchor) {
   const r = anchor.getBoundingClientRect();
@@ -1235,6 +1277,7 @@ function exportMenu(anchor) {
     { label: t('copy_image'), icon: 'copy', kbd: KM.kbd('copy'), action: () => copyImage() },
     P.share ? { label: t('share_photo'), icon: 'share', action: () => shareNative() } : null,
     { label: t('wa_send_photo'), icon: 'whatsapp', action: () => shareCurrent() },
+    app.doc && anyAnim(app.doc.objects) ? { label: t('anim_export'), icon: 'play', action: () => animExportDialog() } : null,
     { label: t('export_options'), icon: 'sliders', action: () => { if (app.mode !== 'edit') setMode('edit'); openPanel('export'); } },
   ]);
 }
@@ -1782,7 +1825,8 @@ function stageMenu(e) {
       { label: t('wa_make_sticker'), icon: 'sticker', action: () => stickerFromCurrent() },
       { label: t('wa_make_animated'), icon: 'play', action: () => { app.settings.waSticker = { ...(app.settings.waSticker || {}), kind: 'animated' }; stickerFromCurrent(); } },
       { label: t('wa_pack'), icon: 'layers', action: () => WApp.packDialog() },
-    ] },
+      anyAnim(d.objects) ? { label: t('anim_send_gif'), icon: 'play', action: () => animExportDialog('gif') } : null,
+    ].filter(Boolean) },
     !d.collage ? { label: t('ctx_transform'), icon: 'rotateCw', sub: [
       { label: t('rotate_left'), icon: 'rotateCcw', action: () => execTool('rotate', { direction: 'ccw' }) },
       { label: t('rotate_right'), icon: 'rotateCw', action: () => execTool('rotate', { direction: 'cw' }) },
@@ -1858,6 +1902,8 @@ const KEY_ACTIONS = {
   edit: () => setMode('edit'),
   prev: () => { if (app.mode === 'edit' && app.selected) return false; navigate(-1); },
   next: () => { if (app.mode === 'edit' && app.selected) return false; navigate(1); },
+  nav_back: () => goBack(),
+  nav_forward: () => goForward(),
   fullscreen: (e, combo) => {
     // Letra sozinha no editor fica para as ferramentas.
     if (app.mode === 'edit' && /^[A-Z]$/.test(combo)) return false;

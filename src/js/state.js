@@ -14,7 +14,7 @@ export const app = {
   panel: 'adjust',
   tool: 'select',
   selected: null, // id do objeto selecionado
-  draw: { color: '#ff3b30', width: 6, fill: '', opacity: 1, shadow: true, font: 'sans', size: 48, bold: true, bg: '', counter: 1, arrowHead: 'solid', dash: false, strength: 16, radius: 8 },
+  draw: { color: '#ff3b30', width: 6, fill: '', opacity: 1, shadow: true, font: 'sans', size: 48, bold: true, bg: '', counter: 1, arrowHead: 'solid', arrowStyle: 'tapered', edge: '#ffffff', gloss: false, dash: false, strength: 16, radius: 8 },
   mask: null, // { data: Uint8Array, w, h }
   maskTool: 'sam',
   brush: { size: 40, hardness: 0.75 },

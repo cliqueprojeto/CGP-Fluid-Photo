@@ -490,6 +490,18 @@ handle('net:fetch-json', async (url) => {
   catch (e) { return { ok: false, error: String(e) }; }
 });
 
+// Texto de fontes públicas conhecidas (perfis de lente do lensfun no GitHub).
+const TEXT_HOSTS = new Set(['raw.githubusercontent.com', 'api.github.com']);
+handle('net:fetch-text', async (url) => {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || !TEXT_HOSTS.has(u.hostname)) return { ok: false, error: 'host' };
+    const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Photo' } });
+    const text = r.ok ? await r.text() : null;
+    return { ok: r.ok, status: r.status, text: text && text.length < 16e6 ? text : null };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
 handle('theme:omarchy', () => readOmarchyTheme());
 handle('theme:rounding', () => getRounding());
 handle('theme:icon-svg', (t) => iconSVG(t || readOmarchyTheme()));

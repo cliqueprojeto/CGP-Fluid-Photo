@@ -190,6 +190,45 @@ export async function animatedSticker(src, { anim = 'pulse', speed = 1, outline 
   return { ...best, animated: true, over: true };
 }
 
+// Figurinha animada das camadas animadas (texto, formas, imagens que se mexem):
+// a mesma caixa de recorte vale para todos os quadros, então nada "pula".
+// scene: { seconds, frame(t) → canvas do quadro no tempo t }
+export function unionBounds(boxes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const b of boxes) if (b) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+  return x1 > x0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+export async function layersSticker(scene, { outline = true, trim = true, onProgress } = {}) {
+  const secs = Math.min(WA.maxSeconds, Math.max(0.5, scene.seconds || 1));
+  const cache = new Map();
+  const framesAt = (fps) => {
+    if (cache.has(fps)) return cache.get(fps);
+    const n = Math.max(2, Math.round(secs * fps));
+    const raw = [];
+    for (let i = 0; i < n; i++) raw.push(scene.frame((i / n) * secs));
+    let box = null;
+    if (trim) box = unionBounds(raw.map((c) => trimTransparent(canvasData(c))));
+    const out = raw.map((c) => {
+      let src = c;
+      if (box && (box.w < c.width || box.h < c.height)) { src = makeCanvas(box.w, box.h); ctx2d(src).drawImage(c, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h); }
+      return stickerArt(src, { outline, trim: false });
+    });
+    cache.set(fps, out);
+    return out;
+  };
+  let best = null;
+  for (const [fps, q] of [[15, 0.8], [12, 0.75], [10, 0.65], [10, 0.5], [8, 0.45], [6, 0.4], [5, 0.32]]) {
+    onProgress?.(fps, q);
+    const canv = framesAt(fps);
+    const frames = [];
+    for (const fc of canv) frames.push(await canvasBytes(fc, 'image/webp', q));
+    const bytes = muxAnimatedWebP(frames, { width: WA.size, height: WA.size, durations: frames.map(() => (secs * 1000) / canv.length) });
+    best = { bytes, fps, quality: q, frames: canv.length, seconds: secs, canvas: canv[0] };
+    if (bytes.length <= WA.animMax) return { ...best, animated: true };
+  }
+  return { ...best, animated: true, over: true };
+}
+
 // Ícone do pacote: PNG 96×96 até 50 KB.
 async function trayIcon(canvas) {
   const c = makeCanvas(96, 96);
@@ -236,6 +275,57 @@ export async function exportPack() {
   await P.fs.write(file, zipStore(entries));
   toast(t('wa_pack_saved'), 'ok');
   return file;
+}
+
+// ---------- adicionar ao WhatsApp (Android) ----------
+// O WhatsApp só aceita figurinhas em pacotes de 3 a 30, pelo provedor do app.
+// Com uma figurinha só, o pacote é completado com variações dela.
+export const canAddToWhatsApp = () => !!P.waAddPack;
+const EMOJIS = ['😀', '❤️', '👍', '😂', '🔥', '🎉', '😍', '👏', '🙏', '😎'];
+export async function addPackToWhatsApp({ name, animated, stickers, tray }) {
+  if (!P.waAddPack) throw new Error(t('wa_add_android_only'));
+  const id = `gcp_${animated ? 'anim' : 'static'}_${slug(name)}`.slice(0, 100);
+  try {
+    const r = await P.waAddPack({
+      pack: { id, name: name || t('wa_pack_default'), publisher: 'GCP-Fluid Photo', animated: !!animated, version: Date.now() },
+      tray, stickers, emojis: stickers.map((_, i) => EMOJIS[i % EMOJIS.length]),
+    });
+    if (r?.ok) { toast(t('wa_added'), 'ok', 5000); return true; }
+    if (r?.error) throw new Error(t('wa_rejected', r.error));
+    toast(t('cancelled'), 'info');
+    return false;
+  } catch (err) {
+    if (/whatsapp-missing/.test(err.message)) throw new Error(t('wa_missing'));
+    throw err;
+  }
+}
+
+// Variações para completar o pacote: espelhada e inclinada (estática) ou
+// outras animações (animada).
+function tilted(src, deg) {
+  const a = (deg * Math.PI) / 180, c = Math.abs(Math.cos(a)), s2 = Math.abs(Math.sin(a));
+  const w = Math.ceil(src.width * c + src.height * s2), hh = Math.ceil(src.width * s2 + src.height * c);
+  const out = makeCanvas(w, hh);
+  const x = ctx2d(out);
+  x.translate(w / 2, hh / 2); x.rotate(a); x.drawImage(src, -src.width / 2, -src.height / 2);
+  return out;
+}
+function mirrored(src) {
+  const out = makeCanvas(src.width, src.height);
+  const x = ctx2d(out);
+  x.translate(src.width, 0); x.scale(-1, 1); x.drawImage(src, 0, 0);
+  return out;
+}
+export async function quickPack(result, src, o, scene) {
+  const list = [result.bytes];
+  if (!result.animated) {
+    for (const v of [mirrored(src), tilted(src, -9)]) list.push((await staticSticker(v, o)).bytes);
+  } else {
+    const pool = ['pulse', 'bounce', 'wiggle', 'float', 'heartbeat', 'jelly'].filter((id) => id !== o.anim);
+    const still = scene ? scene.frame(0) : src;
+    for (const id of pool.slice(0, 2)) list.push((await animatedSticker(still, { ...o, anim: id })).bytes);
+  }
+  return list;
 }
 
 // ---------- envio ----------
@@ -301,9 +391,13 @@ export async function shareFiles(paths, preview) {
 }
 
 // ---------- diálogo da figurinha ----------
-export async function stickerDialog(src, name = 'figurinha') {
+// scene (opcional): animação das camadas da foto, que vira a opção "Camadas".
+export async function stickerDialog(src, name = 'figurinha', scene = null) {
   if (!src) return;
   const o = app.settings.waSticker ||= { kind: 'static', anim: 'pulse', speed: 1, outline: true, trim: true };
+  // Com camadas animadas na foto, a figurinha já abre animada com elas.
+  if (scene && o.preferLayers !== false) { o.kind = 'animated'; o.anim = 'layers'; }
+  if (!scene && o.anim === 'layers') o.anim = 'pulse';
   let result = null, job = 0;
   const stage = h('div', { class: 'wa-preview checker' });
   const info = h('div', { class: 'wa-info small' });
@@ -313,7 +407,7 @@ export async function stickerDialog(src, name = 'figurinha') {
     stage.classList.add('loading');
     info.textContent = t('wa_preparing');
     try {
-      const r = o.kind === 'animated' ? await animatedSticker(src, o) : await staticSticker(src, o);
+      const r = o.kind === 'animated' ? (o.anim === 'layers' && scene ? await layersSticker(scene, o) : await animatedSticker(src, o)) : await staticSticker(src, o);
       if (my !== job) return;
       result = r;
       const url = URL.createObjectURL(new Blob([r.bytes], { type: 'image/webp' }));
@@ -328,15 +422,16 @@ export async function stickerDialog(src, name = 'figurinha') {
     finally { if (my === job) stage.classList.remove('loading'); }
   };
   const renderAnims = () => {
-    animRow.replaceChildren(...ANIM_IDS.map((id) => h('button', { class: `chip ${o.anim === id ? 'on' : ''}`, onclick: () => { o.anim = id; saveSettings(); renderAnims(); build(); } }, t(`wa_anim_${id}`))));
+    const ids = scene ? ['layers', ...ANIM_IDS] : ANIM_IDS;
+    animRow.replaceChildren(...ids.map((id) => h('button', { class: `chip ${o.anim === id ? 'on' : ''}`, onclick: () => { o.anim = id; o.preferLayers = id === 'layers'; saveSettings(); renderAnims(); build(); } }, id === 'layers' ? iconEl('layers', 12) : null, t(`wa_anim_${id}`))));
     animRow.hidden = o.kind !== 'animated';
-    speedRow.hidden = o.kind !== 'animated';
+    speedRow.hidden = o.kind !== 'animated' || o.anim === 'layers';
   };
   const speedRow = field(t('wa_speed'), segmented([0.5, 1, 1.5, 2].map((v) => ({ value: v, label: `${v}×` })), o.speed, (v) => { o.speed = v; saveSettings(); build(); }, 'sm'));
   const body = h('div', { class: 'wa-sticker' },
     stage,
     h('div', { class: 'wa-side' },
-      field(t('wa_kind'), segmented([{ value: 'static', label: t('wa_static'), icon: 'image' }, { value: 'animated', label: t('wa_animated'), icon: 'play' }], o.kind, (v) => { o.kind = v; saveSettings(); renderAnims(); build(); }, 'sm')),
+      field(t('wa_kind'), segmented([{ value: 'static', label: t('wa_static'), icon: 'image' }, { value: 'animated', label: t('wa_animated'), icon: 'play' }], o.kind, (v) => { o.kind = v; if (v === 'animated' && scene && o.preferLayers !== false) o.anim = 'layers'; saveSettings(); renderAnims(); build(); }, 'sm')),
       animRow, speedRow,
       toggle(t('wa_outline'), o.outline, (v) => { o.outline = v; saveSettings(); build(); }),
       toggle(t('wa_trim'), o.trim, (v) => { o.trim = v; saveSettings(); build(); }, t('wa_trim_hint')),
@@ -366,8 +461,17 @@ export async function stickerDialog(src, name = 'figurinha') {
         await P.fs.write(file, result.bytes);
         m.close();
         sendToWhatsApp({ files: [file], preview: result.canvas, sticker: true });
-      }, 'primary'),
-    ],
+      }, canAddToWhatsApp() ? 'ghost' : 'primary'),
+      canAddToWhatsApp() ? btn(t('wa_add'), 'whatsapp', async () => {
+        if (!result) return;
+        const b = busy(t('wa_preparing'));
+        try {
+          const stickers = await quickPack(result, src, o, scene);
+          b.done();
+          await addPackToWhatsApp({ name: `${t('wa_pack_default')} · ${name}`.slice(0, 120), animated: !!result.animated, stickers, tray: await trayIcon(result.canvas) });
+        } catch (err) { b.done(); showError(err); }
+      }, 'primary') : null,
+    ].filter(Boolean),
   });
   build();
 }
@@ -396,8 +500,18 @@ export async function packDialog() {
     body: h('div', { class: 'wa-pack' }, h('div', { class: 'row gap' }, field(t('wa_pack_name'), nameIn), field(t('wa_pack_author'), authorIn)), count, grid, h('p', { class: 'hint small' }, t('wa_pack_hint'))),
     footer: [
       btn(t('wa_pack_clear'), 'trash', () => { pk.items = []; pk.kind = 'static'; render(); }, 'ghost'),
-      btn(t('wa_pack_export'), 'download', () => exportPack(), 'primary'),
-    ],
+      btn(t('wa_pack_export'), 'download', () => exportPack(), canAddToWhatsApp() ? 'ghost' : 'primary'),
+      canAddToWhatsApp() ? btn(t('wa_add'), 'whatsapp', async () => {
+        const alive = [];
+        for (const it of pk.items) if (await P.fs.exists(it.file)) alive.push(it);
+        if (alive.length < WA.packMin) { toast(t('wa_pack_min'), 'error'); return; }
+        try {
+          const stickers = [];
+          for (const it of alive) stickers.push(new Uint8Array(await P.fs.read(it.file)));
+          await addPackToWhatsApp({ name: pk.name, animated: pk.kind === 'animated', stickers, tray: new Uint8Array(await P.fs.read(alive[0].tray)) });
+        } catch (err) { showError(err); }
+      }, 'primary') : null,
+    ].filter(Boolean),
   });
   render();
 }

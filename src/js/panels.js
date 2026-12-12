@@ -5,7 +5,7 @@ import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow
 import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, FILTER_CATS, applyAdjustments, autoEnhance, isIdentity } from './adjust.js';
 import { canvasData, dataToCanvas, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, fit, ensureMask, maskChanged, insertPoint, shrinkToFit, cropInside, updateCursor, view } from './stage.js';
-import { FONTS, newId, bbox, primeRaster, isImageLayer, rasterOf } from './objects.js';
+import { FONTS, newId, bbox, primeRaster, isImageLayer, rasterOf, QUICK_STYLES, applyQuickStyle, drawObject } from './objects.js';
 import { target, toTarget, maskToTarget, maskToDoc, activeLayer, setActiveLayer } from './target.js';
 import { EMOJI_GROUPS, STICKER_CATS, vectorStickers, vectorSVG, badgeVariants, badgeSVG, iconStickerSVG, ICON_STICKERS, svgURL, emojiURL, PALETTES, BADGE_SHAPE_IDS } from './stickers.js';
 import { icon } from './icons.js';
@@ -19,9 +19,10 @@ import { developPanel } from './develop-ui.js';
 import { brushControls, penControls } from './brush-ui.js';
 import { SKY_PRESETS, drawSky } from './retouch.js';
 import { retouchPanel } from './retouch-ui.js';
-import { layersPanel, layerName } from './layers-ui.js';
+import { layersPanel, layerName, layerFromSelection } from './layers-ui.js';
 import { withKbd } from './keymap.js';
 import { vignetteSection } from './vignette-ui.js';
+import { animSection } from './anim-ui.js';
 
 const TABS = [
   { id: 'collage', icon: 'layout', when: () => !!app.doc?.collage },
@@ -451,7 +452,9 @@ export function palette() {
 
 export function setTool(id) {
   app.tool = id;
-  if (!['select'].includes(id)) app.selected = null;
+  // A forma selecionada continua selecionada ao escolher a ferramenta dela.
+  const o = selected();
+  if (id !== 'select' && !(o && o.type === id)) app.selected = null;
   updateCursor();
   emit('tool', id);
   if (app.panel === 'draw') renderPanel();
@@ -464,7 +467,7 @@ function selected() { return app.doc?.objects.find((o) => o.id === app.selected)
 function setProp(k, v, objKey = k) {
   app.draw[k] = v;
   const o = selected();
-  if (o && objKey in o || (o && ['fill', 'bg', 'outline', 'shadow', 'dash', 'opacity'].includes(objKey)) || (o?.type === 'pen' && objKey === 'tip')) {
+  if (o && objKey in o || (o && ['fill', 'bg', 'outline', 'shadow', 'dash', 'opacity', 'edge', 'gloss'].includes(objKey)) || (o?.type === 'arrow' && objKey === 'style') || (o?.type === 'pen' && objKey === 'tip')) {
     app.doc.checkpoint(`prop-${k}`);
     if (objKey === 'width' && o.type === 'highlighter') o.width = Math.max(14, v * 3) / view.zoom;
     else if (objKey === 'width') o.width = Math.max(1, v / view.zoom);
@@ -472,6 +475,32 @@ function setProp(k, v, objKey = k) {
     else o[objKey] = v;
     app.doc.touch(); emit('doc-changed'); requestRender();
   }
+}
+
+// Miniaturas dos estilos prontos, desenhadas com o próprio motor das formas.
+function quickStyles(kind, o) {
+  const wrap = h('div', { class: 'qstyles' });
+  for (const st of QUICK_STYLES) {
+    const c = document.createElement('canvas');
+    c.width = 96; c.height = 96;
+    const x = c.getContext('2d');
+    const base = { id: 'qs', width: 9, opacity: 1, dash: false };
+    let sample;
+    if (kind === 'rect') sample = { ...base, type: 'rect', x: 16, y: 22, w: 64, h: 52, radius: 10, fill: '' };
+    else if (kind === 'ellipse') sample = { ...base, type: 'ellipse', x: 14, y: 22, w: 68, h: 52, fill: '' };
+    else if (kind === 'line') sample = { ...base, type: 'line', x1: 16, y1: 76, x2: 80, y2: 20 };
+    else sample = { ...base, type: 'arrow', x1: 14, y1: 80, x2: 82, y2: 18, style: o?.style || app.draw.arrowStyle || 'tapered', head: 'solid', width: 11 };
+    applyQuickStyle(sample, st);
+    drawObject(x, sample, null, null);
+    wrap.append(h('button', { class: 'qstyle', type: 'button', title: t(`qs_${st.id}`), onclick: () => {
+      const tgt = selected();
+      app.draw.color = st.color; app.draw.edge = st.edge || null; app.draw.shadow = !!st.shadow; app.draw.gloss = !!st.gloss;
+      if (st.fill !== undefined) app.draw.fill = st.fill;
+      if (tgt && ['line', 'arrow', 'rect', 'ellipse'].includes(tgt.type)) { app.doc.checkpoint('style'); applyQuickStyle(tgt, st); app.doc.touch(); emit('doc-changed'); }
+      requestRender(); renderPanel();
+    } }, c));
+  }
+  return wrap;
 }
 
 function drawPanel(el) {
@@ -491,10 +520,17 @@ function drawPanel(el) {
   } else if (['highlighter', 'line', 'arrow', 'rect', 'ellipse', 'select', 'counter'].includes(kind)) {
     props.append(slider({ label: t('thickness'), min: 1, max: 60, value: s.width, onChange: (v) => setProp('width', v), onInput: (v) => { s.width = v; } }));
   }
+  // Estilos prontos e contorno externo: setas e formas com acabamento de captura de tela profissional.
+  if (['line', 'arrow', 'rect', 'ellipse'].includes(kind)) {
+    props.append(field(t('quick_styles'), quickStyles(kind, o)));
+    if (kind === 'arrow') props.append(field(t('arrow_style'), segmented([{ value: 'tapered', label: t('arrow_tapered') }, { value: 'block', label: t('arrow_block') }, { value: 'line', label: t('arrow_line') }], o?.style || s.arrowStyle || 'line', (v) => setProp('arrowStyle', v, 'style'), 'sm wrap')));
+    props.append(field(t('shape_edge'), colorRow(['', '#ffffff', '#000000', '#1c1c1e', '#ffcc00', ...palette().slice(0, 4)], o ? (o.edge || '') : (s.edge || ''), (c) => setProp('edge', c || null), true), t('shape_edge_hint')));
+  }
   if (['rect', 'ellipse'].includes(kind)) {
     props.append(field(t('fill'), colorRow(['', '#ffffff', '#000000', ...palette().slice(0, 6), 'rgba(255,214,10,.35)'], o?.fill ?? s.fill, (c) => setProp('fill', c), true)));
     if (kind === 'rect') props.append(slider({ label: t('corner_radius'), min: 0, max: 80, value: o?.radius ?? s.radius, onChange: (v) => setProp('radius', v), onInput: (v) => { s.radius = v; } }));
   }
+  if (['rect', 'ellipse', 'arrow'].includes(kind)) props.append(toggle(t('shape_gloss'), o?.gloss ?? !!s.gloss, (v) => setProp('gloss', v), t('shape_gloss_hint')));
   if (kind === 'arrow') {
     props.append(field(t('arrow_head'), segmented([{ value: 'solid', label: t('head_solid') }, { value: 'open', label: t('head_open') }], o?.head || s.arrowHead, (v) => setProp('arrowHead', v, 'head'))));
     props.append(toggle(t('both_ends'), o?.both ?? s.arrowBoth, (v) => setProp('arrowBoth', v, 'both')));
@@ -524,6 +560,7 @@ function drawPanel(el) {
   if (kind === 'sticker' && o?.badge) props.append(btn(t('badge_customize'), 'type', () => badgeEditor(o), 'primary full'));
   if (kind === 'sticker' && o) props.append(h('div', { class: 'row gap' }, btn(t('flip_h'), 'flipH', () => { d.checkpoint('flip'); o.flip = !o.flip; d.touch(); requestRender(); }, 'ghost grow')));
   el.append(props);
+  if (o && !['pixelate', 'blur', 'spotlight'].includes(o.type)) el.append(animSection(o));
 
   if (o) {
     el.append(h('div', { class: 'row gap' },
@@ -753,6 +790,7 @@ function stickersPanel(el) {
 // ---------- remoção inteligente ----------
 function exitMask() {
   app.maskActive = false;
+  app.maskInverted = false;
   app.mask = null;
   app.samPoints = [];
   app.samBase = null;
@@ -784,27 +822,35 @@ function removePanel(el) {
   const selTool = () => (ops.segModel() ? 'sam' : 'brush');
 
   const card = (ic, title, desc, onClick, cls = '') => h('button', { class: `rcard ${cls}`, onclick: onClick }, h('span', { class: 'rcard-ic' }, iconEl(ic, 20)), h('span', { class: 'rcard-txt' }, h('b', {}, title), h('small', {}, desc)));
+  const cut = (invert) => run(() => ops.removeBackground({ subject: app.bgSubject || 'auto', replace: invert ? null : app.bgReplace || null, feather: app.bgFeather ?? 1, invert }), t(invert ? 'subject_removed' : 'bg_removed'));
+  // Três perguntas simples: o que fica (fundo ou assunto), o que sai (um
+  // objeto, pessoas) e o que muda (cor, céu, olhos). Cada cartão diz o resultado.
+  el.append(h('div', { class: 'rgroup-title' }, t('rg_cutout')));
   el.append(h('div', { class: 'rcards' },
-    card('bgRemove', t('rm_bg'), t('rm_bg_desc'), () => run(() => ops.removeBackground({ subject: app.bgSubject || 'auto', replace: app.bgReplace || null, feather: app.bgFeather ?? 1, invert: !!app.bgInvert }), t(app.bgInvert ? 'subject_removed' : 'bg_removed')), 'hero'),
-    card('users', t('rm_people'), t('rm_people_desc'), () => run(() => ops.removePeople(), t('people_removed'))),
+    card('bgRemove', t('rm_bg'), t('rm_bg_desc2'), () => cut(false), 'hero'),
+    card('person', t('rm_subject'), t('rm_subject_desc'), () => cut(true)),
+    card('scissors', t('rm_keep'), t('rm_keep_desc'), () => { app.maskActive = true; app.maskKeep = true; app.maskTool = selTool(); ensureMask(); updateCursor(); renderPanel(); })));
+  el.append(h('div', { class: 'rgroup-title' }, t('rg_erase')));
+  el.append(h('div', { class: 'rcards' },
     card('objectRemove', t('rm_object'), t('rm_object_desc'), () => { app.maskActive = true; app.maskKeep = false; app.maskTool = 'magic'; ensureMask(); updateCursor(); renderPanel(); requestRender(); }),
-    card('signature', t('rm_signature'), t('rm_signature_desc'), () => { app.signatureMode = true; app.signatureSource = d.base; d.checkpoint('signature'); app.sigOpts = { threshold: 50, smooth: 35, boost: 30, ink: 'original', inkColor: '#1a1a1a' }; applySignature(); renderPanel(); }),
-    card('scissors', t('rm_keep'), t('rm_keep_desc'), () => { app.maskActive = true; app.maskKeep = true; app.maskTool = selTool(); ensureMask(); updateCursor(); renderPanel(); }),
+    card('users', t('rm_people'), t('rm_people_desc'), () => run(() => ops.removePeople(), t('people_removed'))),
+    card('signature', t('rm_signature'), t('rm_signature_desc'), () => { app.signatureMode = true; app.signatureSource = d.base; d.checkpoint('signature'); app.sigOpts = { threshold: 50, smooth: 35, boost: 30, ink: 'original', inkColor: '#1a1a1a' }; applySignature(); renderPanel(); })));
+  el.append(h('div', { class: 'rgroup-title' }, t('rg_change')));
+  el.append(h('div', { class: 'rcards' },
     card('droplet', t('rm_color'), t('rm_color_desc'), () => enterColorKey()),
     card('cloud', t('rm_sky'), t('rm_sky_desc'), () => run(() => enterSky())),
-    card('eye', t('rm_redeye'), t('rm_redeye_desc'), () => { app.tool = 'redeye'; updateCursor(); renderPanel(); }),
-  ));
+    card('eye', t('rm_redeye'), t('rm_redeye_desc'), () => { app.tool = 'redeye'; updateCursor(); renderPanel(); })));
 
-  // Opções do recorte de fundo.
+  // Opções do recorte de fundo (fechadas: o padrão já serve na maioria das fotos).
   const bgEngines = ops.BG_ENGINES;
   const engName = (e) => (e === 'none' ? t('engine_none') : t(`engine_${e}`));
-  el.append(section(t('bg_options'),
-    field(t('subject'), segmented([{ value: 'auto', label: t('subj_auto') }, { value: 'person', label: t('subj_person') }, { value: 'product', label: t('subj_product') }], app.bgSubject || 'auto', (v) => { app.bgSubject = v; })),
-    field(t('new_background'), segmented([{ value: '', label: t('bg_transparent') }, { value: '#ffffff', label: t('bg_white') }, { value: 'blur', label: t('bg_blur') }, { value: 'gradient', label: t('bg_gradient') }], app.bgReplace || '', (v) => { app.bgReplace = v || null; })),
+  const opts = h('details', { class: 'psec rdetails', open: !!app.bgOptsOpen, ontoggle: (e) => { app.bgOptsOpen = e.target.open; } }, h('summary', {}, h('h4', {}, t('bg_options'))),
+    field(t('subject'), segmented([{ value: 'auto', label: t('subj_auto') }, { value: 'person', label: t('subj_person') }, { value: 'product', label: t('subj_product') }], app.bgSubject || 'auto', (v) => { app.bgSubject = v; }, 'wrap')),
+    field(t('new_background'), segmented([{ value: '', label: t('bg_transparent') }, { value: '#ffffff', label: t('bg_white') }, { value: 'blur', label: t('bg_blur') }, { value: 'gradient', label: t('bg_gradient') }], app.bgReplace || '', (v) => { app.bgReplace = v || null; }, 'wrap')),
     slider({ label: t('edge_softness'), min: 0, max: 8, value: app.bgFeather ?? 1, onInput: (v) => { app.bgFeather = v; } }),
-    toggle(t('bg_invert'), !!app.bgInvert, (v) => { app.bgInvert = v; }, t('bg_invert_hint')),
     field(t('bg_engine'), select(bgEngines.map((e) => ({ value: e, label: e === 'auto' ? t('engine_auto') : engName(e) })), app.settings.ai.bgEngine || 'auto', (v) => { app.settings.ai.bgEngine = v; saveSettings(); renderPanel(); }), t('engine_now', engName(ops.bgEngine()))),
-    field(t('fill_engine'), select(ops.FILL_ENGINES.map((e) => ({ value: e, label: e === 'auto' ? t('engine_auto') : engName(e) })), app.settings.ai.fillEngine || 'auto', (v) => { app.settings.ai.fillEngine = v; saveSettings(); renderPanel(); }), t('engine_now', engName(ops.fillEngine())))));
+    field(t('fill_engine'), select(ops.FILL_ENGINES.map((e) => ({ value: e, label: e === 'auto' ? t('engine_auto') : engName(e) })), app.settings.ai.fillEngine || 'auto', (v) => { app.settings.ai.fillEngine = v; saveSettings(); renderPanel(); }), t('engine_now', engName(ops.fillEngine()))));
+  el.append(opts);
 
   // Refinar a transparência.
   const hasAlpha = !!app.refineSource;
@@ -1057,7 +1103,7 @@ function maskPanel(el) {
       btn(t('grow'), 'plus', () => mOp((m) => growMask(m, d.width, d.height, px)), 'ghost sm'),
       btn(t('shrink'), 'minus', () => mOp((m) => growMask(m, d.width, d.height, -px)), 'ghost sm'),
       btn(t('smooth'), 'wavy', () => mOp((m) => featherMask(m, d.width, d.height, px)), 'ghost sm'),
-      btn(t('invert'), 'contrast', () => mOp((m) => invertMask(m)), 'ghost sm'),
+      btn(t('invert'), 'contrast', () => { app.maskInverted = !app.maskInverted; mOp((m) => invertMask(m)); }, `ghost sm ${app.maskInverted ? 'active' : ''}`),
       btn(t('clear'), 'x', () => mOp((m) => m.fill(0)), 'ghost sm'),
       btn(t('new_object'), 'plus', () => { app.samPoints = []; renderPanel(); }, 'ghost sm'))));
 
@@ -1075,13 +1121,20 @@ function maskPanel(el) {
   el.append(section(t('detect_ai'), h('div', { class: 'row gap' }, q, btn(t('detect'), 'scan', () => run(async () => { await ops.detectObjects(q.value.trim()); renderDets(); }), 'ghost')), detList,
     ops.detectRole() ? null : h('p', { class: 'hint' }, t('need_ai_vision'))));
 
+  // Depois de selecionar: o que fazer com a seleção, em cartões com o resultado escrito.
   const has = area > 0;
+  const feathered = () => maskToTarget(featherMask(app.mask.data, d.width, d.height, 1));
+  const outcome = (ic, title, desc, fn, primary = false) => h('button', { class: `outcome ${primary ? 'on' : ''}`, type: 'button', disabled: !has, onclick: fn }, h('b', {}, iconEl(ic, 14), title), h('small', {}, desc));
   el.append(h('div', { class: 'sticky-actions col' },
-    app.maskKeep ? null : btn(t('remove_fill'), 'wand', () => run(async () => { const m = maskToTarget(app.mask.data); exitMask(); app.maskKeep = false; if (maskArea(m) < 4) throw new Error(t('outside_layer')); await ops.fillMask(m); }, t('object_removed')), `primary full ${has ? '' : 'disabled'}`),
-    h('div', { class: 'row gap' },
-      btn(t('keep_selection'), 'scissors', () => { const m = maskToTarget(featherMask(app.mask.data, d.width, d.height, 1)); exitMask(); app.maskKeep = false; ops.cutoutMask(m, true); renderPanel(); toast(t('cutout_done'), 'ok'); }, `${app.maskKeep ? 'primary' : 'ghost'} grow`),
-      btn(t('make_transparent'), 'eraser', () => { const m = maskToTarget(featherMask(app.mask.data, d.width, d.height, 1)); exitMask(); ops.cutoutMask(m, false); renderPanel(); }, 'ghost grow')),
-    btn(t('cancel'), 'x', () => { exitMask(); app.maskKeep = false; app.detections = []; renderPanel(); requestRender(); }, 'ghost full')));
+    h('div', { class: 'sel-preview' }, iconEl(app.maskInverted ? 'contrast' : 'target', 14),
+      h('span', { class: 'grow' }, has ? t(app.maskInverted ? 'sel_is_inverted' : 'sel_is_normal', pct) : t('mask_empty')),
+      btn(t('invert'), 'contrast', () => { if (!app.mask) return; app.mask.data = invertMask(app.mask.data); app.maskInverted = !app.maskInverted; app.samPoints = []; maskChanged(); renderPanel(); }, `ghost xs ${app.maskInverted ? 'active' : ''}`)),
+    h('div', { class: 'outcomes' },
+      app.maskKeep ? null : outcome('wand', t('remove_fill'), t('oc_fill_desc'), () => run(async () => { const m = maskToTarget(app.mask.data); exitMask(); app.maskKeep = false; app.maskInverted = false; if (maskArea(m) < 4) throw new Error(t('outside_layer')); await ops.fillMask(m); }, t('object_removed')), !app.maskKeep),
+      outcome('scissors', t('keep_selection'), t('oc_keep_desc'), () => { const m = feathered(); exitMask(); app.maskKeep = false; app.maskInverted = false; ops.cutoutMask(m, true); renderPanel(); toast(t('cutout_done'), 'ok'); }, app.maskKeep),
+      outcome('eraser', t('make_transparent'), t('oc_clear_desc'), () => { const m = feathered(); exitMask(); app.maskInverted = false; ops.cutoutMask(m, false); renderPanel(); }),
+      outcome('layers', t('layer_from_sel'), t('oc_layer_desc'), () => { layerFromSelection(); exitMask(); app.maskKeep = false; app.maskInverted = false; renderPanel(); requestRender(); })),
+    btn(t('cancel'), 'x', () => { exitMask(); app.maskKeep = false; app.maskInverted = false; app.detections = []; renderPanel(); requestRender(); }, 'ghost full')));
 }
 
 function applySignature() {

@@ -2,6 +2,7 @@
 // imagem e continuam editáveis até a exportação.
 import { strokePen } from './brush.js';
 import { ADJUST_DEFAULTS, applyAdjustments, isIdentity } from './adjust.js';
+import { animState, loopSeconds, hasAnim } from './anim.js';
 
 let nextId = 1;
 export const newId = () => `o${Date.now().toString(36)}${(nextId++).toString(36)}`;
@@ -109,7 +110,7 @@ export function bbox(o) {
     return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 };
   }
   if (o.type === 'line' || o.type === 'arrow') {
-    const pad = (o.width || 4) * 1.5;
+    const pad = (o.width || 4) * (o.type === 'arrow' && (o.style === 'tapered' || o.style === 'block') ? 1.9 : 1.5) + (o.edge ? (o.edgeW ?? edgeOf(o)) : 0);
     return { x: Math.min(o.x1, o.x2) - pad, y: Math.min(o.y1, o.y2) - pad, w: Math.abs(o.x2 - o.x1) + pad * 2, h: Math.abs(o.y2 - o.y1) + pad * 2 };
   }
   if (o.type === 'counter') return { x: o.x - o.r, y: o.y - o.r, w: o.r * 2, h: o.r * 2 };
@@ -139,7 +140,7 @@ export function hitTest(o, x, y, tol) {
     for (let i = 1; i < o.points.length; i++) if (segDist(x, y, ...o.points[i - 1], ...o.points[i]) <= tol + (o.width || 4) / 2) return true;
     return o.points.length === 1 && Math.hypot(x - o.points[0][0], y - o.points[0][1]) <= tol + o.width;
   }
-  if (o.type === 'line' || o.type === 'arrow') return segDist(x, y, o.x1, o.y1, o.x2, o.y2) <= tol + (o.width || 4);
+  if (o.type === 'line' || o.type === 'arrow') return segDist(x, y, o.x1, o.y1, o.x2, o.y2) <= tol + (o.width || 4) * (o.style === 'tapered' || o.style === 'block' ? 1.6 : 1);
   if (o.type === 'counter') return Math.hypot(x - o.x, y - o.y) <= o.r + tol;
   const [lx, ly] = toLocal(o, x, y);
   const b = bbox(o);
@@ -390,7 +391,7 @@ function burstPath(ctx, cx, cy, rx, ry, seed, n = 14) {
   ctx.closePath();
 }
 
-function arrowHead(ctx, x1, y1, x2, y2, size, style) {
+function arrowHead(ctx, x1, y1, x2, y2, size, style, outline = false) {
   const a = Math.atan2(y2 - y1, x2 - x1);
   ctx.beginPath();
   ctx.moveTo(x2, y2);
@@ -399,7 +400,116 @@ function arrowHead(ctx, x1, y1, x2, y2, size, style) {
   ctx.lineTo(x2 - size * 0.7 * Math.cos(a), y2 - size * 0.7 * Math.sin(a));
   ctx.lineTo(x2 - size * Math.cos(a + 0.45), y2 - size * Math.sin(a + 0.45));
   ctx.closePath();
+  if (outline) ctx.stroke(); else ctx.fill();
+}
+
+// ---------- formas premium ----------
+// Contorno externo (ex.: branco em volta da seta vermelha) e setas cheias.
+export const edgeOf = (o) => Math.max(1.5, (o.width || 4) * 0.45);
+function edgeStroke(ctx, o, path) {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = o.edge;
+  ctx.lineWidth = (o.width || 4) + 2 * (o.edgeW ?? edgeOf(o));
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  path(); ctx.stroke();
+  ctx.restore();
+  // A sombra já saiu com o contorno.
+  ctx.shadowColor = 'transparent';
+}
+function linePath(ctx, o) {
+  ctx.beginPath(); ctx.moveTo(o.x1, o.y1);
+  if (o.curve) ctx.quadraticCurveTo((o.x1 + o.x2) / 2 - (o.y2 - o.y1) * 0.25, (o.y1 + o.y2) / 2 + (o.x2 - o.x1) * 0.25, o.x2, o.y2);
+  else ctx.lineTo(o.x2, o.y2);
+}
+function mixWhite(c, k) {
+  const m = /^#([0-9a-f]{6})$/i.exec(c || '');
+  if (!m) return c;
+  const n = parseInt(m[1], 16);
+  const ch = (v) => Math.round(v + (255 - v) * k).toString(16).padStart(2, '0');
+  return `#${ch(n >> 16)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
+}
+// Polígono da seta cheia ao longo da linha (reta ou curva): "tapered" afina
+// para a cauda, "block" tem corpo reto. Pontos em coordenadas da imagem.
+export function fatArrowPolygon(o) {
+  const W = Math.max(2, o.width || 4);
+  const { x1, y1, x2, y2 } = o;
+  const L = Math.hypot(x2 - x1, y2 - y1) || 1;
+  const block = o.style === 'block';
+  const headL = Math.min(L * (o.both ? 0.32 : 0.45), W * (block ? 2.6 : 3.4));
+  const headW = W * (block ? 1.35 : 1.7);
+  const shaftEnd = W * (block ? 0.55 : 0.6), shaftStart = o.both ? shaftEnd : W * (block ? 0.55 : 0.1);
+  const cx = (x1 + x2) / 2 - (y2 - y1) * 0.25, cy = (y1 + y2) / 2 + (x2 - x1) * 0.25;
+  const at = (t) => {
+    if (!o.curve) return [[x1 + (x2 - x1) * t, y1 + (y2 - y1) * t], [x2 - x1, y2 - y1]];
+    const u = 1 - t;
+    return [[u * u * x1 + 2 * u * t * cx + t * t * x2, u * u * y1 + 2 * u * t * cy + t * t * y2], [2 * u * (cx - x1) + 2 * t * (x2 - cx), 2 * u * (cy - y1) + 2 * t * (y2 - cy)]];
+  };
+  const t0 = o.both ? headL / L : 0, t1 = 1 - headL / L;
+  const N = o.curve ? 24 : 2;
+  const left = [], right = [];
+  for (let i = 0; i <= N; i++) {
+    const tt = t0 + (t1 - t0) * (i / N);
+    const [[px, py], [dx, dy]] = at(tt);
+    const len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    const hw = shaftStart + (shaftEnd - shaftStart) * (i / N);
+    left.push([px + nx * hw, py + ny * hw]); right.push([px - nx * hw, py - ny * hw]);
+  }
+  const head = (tt, tipX, tipY, flip) => {
+    const [[px, py], [dx, dy]] = at(tt);
+    const len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    // Asa levemente recuada: a ponta fica mais elegante.
+    const back = flip ? -1 : 1;
+    const ux = (dx / len) * back, uy = (dy / len) * back;
+    const wing = block ? 0 : headL * 0.12;
+    return [[px + nx * headW - ux * wing, py + ny * headW - uy * wing], [tipX, tipY], [px - nx * headW - ux * wing, py - ny * headW - uy * wing]];
+  };
+  const hEnd = head(t1, x2, y2, false);
+  const pts = [...left, hEnd[0], hEnd[1], hEnd[2], ...right.reverse()];
+  if (o.both) { const hs = head(t0, x1, y1, true); pts.push(hs[2], hs[1], hs[0]); }
+  return pts;
+}
+function drawFatArrow(ctx, o) {
+  const pts = fatArrowPolygon(o);
+  const path = () => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); };
+  ctx.setLineDash([]);
+  ctx.lineJoin = 'round';
+  if (o.edge) {
+    ctx.save(); ctx.strokeStyle = o.edge; ctx.lineWidth = 2 * (o.edgeW ?? edgeOf(o)); path(); ctx.stroke(); ctx.restore();
+    ctx.shadowColor = 'transparent';
+  }
+  path();
+  if (o.gloss) {
+    const g = ctx.createLinearGradient(o.x1, o.y1, o.x2, o.y2);
+    g.addColorStop(0, mixWhite(o.color || '#ff3b30', 0.3)); g.addColorStop(1, o.color || '#ff3b30');
+    ctx.fillStyle = g;
+  }
   ctx.fill();
+}
+
+// Estilos rápidos (como uma paleta de estilos prontos): cor, contorno externo,
+// preenchimento e sombra de uma vez.
+export const QUICK_STYLES = [
+  { id: 'red', color: '#ff3b30', edge: '#ffffff', shadow: true },
+  { id: 'yellow', color: '#ffcc00', edge: '#1c1c1e', shadow: true },
+  { id: 'blue', color: '#0a84ff', edge: '#ffffff', shadow: true },
+  { id: 'green', color: '#30d158', edge: '#ffffff', shadow: true },
+  { id: 'purple', color: '#bf5af2', edge: '#ffffff', shadow: true },
+  { id: 'black', color: '#1c1c1e', edge: '#ffffff', shadow: true },
+  { id: 'white', color: '#ffffff', edge: '#1c1c1e', shadow: true },
+  { id: 'orange', color: '#ff9f0a', edge: null, shadow: true },
+  { id: 'redfill', color: '#ff3b30', edge: '#ffffff', shadow: true, fill: 'rgba(255,59,48,.18)' },
+  { id: 'yellowfill', color: '#ffcc00', edge: null, shadow: false, fill: 'rgba(255,214,10,.28)' },
+  { id: 'bluegloss', color: '#0a84ff', edge: '#ffffff', shadow: true, fill: '#0a84ff', gloss: true },
+  { id: 'plain', color: '#ff3b30', edge: null, shadow: false },
+];
+export function applyQuickStyle(o, st) {
+  o.color = st.color;
+  o.edge = st.edge || null;
+  o.shadow = !!st.shadow;
+  if (o.type === 'rect' || o.type === 'ellipse') { o.fill = st.fill ?? (o.fill && st.fill === undefined ? o.fill : ''); o.gloss = !!st.gloss; }
+  else o.gloss = !!st.gloss;
+  return o;
 }
 
 // source: canvas da imagem já ajustada (para desfoque e pixelização).
@@ -439,7 +549,11 @@ function drawObjectRaw(ctx, o, source, redraw, k = 1) {
   if (o.hidden) return;
   ctx.save();
   ctx.globalAlpha = o.opacity ?? 1;
-  if (o.shadow) { ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = Math.max(4, (o.width || 6) * 2); ctx.shadowOffsetY = Math.max(2, (o.width || 6) * 0.6); }
+  if (o.shadow) {
+    // A sombra é medida em pixels do canvas: acompanha o zoom da tela e a exportação.
+    const tf = ctx.getTransform(), z = Math.hypot(tf.a, tf.b) || 1;
+    ctx.shadowColor = 'rgba(0,0,0,.42)'; ctx.shadowBlur = Math.max(4, (o.width || 6) * 2.2) * z; ctx.shadowOffsetX = Math.max(1, (o.width || 6) * 0.35) * z; ctx.shadowOffsetY = Math.max(2, (o.width || 6) * 0.7) * z;
+  }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = o.color || '#ff3b30';
@@ -469,11 +583,24 @@ function drawObjectRaw(ctx, o, source, redraw, k = 1) {
       ctx.stroke();
       break;
     }
-    case 'line':
-    case 'arrow': {
+    case 'arrow':
+      if (o.style === 'tapered' || o.style === 'block') { drawFatArrow(ctx, o); break; }
+    // falls through
+    case 'line': {
       const head = Math.max(10, o.width * 3.6);
       let { x1, y1, x2, y2 } = o;
       const a = Math.atan2(y2 - y1, x2 - x1);
+      if (o.edge) {
+        edgeStroke(ctx, o, () => linePath(ctx, o));
+        if (o.type === 'arrow') {
+          ctx.save(); ctx.setLineDash([]); ctx.strokeStyle = o.edge; ctx.lineJoin = 'round';
+          ctx.lineWidth = o.head === 'open' ? o.width + 2 * (o.edgeW ?? edgeOf(o)) : 2 * (o.edgeW ?? edgeOf(o));
+          const mx = (x1 + x2) / 2 - (y2 - y1) * 0.25, my = (y1 + y2) / 2 + (x2 - x1) * 0.25;
+          if (o.curve) arrowHead(ctx, mx, my, x2, y2, head, o.head, true);
+          else { arrowHead(ctx, x1, y1, x2, y2, head, o.head, true); if (o.both) arrowHead(ctx, x2, y2, x1, y1, head, o.head, true); }
+          ctx.restore();
+        }
+      }
       const shorten = o.type === 'arrow' && o.head !== 'open' ? head * 0.6 : 0;
       ctx.beginPath();
       const sx = o.type === 'arrow' && o.both ? x1 + shorten * Math.cos(a) : x1, sy = o.type === 'arrow' && o.both ? y1 + shorten * Math.sin(a) : y1;
@@ -491,16 +618,20 @@ function drawObjectRaw(ctx, o, source, redraw, k = 1) {
       break;
     }
     case 'rect':
-      roundRect(ctx, o.x, o.y, o.w, o.h, o.radius || 0);
-      if (o.fill) { ctx.fillStyle = o.fill; ctx.fill(); }
-      if (o.width > 0) ctx.stroke();
+    case 'ellipse': {
+      const path = () => { if (o.type === 'rect') roundRect(ctx, o.x, o.y, o.w, o.h, o.radius || 0); else { ctx.beginPath(); ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, Math.abs(o.w / 2), Math.abs(o.h / 2), 0, 0, Math.PI * 2); } };
+      if (o.edge && o.width > 0) edgeStroke(ctx, o, path);
+      path();
+      if (o.fill) {
+        // Preenchimento com degradê suave (estilo "vidro"): mais claro em cima.
+        if (o.gloss) { const g = ctx.createLinearGradient(0, o.y, 0, o.y + o.h); g.addColorStop(0, mixWhite(o.fill, 0.35)); g.addColorStop(1, o.fill); ctx.fillStyle = g; } else ctx.fillStyle = o.fill;
+        ctx.fill();
+        // A sombra vale só uma vez (no preenchimento ou no traço).
+        if (o.width > 0) ctx.shadowColor = 'transparent';
+      }
+      if (o.width > 0) { path(); ctx.stroke(); }
       break;
-    case 'ellipse':
-      ctx.beginPath();
-      ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, Math.abs(o.w / 2), Math.abs(o.h / 2), 0, 0, Math.PI * 2);
-      if (o.fill) { ctx.fillStyle = o.fill; ctx.fill(); }
-      if (o.width > 0) ctx.stroke();
-      break;
+    }
     case 'text': {
       const m = measureText(ctx, o);
       o.w = m.w; o.h = m.h;
@@ -632,8 +763,52 @@ export function drawSpotlights(ctx, objects, w, h) {
   ctx.restore();
 }
 
+// Objeto no meio da animação: texto letra a letra, seta crescendo do início.
+function revealed(o, r) {
+  if (r == null || r >= 1) return o;
+  if (o.type === 'text' || o.type === 'balloon') {
+    const chars = [...String(o.text || '')];
+    return { ...o, text: chars.slice(0, Math.ceil(chars.length * r)).join(''), fixed: true };
+  }
+  if (o.type === 'line' || o.type === 'arrow') return { ...o, x2: o.x1 + (o.x2 - o.x1) * Math.max(0.02, r), y2: o.y1 + (o.y2 - o.y1) * Math.max(0.02, r) };
+  if (o.points) return { ...o, points: o.points.slice(0, Math.max(1, Math.ceil(o.points.length * r))) };
+  return o;
+}
+
+// Desenha um objeto no tempo t (segundos) do loop de duração D.
+export function drawObjectAt(ctx, o, source, redraw, k, t, D) {
+  const st = animState(o, t, D);
+  if (!st) return drawObject(ctx, o, source, redraw, k);
+  const b = bbox(o);
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const piv = (st.pivot || 0) * b.h;
+  const s = st.s ?? 1;
+  ctx.save();
+  if (st.hue) ctx.filter = `hue-rotate(${st.hue}deg)`;
+  ctx.translate(cx + (st.dx || 0) * b.w, cy + (st.dy || 0) * b.h + piv);
+  ctx.rotate(st.r || 0);
+  ctx.scale(s * (st.sx ?? 1), s * (st.sy ?? 1));
+  ctx.translate(-cx, -cy - piv);
+  let ob = { ...o, opacity: (o.opacity ?? 1) * Math.max(0, Math.min(1, st.a ?? 1)) };
+  if (st.glow != null) ob.glow = o.glow || o.color || '#ffffff';
+  if (st.reveal != null && st.reveal < 1) {
+    const r = revealed(ob, st.reveal);
+    // Formas sem "caminho" (retângulo, imagem): aparecem da esquerda para a direita.
+    if (r === ob) { ctx.beginPath(); ctx.rect(b.x - b.w, b.y - b.h, b.w * (1 + st.reveal), b.h * 3); ctx.clip(); }
+    ob = r;
+  }
+  drawObject(ctx, ob, source, redraw, k);
+  ctx.restore();
+}
+
 // k = escala da fonte em relação à imagem (a prévia na tela é reduzida).
-export function drawAll(ctx, objects, source, w, h, redraw, k = 1) {
-  for (const o of objects) drawObject(ctx, o, source, redraw, k);
+// t: tempo da animação em segundos (null = parado, como na edição).
+export function drawAll(ctx, objects, source, w, h, redraw, k = 1, t = null) {
+  if (t == null) for (const o of objects) drawObject(ctx, o, source, redraw, k);
+  else {
+    const D = loopSeconds(objects);
+    for (const o of objects) drawObjectAt(ctx, o, source, redraw, k, t, D);
+  }
   drawSpotlights(ctx, objects, w, h);
 }
+export { hasAnim };

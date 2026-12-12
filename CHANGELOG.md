@@ -3,6 +3,26 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.4.0] - 2026-12-12
+
+### Novidades
+- **Animação de textos e formas**: cada texto, seta, forma, numeração ou adesivo pode ganhar uma animação própria (pulsar, coração, quicar, balançar, pêndulo, tremer, girar, flutuar, gelatina, piscar, esmaecer, surgir, aproximar, deslizar, subir, máquina de escrever, desenhar, arco-íris e neon), com velocidade e atraso. Todas as camadas animadas tocam juntas, em loop, por cima da foto, e dá para ver a animação no próprio editor.
+- **Exportar animação**: salve como **GIF animado** (para o computador e redes sociais), **WebP animado** ou **figurinha animada** do WhatsApp, escolhendo tamanho e quadros por segundo, com prévia ao vivo. Também dá para compartilhar ou enviar direto no WhatsApp, e o GIF continua animado.
+- **Figurinhas direto no WhatsApp (Android)**: o botão **Adicionar ao WhatsApp** instala o pacote como figurinhas de verdade (estáticas ou animadas), sem passar por imagem. Com uma figurinha só, o app completa o pacote mínimo com variações. A figurinha de uma foto com camadas animadas já abre como **Camadas animadas**.
+- **Formas premium**: setas **afiladas** e em **bloco**, além da seta de linha, com **contorno** de outra cor, **brilho** e sombra; retângulos e elipses com contorno e brilho; **estilos rápidos** com prévia (cores, preenchidas, marca-texto e com brilho) que valem para a forma selecionada ou para a próxima.
+- **Formas como camadas de verdade**: com a ferramenta de forma ativa, um clique numa forma já existente seleciona e permite mover, redimensionar e mudar cor, espessura e estilo, sem precisar desfazer e desenhar de novo.
+- **Perfis de câmera e lente**: busca rápida por nome (ex.: "sony 24-70") e **Atualizar pela internet**, que baixa do banco público de perfis só as câmeras e lentes novas, sem sair do app nem importar arquivos.
+- **Gestos e toque (Android e telas sensíveis ao toque)**: o menu do toque longo só abre depois de segurar o dedo parado (com um anel mostrando o tempo), então selecionar e usar dois dedos não abre o menu sem querer. Deslizar na barra superior, ou com dois dedos fora da foto, volta e avança entre as telas; os botões voltar e avançar do mouse e **Alt + ← / →** fazem o mesmo.
+
+### Melhorias
+- **Remover fundo mais preciso**: o recorte protege o miolo do assunto, fecha furos e tira manchas soltas, e objetos seguros pela pessoa (bolsa, buquê, instrumento) ficam junto com ela.
+- **Remover mais simples**: as opções foram reunidas em três grupos (**Recortar**, **Apagar da foto** e **Trocar**) e **Remover o assunto** faz o contrário de remover o fundo em um toque. As opções avançadas do fundo ficam recolhidas.
+- **Seleção invertida clara**: a seleção mostra se está **invertida** ou **normal** e quanto da foto ela cobre, e o que fazer com ela aparece em cartões com explicação (apagar e preencher, manter só a seleção, deixar transparente ou copiar para uma camada).
+- **Android com visual premium**: janelas viram painéis que sobem de baixo, com alça, cantos arredondados, botões maiores e nada cortado para os lados (figurinha, IA e modelos, enviar pelo WhatsApp, impressão).
+
+### Verificado
+- Exportar, imprimir, compartilhar e enviar geram só a imagem (foto e camadas), sem o fundo do editor, a grade ou as marcas de seleção.
+
 ## [1.3.2] - 2026-12-12
 
 ### Corrigido

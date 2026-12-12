@@ -233,7 +233,12 @@ function boxFill(mask, b, W) {
 const PERSON_RE = /(?<!\p{L})(person|people|man|men|woman|women|boy|girl|child|children|kid|baby|bride|groom|pessoa|pessoas|homem|homens|mulher|mulheres|menino|menina|crian[çc]a|beb[êe]|noiv[oa]|persona|personas|hombre|mujer|ni[ñn][oa]|beb[ée])(?!\p{L})/iu;
 function mainSubjects(list) {
   const people = list.filter((x) => PERSON_RE.test(x.label || ''));
-  if (people.length) return people;
+  if (people.length) {
+    // O que a pessoa segura ou veste (copo, bolsa, buquê, chapéu) faz parte do
+    // assunto: objetos com boa parte dentro da caixa de alguém entram junto.
+    const held = list.filter((x) => !people.includes(x) && people.some((p) => inside(x.px, padBox(p.px, 0.08, Infinity, Infinity, 0)) > 0.55 && x.px.w * x.px.h < p.px.w * p.px.h * 0.6));
+    return [...people, ...held];
+  }
   const top = list[0] ? list[0].px.w * list[0].px.h : 0;
   return list.filter((x) => x.px.w * x.px.h >= top * 0.4);
 }

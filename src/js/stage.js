@@ -36,11 +36,30 @@ export function initStage() {
   canvas.addEventListener('pointerenter', () => { pointer.inside = true; });
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('dblclick', onDblClick);
-  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!isMaskTool() || app.maskTool !== 'sam') emit('stage-context', e); });
+  canvas.addEventListener('contextmenu', onContext);
   window.addEventListener('keydown', (e) => { if (e.key === 'Control') ctrlHeld = true; if (e.code === 'Space' && !isTyping()) { spaceDown = true; canvas.style.cursor = 'grab'; } });
   window.addEventListener('keyup', (e) => { if (e.key === 'Control') ctrlHeld = false; if (e.code === 'Space') { spaceDown = false; updateCursor(); } });
   window.addEventListener('blur', () => { ctrlHeld = false; });
   resize();
+}
+
+// Menu do "botão direito". No toque ele vem do toque longo (touch.js): o que o
+// dedo começou sem mexer (mover um objeto, um traço de um ponto) é desfeito.
+function onContext(e) {
+  e.preventDefault();
+  if (isMaskTool() && app.maskTool === 'sam') return;
+  if (e.__touch && drag) {
+    const d = app.doc;
+    if (drag.type === 'move' && !drag.moved) { d?.history.pop(); drag = null; }
+    else if (drag.type === 'create' && d) {
+      const b = bbox(drag.o);
+      if (Math.max(b.w, b.h) * view.zoom < 14) { d.objects = d.objects.filter((o) => o !== drag.o); d.history.pop(); app.selected = null; drag = null; d.touch(); }
+      else return;
+    } else if (drag.type === 'pan') drag = null;
+    else return;
+    updateCursor(); requestRender();
+  }
+  emit('stage-context', e);
 }
 
 const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable) && a.type !== 'range'; };
@@ -211,7 +230,7 @@ function render() {
     ctx.drawImage(d._proxy || d.base, 0, 0, W, H);
     ctx.restore();
   }
-  if (app.mode === 'edit' || app.showObjectsInViewer !== false) drawAll(ctx, d.objects, pv, W, H, requestRender, k);
+  if (app.mode === 'edit' || app.showObjectsInViewer !== false) drawAll(ctx, d.objects, pv, W, H, requestRender, k, app.animPlaying ? app.animTime : null);
   app.hooks.devImageOverlay?.(ctx, pv, W, H);
 
   if (app.mask && app.mode === 'edit') {
@@ -474,11 +493,21 @@ function drawSelection() {
   }
 }
 
+// No dedo, as alças aceitam um toque mais largo.
+let coarseTol = 0;
 function hitHandle(o, x, y) {
   const hs = handlesFor(o);
-  for (const [k, [hx, hy]] of Object.entries(hs)) if (Math.abs(x - hx) <= 8 && Math.abs(y - hy) <= 8) return k;
-  return null;
+  const tol = 8 + coarseTol;
+  let best = null, bd = Infinity;
+  for (const [k, [hx, hy]] of Object.entries(hs)) {
+    const dd = Math.max(Math.abs(x - hx), Math.abs(y - hy));
+    if (dd <= tol && dd < bd) { best = k; bd = dd; }
+  }
+  return best;
 }
+// Ferramentas de forma: tocar numa forma que já existe seleciona e move em vez
+// de criar outra (Shift força uma forma nova por cima).
+export const SHAPE_TOOLS = ['line', 'arrow', 'rect', 'ellipse', 'counter', 'pixelate', 'blur', 'spotlight'];
 
 // ---------- corte e endireitamento ----------
 const DEG = Math.PI / 180;
@@ -737,6 +766,7 @@ function touchUp(e) {
 
 function onDown(e) {
   if (!app.doc) return;
+  coarseTol = e.pointerType === 'touch' ? 10 : e.pointerType === 'pen' ? 4 : 0;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* o dedo já saiu da tela */ }
   const [sx, sy] = local(e);
   const [ix, iy] = toImage(sx, sy);
@@ -854,6 +884,26 @@ function onDown(e) {
     return;
   }
 
+  // Forma já existente sob o ponteiro: edita ela (alças, mover), sem criar outra.
+  if (SHAPE_TOOLS.includes(app.tool) && e.button === 0 && !e.shiftKey) {
+    const sel = selectedObj();
+    const hnd = sel && hitHandle(sel, sx, sy);
+    if (hnd) {
+      d.checkpoint('transform');
+      drag = { type: hnd === 'rot' ? 'rotate' : hnd === 'tail' ? 'tail' : hnd === 'p1' || hnd === 'p2' ? 'endpoint' : 'resize', hnd, o: sel, b0: bbox(sel), ix, iy, snap: structuredClone(sel) };
+      return;
+    }
+    const tol = (6 + coarseTol) / view.zoom;
+    const hit = [...d.objects].reverse().find((o) => o.type !== 'sticker' && hitTest(o, ix, iy, tol));
+    if (hit) {
+      if (app.selected !== hit.id) { app.selected = hit.id; emit('selection'); app.hooks.renderPanel?.(); }
+      d.checkpoint('move');
+      drag = { type: 'move', o: hit, ix, iy, moved: false };
+      requestRender();
+      return;
+    }
+  }
+
   // Ferramentas de desenho.
   const s = app.draw;
   // Espessuras em pixels de tela: o traço tem a mesma cara em qualquer resolução.
@@ -863,10 +913,10 @@ function onDown(e) {
   switch (app.tool) {
     case 'pen': o = { ...base, type: 'pen', tip: s.tip || 'round', points: [[ix, iy]] }; break;
     case 'highlighter': o = { ...base, type: 'highlighter', width: Math.max(14 / view.zoom, sw * 3), shadow: false, points: [[ix, iy]] }; break;
-    case 'line': o = { ...base, type: 'line', x1: ix, y1: iy, x2: ix, y2: iy, dash: s.dash }; break;
-    case 'arrow': o = { ...base, type: 'arrow', x1: ix, y1: iy, x2: ix, y2: iy, head: s.arrowHead, dash: s.dash, both: s.arrowBoth, curve: s.arrowCurve }; break;
-    case 'rect': o = { ...base, type: 'rect', x: ix, y: iy, w: 0, h: 0, fill: s.fill, radius: s.radius, dash: s.dash }; break;
-    case 'ellipse': o = { ...base, type: 'ellipse', x: ix, y: iy, w: 0, h: 0, fill: s.fill, dash: s.dash }; break;
+    case 'line': o = { ...base, type: 'line', x1: ix, y1: iy, x2: ix, y2: iy, dash: s.dash, edge: s.edge || null }; break;
+    case 'arrow': o = { ...base, type: 'arrow', x1: ix, y1: iy, x2: ix, y2: iy, head: s.arrowHead, style: s.arrowStyle || 'line', dash: s.dash, both: s.arrowBoth, curve: s.arrowCurve, edge: s.edge || null, gloss: !!s.gloss }; break;
+    case 'rect': o = { ...base, type: 'rect', x: ix, y: iy, w: 0, h: 0, fill: s.fill, radius: s.radius, dash: s.dash, edge: s.edge || null, gloss: !!s.gloss }; break;
+    case 'ellipse': o = { ...base, type: 'ellipse', x: ix, y: iy, w: 0, h: 0, fill: s.fill, dash: s.dash, edge: s.edge || null, gloss: !!s.gloss }; break;
     case 'pixelate': case 'blur': o = { id: base.id, type: app.tool, x: ix, y: iy, w: 0, h: 0, strength: Math.max(2, s.strength / view.zoom), opacity: 1 }; break;
     case 'spotlight': o = { id: base.id, type: 'spotlight', x: ix, y: iy, w: 0, h: 0, round: true, dim: 0.6, opacity: 1 }; break;
     case 'counter': {
@@ -914,8 +964,9 @@ function onMove(e) {
     if (dc) { canvas.style.cursor = dc; return; }
     if (!spaceDown && outsideImage(ix, iy, sx, sy)) { canvas.style.cursor = 'grab'; return; }
     if (!spaceDown && canvas.style.cursor === 'grab' && app.mode === 'edit') updateCursor();
-    if (app.mode === 'edit' && app.tool === 'select' && !app.crop) {
+    if (app.mode === 'edit' && (app.tool === 'select' || SHAPE_TOOLS.includes(app.tool)) && !app.crop) {
       const o = selectedObj();
+      if (app.tool !== 'select' && !(o && hitHandle(o, sx, sy)) && !app.doc?.objects.some((x) => x.type !== 'sticker' && hitTest(x, ix, iy, 6 / view.zoom))) { updateCursor(); return; }
       const hnd = o && hitHandle(o, sx, sy);
       canvas.style.cursor = hnd === 'rot' ? 'grab' : hnd ? (/^(n|s)$/.test(hnd) ? 'ns-resize' : /^(e|w)$/.test(hnd) ? 'ew-resize' : hnd === 'ne' || hnd === 'sw' ? 'nesw-resize' : hnd.startsWith('p') ? 'move' : 'nwse-resize') : app.doc?.objects.some((x) => hitTest(x, ix, iy, 6 / view.zoom)) ? 'move' : app.hooks.collageCursor?.(ix, iy, sx, sy) || 'default';
     } else if (app.crop) {

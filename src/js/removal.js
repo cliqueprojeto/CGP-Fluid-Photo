@@ -462,6 +462,71 @@ function boxSum(src, w, h, r, out, tmp) {
   return out;
 }
 
+// ---------- proteção do assunto ----------
+// O ajuste fino pelas cores às vezes "come" partes do assunto (roupa da cor do
+// fundo, mão sobre a parede). Três garantias depois do ajuste:
+//  1. o miolo do contorno da IA (encolhido pela faixa da borda) nunca sai;
+//  2. buracos fechados pequenos dentro do assunto são preenchidos (botões,
+//     reflexos, sombras do rosto), mas vãos grandes (entre o braço e o corpo) ficam;
+//  3. ilhas soltas pequenas, longe do contorno, saem (manchas no fundo).
+// Componentes conectados (4-vizinhos) num limiar de 50%.
+function components(bin, w, h) {
+  const N = w * h, lab = new Int32Array(N).fill(-1), sizes = [], touches = [];
+  const stack = new Int32Array(N);
+  for (let p0 = 0; p0 < N; p0++) {
+    if (!bin[p0] || lab[p0] >= 0) continue;
+    const id = sizes.length;
+    let n = 0, sp = 0, edge = false;
+    stack[sp++] = p0; lab[p0] = id;
+    while (sp) {
+      const p = stack[--sp]; n++;
+      const x = p % w, y = (p / w) | 0;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) edge = true;
+      if (x > 0 && bin[p - 1] && lab[p - 1] < 0) { lab[p - 1] = id; stack[sp++] = p - 1; }
+      if (x < w - 1 && bin[p + 1] && lab[p + 1] < 0) { lab[p + 1] = id; stack[sp++] = p + 1; }
+      if (y > 0 && bin[p - w] && lab[p - w] < 0) { lab[p - w] = id; stack[sp++] = p - w; }
+      if (y < h - 1 && bin[p + w] && lab[p + w] < 0) { lab[p + w] = id; stack[sp++] = p + w; }
+    }
+    sizes.push(n); touches.push(edge);
+  }
+  return { lab, sizes, touches };
+}
+export function fillHoles(mask, w, h, maxFrac = 0.02) {
+  const N = w * h;
+  let area = 0;
+  const bg = new Uint8Array(N);
+  for (let p = 0; p < N; p++) { if (mask[p] > 127) area++; else bg[p] = 1; }
+  if (!area) return mask.slice();
+  const { lab, sizes, touches } = components(bg, w, h);
+  const out = mask.slice();
+  const lim = area * maxFrac;
+  for (let p = 0; p < N; p++) { const id = lab[p]; if (id >= 0 && !touches[id] && sizes[id] <= lim) out[p] = 255; }
+  return out;
+}
+export function dropIslands(mask, w, h, minFrac = 0.01, keep = null) {
+  const N = w * h;
+  const fg = new Uint8Array(N);
+  for (let p = 0; p < N; p++) fg[p] = mask[p] > 127 ? 1 : 0;
+  const { lab, sizes } = components(fg, w, h);
+  if (!sizes.length) return mask.slice();
+  const big = Math.max(...sizes);
+  // Ilhas que tocam o miolo protegido ficam sempre.
+  const anchored = new Uint8Array(sizes.length);
+  if (keep) for (let p = 0; p < N; p++) if (keep[p] && lab[p] >= 0) anchored[lab[p]] = 1;
+  const out = mask.slice();
+  for (let p = 0; p < N; p++) { const id = lab[p]; if (id >= 0 && !anchored[id] && sizes[id] < big * minFrac) out[p] = 0; }
+  // Borda suave (abaixo de 50%) junto de uma ilha removida também sai.
+  return out;
+}
+export function protectSubject(refined, coarse, w, h, band) {
+  const core = growMask(coarse, w, h, -Math.max(2, Math.round(band * 1.5)));
+  let out = refined.slice();
+  for (let p = 0; p < out.length; p++) if (core[p] && out[p] < 255) out[p] = 255;
+  out = fillHoles(out, w, h, 0.02);
+  out = dropIslands(out, w, h, 0.01, core);
+  return out;
+}
+
 export function guidedRefine(img, mask, r = 8, eps = 0.004) {
   const { width: w, height: h, data } = img;
   const N = w * h;

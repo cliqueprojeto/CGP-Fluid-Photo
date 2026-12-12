@@ -237,6 +237,21 @@ export class Doc {
     return out;
   }
 
+  // Um quadro da animação das camadas no tempo t (s). A foto ajustada vem
+  // pronta (base) para não refazer os ajustes a cada quadro; scale reduz.
+  renderAt(t, { base = null, scale = 1 } = {}) {
+    const src = base || this.render({ objects: false });
+    const W = Math.max(1, Math.round(this.width * scale)), H = Math.max(1, Math.round(this.height * scale));
+    const out = makeCanvas(W, H);
+    const x = ctx2d(out);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, W, H);
+    x.save(); x.scale(W / this.width, H / this.height);
+    drawAll(x, this.objects, src, this.width, this.height, null, src.width / this.width, t);
+    x.restore();
+    return out;
+  }
+
   // Funde ajustes e objetos na base (antes de operações de IA, por exemplo).
   flatten(label) {
     const c = this.render();

@@ -28,6 +28,9 @@
         </intent>
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="com.whatsapp.intent.action.ENABLE_STICKER_PACK" />
+        </intent>
     </queries>
 
     <application
@@ -88,6 +91,14 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Pacotes de figurinhas: só o WhatsApp lê (permissão com.whatsapp.sticker.READ). -->
+        <provider
+            android:name="br.com.gestaoculturalpro.gcpfluidphoto.StickerProvider"
+            android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.stickers"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
 
         <provider
             android:name="br.com.gestaoculturalpro.gcpfluidphoto.ShareProvider"

@@ -158,6 +158,29 @@ final class Ai {
         return out.toByteArray();
     }
 
+    /** Texto de fontes públicas conhecidas (perfis de lente do lensfun no GitHub). */
+    static JSONObject fetchText(String url) throws JSONException {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL(url);
+            String host = u.getHost();
+            if (!"https".equals(u.getProtocol()) || !("raw.githubusercontent.com".equals(host) || "api.github.com".equals(host))) throw new IOException("host");
+            c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "GCP-Fluid-Photo");
+            int status = c.getResponseCode();
+            boolean ok = status >= 200 && status < 300;
+            JSONObject r = new JSONObject().put("ok", ok).put("status", status);
+            if (ok) try (InputStream in = c.getInputStream()) { r.put("text", new String(Files.readAll(in, 16L * 1024 * 1024), StandardCharsets.UTF_8)); }
+            return r;
+        } catch (Exception e) {
+            return new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage()));
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     static JSONObject fetchJSON(String url) throws JSONException {
         HttpURLConnection c = null;
         try {

@@ -1,7 +1,7 @@
 {
   "name": "gcp-fluid-photo",
   "productName": "GCP-Fluid Photo",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "Editor e visualizador de imagens premium: do ajuste rápido à revelação de arquivos RAW, camadas, retoque de retrato e IA.",
   "main": "main.js",
   "homepage": "https://github.com/cliqueprojeto/CGP-Fluid-Photo",

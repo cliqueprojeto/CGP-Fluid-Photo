@@ -2,6 +2,7 @@
 // primeiro o idioma escolhido na área de trabalho, depois o do ambiente.
 
 import { MORE } from './i18n-more.js';
+import { V14 } from './i18n-14.js';
 
 export const LANGS = ['pt', 'en', 'es'];
 let current = 'pt';
@@ -208,4 +209,7 @@ const ES = {
 Object.assign(PT, MORE.pt);
 Object.assign(EN, MORE.en);
 Object.assign(ES, MORE.es);
+Object.assign(PT, V14.pt);
+Object.assign(EN, V14.en);
+Object.assign(ES, V14.es);
 export const DICT = { pt: PT, en: EN, es: ES };

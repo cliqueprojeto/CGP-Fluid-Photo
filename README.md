@@ -40,17 +40,18 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 |---|---|---|
 | 🖼️ | **Galeria e visualizador** | Abre pelo "Abrir com" (a pasta vira a galeria) · grade, mosaico, lista e comparação de 2 a 4 fotos · catálogos, estrelas, bandeiras, rótulos de cor e legendas · apresentação, folha de contatos e busca |
 | 📷 | **RAW (negativo digital)** | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW e outros, em resolução total, com o LibRaw embutido · miniaturas pela prévia do arquivo · a cópia editada sai em JPEG |
-| 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · detecção automática pelo EXIF (câmera, lente, focal e abertura) · distorção, vinheta da lente, aberração cromática e franjas roxas e verdes · importa perfis `.xml` e `.lcp` |
+| 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · **busca por nome e atualização pela internet** · detecção automática pelo EXIF (câmera, lente, focal e abertura) · distorção, vinheta da lente, aberração cromática e franjas roxas e verdes · importa perfis `.xml` e `.lcp` |
 | 🎚️ | **Ajustes e Revelação** | Modo *Simples* e modo *Revelação*: histograma com cortes, balanço de branco com conta-gotas, curva de tons por regiões ou pontos, mixer de cores, gradação de cores, textura, clareza, remover névoa, nitidez, redução de ruído, ajustes locais e 18 predefinições |
 | 🎭 | **Máscaras** | Objeto por clique, descrever com palavras, assunto, céu, fundo e pessoas (IA) · pincel, linear, radial, luminância e cor · somar, subtrair, cruzar e inverter |
 | 🌗 | **Vinhetas** | 12 prontas com prévia da própria foto · estilos realces, cores, tinta e desfoque · formas oval, círculo, retângulo, faixas e laterais · centro arrastável, ângulo, cor e inversão |
 | 💄 | **Correções (retoque)** | Pele (embelezar, pele lisa, espinhas, manchas) · tom de pele · olhos (vivos, aumentar, olheiras, cor) · sobrancelhas · dentes e lábios · afinar e alongar rosto · nariz · corpo · cor do cabelo · deformar, inflar, encolher, corretor e alisar à mão |
 | 🧱 | **Camadas** | Cada elemento é uma camada: miniatura, renomear, ocultar, travar, opacidade e **16 modos de mesclagem** · reordenar arrastando, mesclar e achatar · sombra, brilho externo e contorno · a **camada ativa** recebe ajustes, filtros, correções, remoção e a IA, que vê só ela |
 | 🎨 | **85 filtros** | Essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ, com intensidade de 0 a 100% |
-| ✂️ | **Remover e trocar** | Fundo, pessoas e objetos (IA), **borracha mágica**, mudar o céu, olhos vermelhos, inverter a remoção, preenchimento sensível ao conteúdo sem IA, varinha mágica, remoção e **troca de cor** |
-| 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, setas, texto, numeração, desfocar e pixelizar · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro |
+| ✂️ | **Remover e trocar** | Fundo (com proteção do assunto), pessoas e objetos (IA), **remover o assunto**, **borracha mágica**, mudar o céu, olhos vermelhos, seleção invertida clara, preenchimento sensível ao conteúdo sem IA, varinha mágica, remoção e **troca de cor** |
+| 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, **setas afiladas e em bloco**, contorno e brilho, **estilos rápidos**, texto, numeração, desfocar e pixelizar · formas editáveis com um clique · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro |
+| 🎞️ | **Animação** | Textos, formas e adesivos animados (19 animações) tocando juntos em loop · exporta **GIF animado**, **WebP animado** e **figurinha animada** · prévia ao vivo |
 | 🧩 | **Colagens e revistas** | 1 a 60 fotos por página, 13 famílias de disposição, 20 designs, molduras, fundos, várias páginas · exporta PDF, CBZ ou imagens |
-| 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · envio rápido da foto |
+| 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · no Android, **Adicionar ao WhatsApp** instala o pacote como figurinhas · envio rápido da foto e do GIF animado |
 | 🔳 | **QR Code** | Link, texto, Wi-Fi, Pix, WhatsApp, contato, e-mail, telefone, SMS, localização e evento · estilos, degradê e logotipo · PNG, JPG ou SVG |
 | 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, AVIF, BMP, TIFF, ICO, SVG e PDF |
 | ✨ | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto (ou só a camada ativa) e faz as edições pedidas em linguagem natural · [chaves grátis](#-ia-grátis-como-conseguir-uma-chave) |
@@ -62,6 +63,7 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 - Responsiva do celular ao monitor ultralargo: painéis que se reorganizam, textos que não estouram em nenhuma tradução.
 - **Navegação como nos editores profissionais**: Alt + rolagem amplia no cursor, Ctrl + rolagem e Shift + rolagem movem para os lados, a rolagem sobe e desce e, fora da imagem, o cursor vira uma mão para arrastar a tela. No Mac: Option, Cmd e a pinça do touchpad.
 - **Atalhos personalizáveis**: grave qualquer combinação ao vivo e volte ao padrão quando quiser.
+- **Toque e gestos**: toque longo com anel de tempo (sem abrir o menu sem querer), deslizar para voltar e avançar entre as telas e botões voltar/avançar do mouse.
 - Mensagens de erro em linguagem simples, com um código para o desenvolvedor (ex.: `GFP-AI-203`) e o botão **Copiar detalhes**.
 - As chaves de API ficam guardadas no próprio aparelho e nunca aparecem na interface.
 
@@ -230,6 +232,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **1.4.0** (12/12/2026) | 💻 Desktop · 📱 Android | Textos e formas animados, exportação em GIF, WebP e figurinha animada; figurinhas instaladas direto no WhatsApp; setas e formas premium com contorno e brilho; formas editáveis com um clique; busca e atualização online de perfis de lente; Remover mais simples e preciso; gestos e toque longo no Android. |
 | **1.3.2** (12/12/2026) | 💻 Desktop · 📱 Android | Correções com IA sem o erro `GFP-APP-4350`; a camada ativa vira o alvo das edições e da IA; navegação com Alt, Ctrl e Shift + rolagem e mão para arrastar; atalhos personalizáveis com volta ao padrão; guia de chaves de IA grátis. |
 | **1.3.1** (12/12/2026) | 💻 Desktop · 📱 Android | Botões dos avisos voltam a responder ao clique e ao toque; atualização pelo app no Android 15+ concluída do início ao fim. |
 | **1.3.0** (12/12/2026) | 💻 Desktop · 📱 Android | RAW, correções de lente, retoque de retrato, camadas, vinhetas, pincéis com pontas, mensagens de erro claras, atualização direta no app e instaladores para todos os sistemas, inclusive Android. |
@@ -329,11 +332,13 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 
 - **Gallery and viewer:** opens from "Open with" (the whole folder becomes the gallery), catalogs, ratings, flags, color labels, captions, slideshow and contact sheets.
 - **RAW files:** DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 and more, at full resolution, with LibRaw built in.
-- **Lens corrections:** **1,062 cameras and 1,579 lens profiles**, automatic detection from EXIF, distortion, lens vignetting, chromatic aberration and fringe removal; imports `.xml` and `.lcp` profiles.
+- **Lens corrections:** **1,062 cameras and 1,579 lens profiles**, search by name and online updates, automatic detection from EXIF, distortion, lens vignetting, chromatic aberration and fringe removal; imports `.xml` and `.lcp` profiles.
 - **Simple and Develop modes:** histogram, white balance, tone curve, color mixer, color grading, texture, clarity, dehaze, sharpening, noise reduction, local adjustments and masks.
 - **Retouch:** skin smoothing, blemishes, skin tone, eyes, eye color, teeth, lips, face and nose reshaping, body and hair color.
 - **Layers** with 16 blend modes and layer styles; the **active layer** receives adjustments, filters, retouching, removal and AI · **configurable vignettes** · **85 filters** · brushes with 13 tips.
 - **Remove and replace:** background, people and objects (AI), magic eraser, sky replacement, red eye, content-aware fill and color swap.
+- **Animated texts and shapes** (19 animations) exported as **animated GIF**, animated WebP or animated WhatsApp stickers; on Android, **Add to WhatsApp** installs real sticker packs.
+- **Premium shapes:** tapered and block arrows, outlines, gloss and quick styles; shapes stay editable with one click.
 - **Collages and comic pages**, stickers and animated WhatsApp stickers, QR codes, printing and export to PNG, JPG, WebP, AVIF, TIFF, SVG and PDF.
 - **Multi-model AI** (Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg, Photoroom) and an **Assistant** that edits from plain-language requests. AI is optional and runs in the cloud with your own key. **Free keys:** Google Gemini ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)), Groq ([console.groq.com/keys](https://console.groq.com/keys)), OpenRouter free models, or Ollama running locally with no key; the app shows the steps in *AI & models*.
 - Navigation like professional editors (Alt + wheel zooms, Ctrl/Shift + wheel pans sideways, drag outside the image to move; Option, Cmd and pinch on a Mac) and **customizable shortcuts** recorded live, with reset to defaults.
@@ -348,11 +353,13 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 
 - **Galería y visor:** se abre desde "Abrir con" (la carpeta entera se convierte en la galería), catálogos, estrellas, banderas, etiquetas de color, leyendas, presentación y hojas de contactos.
 - **Archivos RAW:** DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 y más, en resolución completa, con LibRaw incluido.
-- **Correcciones de lente:** **1.062 cámaras y 1.579 perfiles de lente**, detección automática por EXIF, distorsión, viñeteo de la lente, aberración cromática y franjas; importa perfiles `.xml` y `.lcp`.
+- **Correcciones de lente:** **1.062 cámaras y 1.579 perfiles de lente**, búsqueda por nombre y actualización por internet, detección automática por EXIF, distorsión, viñeteo de la lente, aberración cromática y franjas; importa perfiles `.xml` y `.lcp`.
 - **Modos Simple y Revelado:** histograma, balance de blancos, curva de tonos, mezclador de color, gradación, textura, claridad, eliminar neblina, nitidez, reducción de ruido, ajustes locales y máscaras.
 - **Retoque:** piel, imperfecciones, tono de piel, ojos, color de ojos, dientes, labios, rostro, nariz, cuerpo y color del cabello.
 - **Capas** con 16 modos de fusión y estilos; la **capa activa** recibe ajustes, filtros, retoques, eliminación e IA · **viñetas configurables** · **85 filtros** · pinceles con 13 puntas.
 - **Quitar y reemplazar:** fondo, personas y objetos (IA), borrador mágico, cambiar el cielo, ojos rojos, relleno según el contenido y cambio de color.
+- **Textos y formas animados** (19 animaciones) exportados como **GIF animado**, WebP animado o stickers animados de WhatsApp; en Android, **Añadir a WhatsApp** instala paquetes de stickers de verdad.
+- **Formas premium:** flechas afiladas y en bloque, contorno, brillo y estilos rápidos; las formas se editan con un clic.
 - **Collages y páginas de cómic**, stickers y stickers animados de WhatsApp, códigos QR, impresión y exportación a PNG, JPG, WebP, AVIF, TIFF, SVG y PDF.
 - **IA multimodelo** y un **Asistente** que edita con pedidos en lenguaje natural. La IA es opcional y funciona en la nube con tu propia clave. **Claves gratis:** Google Gemini ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)), Groq ([console.groq.com/keys](https://console.groq.com/keys)), los modelos gratis de OpenRouter u Ollama en tu computadora, sin clave; la app muestra el paso a paso en *IA y modelos*.
 - Navegación como en los editores profesionales (Alt + rueda amplía, Ctrl/Shift + rueda mueve a los lados, arrastrar fuera de la imagen mueve la vista; Option, Cmd y pellizco en Mac) y **atajos personalizables** grabados en vivo, con vuelta al predeterminado.

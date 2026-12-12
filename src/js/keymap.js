@@ -33,6 +33,8 @@ export const ACTIONS = [
   { id: 'edit', group: 'view', label: 'sc_edit', keys: ['E', 'Enter'], modes: ['viewer'] },
   { id: 'prev', group: 'view', label: 'sc_prev', keys: ['ArrowLeft'], modes: VE },
   { id: 'next', group: 'view', label: 'sc_next', keys: ['ArrowRight'], modes: VE },
+  { id: 'nav_back', group: 'view', label: 'sc_nav_back', keys: ['Alt+ArrowLeft', 'BrowserBack'], modes: ALL },
+  { id: 'nav_forward', group: 'view', label: 'sc_nav_forward', keys: ['Alt+ArrowRight', 'BrowserForward'], modes: ALL },
   { id: 'fullscreen', group: 'view', label: 'sc_full', keys: ['F11', 'F'], modes: ALL },
   { id: 'fit', group: 'view', label: 'sc_fit', keys: ['0', 'Mod+0'], modes: VE },
   { id: 'zoom100', group: 'view', label: 'sc_100', keys: ['1', 'Mod+1'], modes: VE },

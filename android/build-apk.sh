@@ -48,7 +48,8 @@ variant=()
 case "$mode" in
   debug)
     variant=(--debug-mode --rename-manifest-package br.com.gestaoculturalpro.gcpfluidphoto.debug)
-    sed -i 's/android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.share"/android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.debug.share"/' "$work/AndroidManifest.xml"
+    sed -i -e 's/android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.share"/android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.debug.share"/' \
+      -e 's/android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.stickers"/android:authorities="br.com.gestaoculturalpro.gcpfluidphoto.debug.stickers"/' "$work/AndroidManifest.xml"
     key="$output/.android-debug.keystore"
     if [[ ! -f "$key" ]]; then
       (umask 077; keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass android -keypass android \

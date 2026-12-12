@@ -477,5 +477,126 @@ await test('atalhos: combinação gravada do teclado, conflitos, padrão e resta
   assert.equal(KM.reserved('Escape'), 'key_reserved_esc');
 });
 
+console.log('Animação, formas, toque e recorte (1.4)');
+const gif = await import(path.join(JS, 'gif.js'));
+const anim = await import(path.join(JS, 'anim.js'));
+const objs = await import(path.join(JS, 'objects.js'));
+const touch = await import(path.join(JS, 'touch.js'));
+
+await test('animações e estilos rápidos estão traduzidos', () => {
+  const need = [...anim.OBJ_ANIM_IDS.map((id) => `anim_${id}`), ...objs.QUICK_STYLES.map((q) => `qs_${q.id}`), 'wa_anim_layers'];
+  const miss = [];
+  for (const l of LANGS) for (const k of need) if (!(k in DICT[l])) miss.push(`${l}:${k}`);
+  assert.deepEqual(miss, []);
+});
+
+await test('GIF: cabeçalho, quadros, atrasos, loop e pixels de ida e volta', () => {
+  const W = 16, H = 12;
+  const mk = (shift) => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 4, red = (x + shift) % 16 < 8;
+      data.set(red ? [230, 20, 20, 255] : [20, 40, 220, 255], p);
+    }
+    return { data };
+  };
+  const frames = [mk(0), mk(4), mk(8)];
+  const u8 = gif.encodeGIF(frames, { width: W, height: H, delays: [100, 200, 300], dither: false });
+  const info = gif.gifInfo(u8);
+  assert.equal(info.width, W); assert.equal(info.height, H);
+  assert.equal(info.frames, 3);
+  assert.deepEqual(info.delays, [100, 200, 300]);
+  assert.equal(info.loop, 0);
+  // Primeiro quadro: decodifica e confere as cores pela paleta.
+  const pal = u8.subarray(13, 13 + 768);
+  let o = 13 + 768 + 19 + 8;
+  assert.equal(u8[o], 0x2c);
+  o += 10;
+  const minCode = u8[o++];
+  const data = [];
+  while (u8[o]) { data.push(...u8.subarray(o + 1, o + 1 + u8[o])); o += u8[o] + 1; }
+  const idx = gif.lzwDecode(data, minCode, W * H);
+  assert.equal(idx.length, W * H);
+  for (let p = 0; p < W * H; p++) {
+    const c = [pal[idx[p] * 3], pal[idx[p] * 3 + 1], pal[idx[p] * 3 + 2]];
+    const want = frames[0].data.subarray(p * 4, p * 4 + 3);
+    assert.ok(Math.abs(c[0] - want[0]) + Math.abs(c[1] - want[1]) + Math.abs(c[2] - want[2]) < 24, `pixel ${p}`);
+  }
+});
+
+await test('animação: loop fecha (períodos inteiros), limite de 10 s e estado neutro sem animação', () => {
+  const a = { type: 'text', anim: { type: 'pulse', speed: 1 } };
+  const b = { type: 'arrow', anim: { type: 'swing', speed: 1 } };
+  const D = anim.loopSeconds([a, b]);
+  assert.ok(D > 0 && D <= anim.MAX_SECONDS);
+  for (const o of [a, b]) { const per = anim.periodIn(o, D); assert.ok(Math.abs(D / per - Math.round(D / per)) < 1e-9); }
+  // Começo e fim do loop dão o mesmo estado.
+  const s0 = anim.animState(a, 0, D), s1 = anim.animState(a, D, D);
+  assert.ok(Math.abs((s0.s ?? 1) - (s1.s ?? 1)) < 1e-6);
+  assert.equal(anim.animState({ type: 'text' }, 1, D), null);
+  assert.ok(anim.loopSeconds([{ anim: { type: 'spin', speed: 0.01 } }, { anim: { type: 'typewriter', speed: 0.01 } }]) <= anim.MAX_SECONDS);
+  const plan = anim.framePlan(2, 15);
+  assert.equal(plan.n, 30); assert.ok(Math.abs(plan.ms - 1000 / 15) < 1e-9);
+  for (const id of anim.OBJ_ANIM_IDS) for (const p of [0, 0.25, 0.5, 0.99]) {
+    const st = anim.OBJ_ANIMS[id].f(p, {});
+    for (const v of Object.values(st)) assert.ok(Number.isFinite(v), `${id} @ ${p}`);
+  }
+});
+
+await test('seta afilada: polígono fechado com ponta no destino', () => {
+  const o = { type: 'arrow', style: 'tapered', x1: 0, y1: 0, x2: 200, y2: 0, size: 8 };
+  const pts = objs.fatArrowPolygon(o);
+  assert.ok(pts.length >= 7);
+  const tip = pts.reduce((m, p) => (p[0] > m[0] ? p : m), pts[0]);
+  assert.ok(Math.abs(tip[0] - 200) < 1 && Math.abs(tip[1]) < 1);
+  for (const [x, y] of pts) assert.ok(Number.isFinite(x) && Number.isFinite(y));
+});
+
+await test('estilos rápidos aplicam cor e mantêm a forma', () => {
+  for (const q of objs.QUICK_STYLES) {
+    const o = { type: 'rect', x: 0, y: 0, w: 10, h: 10, color: '#000' };
+    objs.applyQuickStyle(o, q);
+    assert.equal(o.type, 'rect'); assert.equal(o.w, 10);
+    assert.ok(typeof o.color === 'string' && o.color.length);
+  }
+});
+
+await test('recorte: protege o miolo do assunto, fecha furos e tira ilhas soltas', () => {
+  const w = 40, h = 40, N = w * h;
+  const coarse = new Uint8Array(N), refined = new Uint8Array(N);
+  for (let y = 8; y < 32; y++) for (let x = 8; x < 32; x++) coarse[y * w + x] = refined[y * w + x] = 255;
+  // O refinamento "comeu" parte do miolo, abriu um furo e criou uma ilha longe.
+  for (let y = 14; y < 26; y++) for (let x = 14; x < 20; x++) refined[y * w + x] = 0;
+  refined[20 * w + 26] = 0;
+  refined[2 * w + 2] = 255;
+  const out = removal.protectSubject(refined, coarse, w, h, 2);
+  assert.equal(out[18 * w + 16], 255, 'miolo voltou');
+  assert.equal(out[20 * w + 26], 255, 'furo fechado');
+  assert.equal(out[2 * w + 2], 0, 'ilha removida');
+  assert.equal(out[0], 0);
+});
+
+await test('gestos: deslize horizontal navega, vertical e lento não', () => {
+  assert.equal(touch.pure.swipeDir(150, 10, 300, 400), -1);
+  assert.equal(touch.pure.swipeDir(-150, 10, 300, 400), 1);
+  assert.equal(touch.pure.swipeDir(150, 120, 300, 400), 0);
+  assert.equal(touch.pure.swipeDir(150, 0, 2000, 400), 0);
+  assert.equal(touch.pure.swipeDir(30, 0, 100, 400), 0);
+  assert.ok(touch.pure.still(0, 0, 3, 3));
+  assert.ok(!touch.pure.still(0, 0, 30, 0));
+  assert.ok(touch.LONG_MS >= 600);
+});
+
+await test('lentes: busca por palavras e números inteiros', async () => {
+  const lens = await import(path.join(JS, 'lens.js'));
+  const list = [{ maker: 'Sony', model: 'FE 24-70mm f/2.8 GM' }, { maker: 'Canon', model: 'EF 50mm f/1.8 STM' }, { maker: 'Canon', model: 'EF 500mm f/4L IS' }];
+  assert.deepEqual(lens.searchProfiles(list, 'canon 50').map((x) => x.model), ['EF 50mm f/1.8 STM']);
+  assert.deepEqual(lens.searchProfiles(list, 'sony 24-70').map((x) => x.model), ['FE 24-70mm f/2.8 GM']);
+  assert.equal(lens.searchProfiles(list, 'nikon').length, 0);
+  const db = { cams: [{ maker: 'A', model: 'x', crop: 1 }], lenses: [] };
+  lens.mergeOnline(db, { date: 1, cams: [{ maker: 'A', model: 'x', crop: 1 }, { maker: 'B', model: 'y', crop: 1.5 }], lenses: [{ maker: 'L', model: 'z', crop: 1 }] });
+  assert.equal(db.cams.length, 2); assert.equal(db.lenses.length, 1);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

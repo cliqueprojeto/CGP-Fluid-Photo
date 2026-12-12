@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     static final int REQ_TRASH = 104;
     static final int REQ_INSTALL_PERMISSION = 105;
     static final int REQ_MEDIA = 106;
+    static final int REQ_STICKERS = 107;
 
     private FrameLayout root;
     WebView web;
@@ -277,6 +278,33 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // ---------- figurinhas no WhatsApp ----------
+    // Pede ao WhatsApp para adicionar o pacote guardado em StickerProvider. Se só
+    // um WhatsApp (comum ou Business) estiver instalado, vai direto para ele.
+    void addStickerPack(int id, String packId, String name) {
+        runOnUiThread(() -> {
+            Intent i = new Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK");
+            i.putExtra("sticker_pack_id", packId);
+            i.putExtra("sticker_pack_authority", StickerProvider.authority(this));
+            i.putExtra("sticker_pack_name", name);
+            boolean wa = installed("com.whatsapp"), biz = installed("com.whatsapp.w4b");
+            if (!wa && !biz) { bridge.reply(id, false, "whatsapp-missing"); return; }
+            if (wa != biz) i.setPackage(wa ? "com.whatsapp" : "com.whatsapp.w4b");
+            try {
+                waiting.put(REQ_STICKERS, id);
+                startActivityForResult(i, REQ_STICKERS);
+            } catch (ActivityNotFoundException e) {
+                waiting.remove(REQ_STICKERS);
+                bridge.reply(id, false, "whatsapp-missing");
+            }
+        });
+    }
+
+    private boolean installed(String pkg) {
+        try { getPackageManager().getPackageInfo(pkg, 0); return true; }
+        catch (Exception e) { return false; }
+    }
+
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
@@ -284,6 +312,16 @@ public final class MainActivity extends Activity {
         waiting.remove(code);
         if (id == null) return;
         final int rid = id;
+        if (code == REQ_STICKERS) {
+            // RESULT_OK: adicionado. Cancelado com "validation_error": o WhatsApp recusou o pacote.
+            String err = data == null ? null : data.getStringExtra("validation_error");
+            try {
+                bridge.reply(rid, true, new JSONObject().put("ok", result == RESULT_OK).put("error", err == null ? JSONObject.NULL : err));
+            } catch (Exception e) {
+                bridge.reply(rid, true, null);
+            }
+            return;
+        }
         if (code == REQ_INSTALL_PERMISSION) {
             // Pedida só pela atualização: com a permissão dada, segue direto para o download.
             if (getPackageManager().canRequestPackageInstalls()) bridge.continueUpdate(rid);

@@ -5,10 +5,11 @@ import { t } from './i18n.js';
 import { h, iconEl, btn, slider, select, toggle, field, toast, showError } from './ui.js';
 import { requestRender } from './stage.js';
 import { devDefaults } from './develop.js';
-import { LENS_DEFAULTS, lensDB, makers, findCamera, findLens, bestCalibration, profileOf, compatibleMounts, parseLensfunXML, parseLCP } from './lens.js';
+import { LENS_DEFAULTS, lensDB, makers, findCamera, findLens, bestCalibration, profileOf, compatibleMounts, parseLensfunXML, parseLCP, searchProfiles, parseLensfunCameras, mergeOnline } from './lens.js';
 
 let db = null, loading = null, sliding = false;
-const ui = { camMaker: '', lensMaker: '', onlyCompat: true };
+const ui = { camMaker: '', lensMaker: '', onlyCompat: true, q: '', updating: false };
+const getDB = async () => mergeOnline(db ||= await lensDB(), app.settings.lensOnline);
 
 const doc = () => app.doc;
 const L = () => ({ ...LENS_DEFAULTS, ...(doc().adjust.dev?.lens || {}) });
@@ -27,7 +28,7 @@ function set(patch, label = 'lens', rer = false) {
 export async function autoLens({ quiet = false } = {}) {
   const d = doc();
   const ex = d.meta.exif || {};
-  db ||= await lensDB();
+  await getDB();
   const cam = findCamera(db, ex.Make, ex.Model || ex.UniqueCameraModel);
   const lens0 = findLens(db, ex.LensModel, cam, ex.FocalLength);
   if (!lens0) {
@@ -69,7 +70,7 @@ export function lensSection() {
   const wrap = h('div', { class: 'lens-sec' });
   if (!db) {
     wrap.append(h('p', { class: 'hint' }, t('lens_loading')));
-    loading ||= lensDB().then((x) => { db = x; app.hooks.renderPanel?.(); }).catch((err) => { loading = null; showError(err); });
+    loading ||= getDB().then(() => { app.hooks.renderPanel?.(); }).catch((err) => { loading = null; showError(err); });
     return wrap;
   }
   const d = doc();
@@ -82,6 +83,9 @@ export function lensSection() {
   wrap.append(h('div', { class: 'row gap' },
     btn(t('lens_auto'), 'sparkles', () => autoLens().catch(showError), 'primary grow'),
     btn(t('lens_import'), 'upload', importProfile, 'ghost grow')));
+
+  // Busca rápida: câmera ou lente pelo nome, sem navegar pelas listas.
+  wrap.append(lensSearch(re));
 
   // Câmera.
   const camMakers = makers(db.cams);
@@ -114,7 +118,10 @@ export function lensSection() {
       set({ profile: profileOf(cal), focal: f }, 'lens-profile', true);
     })));
   if (V.camera) wrap.append(toggle(t('lens_only_compat'), ui.onlyCompat, (v) => { ui.onlyCompat = v; re(); }));
-  wrap.append(h('small', { class: 'hint' }, t('lens_db_count', db.cams.length, db.lenses.length)));
+  wrap.append(h('div', { class: 'row gap lens-db' },
+    h('small', { class: 'hint grow' }, t('lens_db_count', db.cams.length, db.lenses.length)),
+    btn(ui.updating ? t('lens_updating') : t('lens_update_online'), 'download', () => updateOnline().catch(showError), 'ghost sm')));
+  if (app.settings.lensOnline?.date) wrap.append(h('small', { class: 'hint' }, t('lens_online_date', new Date(app.settings.lensOnline.date).toLocaleDateString())));
 
   if (V.profile) {
     const P = V.profile;
@@ -146,4 +153,88 @@ export function lensSection() {
   wrap.append(btn(t('lens_reset'), 'refresh', () => set({ ...LENS_DEFAULTS }, 'lens-reset', true), 'ghost full'));
   wrap.append(h('p', { class: 'hint lens-credit' }, t('lens_credit')));
   return wrap;
+}
+
+// Aplica uma câmera ou lente escolhida na busca.
+function pickHit(hit) {
+  const V = L(), ex = doc().meta.exif || {};
+  if (hit.kind === 'cam') { ui.camMaker = hit.it.maker; set({ camera: hit.it, camCrop: hit.it.crop }, 'lens-camera', true); return; }
+  const l = hit.it;
+  ui.lensMaker = l.maker;
+  const cal = l.custom ? l : bestCalibration(db, l, V.camera);
+  const f = V.focal && V.focal >= cal.fmin && V.focal <= cal.fmax ? V.focal : (ex.FocalLength && ex.FocalLength >= cal.fmin && ex.FocalLength <= cal.fmax ? ex.FocalLength : cal.fmin);
+  set({ profile: profileOf(cal), focal: f }, 'lens-profile', true);
+  toast(t('lens_applied', l.model), 'ok', 2500);
+}
+
+function lensSearch(re) {
+  const box = h('div', { class: 'lens-search' });
+  const results = h('div', { class: 'lens-results' });
+  const draw = () => {
+    results.replaceChildren();
+    const q = ui.q.trim();
+    if (q.length < 2) return;
+    const custom = (app.settings.lensProfiles || []).map((p) => ({ ...p, custom: true }));
+    const lenses = searchProfiles([...custom, ...db.lenses], q, 24).map((it) => ({ kind: 'lens', it }));
+    const cams = searchProfiles(db.cams, q, 8).map((it) => ({ kind: 'cam', it }));
+    const hits = [...cams, ...lenses];
+    if (!hits.length) { results.append(h('small', { class: 'hint' }, t('lens_search_none'))); return; }
+    for (const hit of hits) {
+      const it = hit.it;
+      const sub = hit.kind === 'cam' ? `${t('lens_camera')} · ${it.mount || '—'} · ${it.crop}×` : `${t('lens_lens')}${it.custom ? ' ★' : ''}${it.fmin ? ` · ${Math.round(it.fmin)}${it.fmax > it.fmin ? `–${Math.round(it.fmax)}` : ''} mm` : ''}`;
+      results.append(h('button', { class: 'lens-hit', type: 'button', onclick: () => { ui.q = ''; pickHit(hit); } },
+        iconEl(hit.kind === 'cam' ? 'camera' : 'aperture', 16),
+        h('span', { class: 'grow' }, h('b', {}, `${it.maker} ${it.model}`), h('small', {}, sub))));
+    }
+  };
+  const input = h('input', { class: 'search', type: 'search', placeholder: t('lens_search_ph'), value: ui.q, 'aria-label': t('lens_search_ph') });
+  input.addEventListener('input', () => { ui.q = input.value; draw(); });
+  box.append(h('div', { class: 'search-wrap' }, iconEl('search', 15), input), results);
+  draw();
+  return box;
+}
+
+// Baixa do repositório público do lensfun só o que ainda não temos.
+const LF_DIR = 'https://api.github.com/repos/lensfun/lensfun/contents/data/db';
+async function updateOnline() {
+  const P = window.prisma;
+  if (ui.updating) return;
+  if (!P.fetchJSON || !P.fetchText) { toast(t('lens_update_fail', '—'), 'warn'); return; }
+  ui.updating = true; app.hooks.renderPanel?.();
+  try {
+    const dir = await P.fetchJSON(LF_DIR);
+    if (!dir?.ok || !Array.isArray(dir.json)) throw new Error(dir?.error || `HTTP ${dir?.status || '?'}`);
+    const files = dir.json.filter((f) => /\.xml$/i.test(f.name) && f.download_url);
+    await lensDB();
+    const key = (x) => `${x.maker}|${x.model}|${x.crop}`;
+    const haveC = new Set(db.cams.map(key)), haveL = new Set(db.lenses.map(key));
+    const online = { date: Date.now(), cams: [], lenses: [] };
+    let done = 0;
+    const work = files.slice();
+    const one = async () => {
+      for (let f; (f = work.shift());) {
+        const r = await P.fetchText(f.download_url).catch(() => null);
+        done++;
+        if (done % 8 === 0) toast(t('lens_update_progress', done, files.length), 'info', 1200);
+        if (!r?.ok || !r.text) continue;
+        for (const c of parseLensfunCameras(r.text)) if (!haveC.has(key(c))) { haveC.add(key(c)); online.cams.push(c); }
+        for (const l of parseLensfunXML(r.text)) if (!haveL.has(key(l))) { haveL.add(key(l)); online.lenses.push(l); }
+      }
+    };
+    await Promise.all([one(), one(), one(), one()]);
+    const prev = app.settings.lensOnline;
+    // Mantém o que já tinha vindo antes e não está no banco embutido.
+    if (prev) {
+      for (const c of prev.cams || []) if (!online.cams.some((x) => key(x) === key(c))) online.cams.push(c);
+      for (const l of prev.lenses || []) if (!online.lenses.some((x) => key(x) === key(l))) online.lenses.push(l);
+    }
+    app.settings.lensOnline = online;
+    saveSettings();
+    mergeOnline(db, online);
+    toast(online.cams.length + online.lenses.length ? t('lens_update_new', online.cams.length, online.lenses.length) : t('lens_update_current'), 'ok', 5000);
+  } catch (err) {
+    toast(t('lens_update_fail', err.message || String(err)), 'warn', 6000);
+  } finally {
+    ui.updating = false; app.hooks.renderPanel?.();
+  }
 }

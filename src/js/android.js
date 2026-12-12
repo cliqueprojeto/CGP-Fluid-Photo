@@ -99,6 +99,7 @@
     ai: { request: call('ai.request'), abort: call('ai.abort') },
     onPing: () => {},
     fetchJSON: call('fetchJSON'),
+    fetchText: call('fetchText'),
     theme: {
       omarchy: async () => null,
       rounding: async () => null,
@@ -120,6 +121,7 @@
     logError: call('log.error'),
     clip: { readImage: call('clip.readImage'), writeImage: call('clip.writeImage'), writeText: call('clip.writeText'), writeFiles: call('clip.writeFiles') },
     whatsapp: call('whatsapp'),
+    waAddPack: call('wa.addPack'),
     share: call('share'),
     startDrag: () => {},
     testShot: async () => false,

@@ -212,6 +212,7 @@ public final class Bridge {
             case "ai.request": return ai.request(a.getJSONObject(0), this);
             case "ai.abort": ai.abort(); return true;
             case "fetchJSON": return Ai.fetchJSON(a.optString(0));
+            case "fetchText": return Ai.fetchText(a.optString(0));
             case "perm.media":
                 if (!act.hasMediaPermission()) act.runOnUiThread(act::askMediaPermission);
                 return act.hasMediaPermission();
@@ -234,6 +235,19 @@ public final class Bridge {
             case "clip.writeText": clip().setPrimaryClip(ClipData.newPlainText("GCP-Fluid Photo", a.optString(0))); return true;
             case "clip.writeFiles": return clipWriteFiles(a.optJSONArray(0));
             case "share": return share(a.optJSONObject(0) == null ? new JSONObject() : a.optJSONObject(0));
+            case "wa.addPack": {
+                JSONObject o = a.getJSONObject(0);
+                JSONObject pack = o.getJSONObject("pack");
+                JSONArray st = o.optJSONArray("stickers"), em = o.optJSONArray("emojis");
+                java.util.List<byte[]> list = new java.util.ArrayList<>();
+                java.util.List<String> emojis = new java.util.ArrayList<>();
+                for (int i = 0; st != null && i < st.length(); i++) list.add(bytesOf(st.opt(i)));
+                for (int i = 0; em != null && i < em.length(); i++) emojis.add(em.optString(i));
+                if (list.size() < 3 || list.size() > 30) throw new IllegalArgumentException("wa-pack-size");
+                File dir = StickerProvider.save(act, pack, bytesOf(o.opt("tray")), list, emojis);
+                act.addStickerPack(id, dir.getName(), pack.optString("name", "GCP-Fluid Photo"));
+                return DEFER;
+            }
             case "whatsapp": return share(new JSONObject(a.optJSONObject(0) == null ? "{}" : a.optJSONObject(0).toString()).put("whatsapp", true));
             case "print.print":
             case "print.pdf": act.print(id, a.optString(0), name.equals("print.pdf") ? (a.optJSONObject(2) == null ? new JSONObject() : a.optJSONObject(2)) : (a.optJSONObject(1) == null ? new JSONObject() : a.optJSONObject(1))); return DEFER;

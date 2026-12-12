@@ -312,7 +312,8 @@ export function parseLensfunXML(text) {
     if (!(dist.length || tca.length || vig.length)) continue;
     const fs = [...dist, ...tca, ...vig].map((r) => r[0]);
     const ar = txt('aspect-ratio');
-    out.push(profileOf({ maker: txt('maker') || '—', model: txt('model') || 'Lens', crop: +(txt('cropfactor') || 1), aspect: ar.includes(':') ? ar.split(':')[0] / ar.split(':')[1] : +(ar || 1.5), fmin: Math.min(...fs), fmax: Math.max(...fs), dist, tca, vig, kind: 'xml' }));
+    const mounts = [...l.querySelectorAll('mount')].map((m) => m.textContent.trim()).filter(Boolean);
+    out.push({ ...profileOf({ maker: txt('maker') || '—', model: txt('model') || 'Lens', crop: +(txt('cropfactor') || 1), aspect: ar.includes(':') ? ar.split(':')[0] / ar.split(':')[1] : +(ar || 1.5), fmin: Math.min(...fs), fmax: Math.max(...fs), dist, tca, vig, kind: 'xml' }), mounts });
   }
   return out;
 }
@@ -343,4 +344,44 @@ export function parseLCP(text) {
   if (!(dist.length || vig.length || tca.length)) return [];
   const fs = [...dist, ...vig, ...tca].map((r) => r[0]);
   return [profileOf({ maker: maker || '—', model: model || 'Lens profile', crop: 1, aspect: 1.5, fmin: Math.min(...fs), fmax: Math.max(...fs), dist, tca, vig, kind: 'lcp' })];
+}
+
+// ---------- busca e atualização pela internet ----------
+// Busca por palavras soltas ("sony 24-70", "canon 50 1.8"): todas precisam
+// aparecer em fabricante + modelo. Números batem por inteiro ("50" não acha "500").
+export function searchProfiles(list, query, max = 30) {
+  const toks = norm(query).split(' ').filter(Boolean);
+  if (!toks.length) return [];
+  const out = [];
+  for (const it of list) {
+    const hay = ` ${norm(`${it.maker} ${it.model}`)} `;
+    const sq = squash(`${it.maker} ${it.model}`);
+    let score = 0, ok = true;
+    for (const tk of toks) {
+      if (/^[\d.]+$/.test(tk)) { if (new RegExp(`(^|[^\\d.])${tk.replace('.', '\\.')}([^\\d]|$)`).test(hay)) score += 2; else { ok = false; break; } }
+      else if (hay.includes(` ${tk}`)) score += 2;
+      else if (sq.includes(tk)) score += 1;
+      else { ok = false; break; }
+    }
+    if (ok) out.push({ it, score: score - hay.length / 400 });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, max).map((x) => x.it);
+}
+
+// Câmeras de um XML do lensfun.
+export function parseLensfunCameras(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const pick = (el, tag) => { const all = [...el.querySelectorAll(tag)]; return (all.find((e) => !e.getAttribute('lang')) || all[0])?.textContent?.trim() || ''; };
+  return [...doc.querySelectorAll('camera')].map((c) => ({ maker: pick(c, 'maker'), model: pick(c, 'model'), mount: pick(c, 'mount'), crop: +(pick(c, 'cropfactor') || 1) })).filter((c) => c.maker && c.model);
+}
+
+// Soma ao banco o que veio da internet (só o que ele ainda não tem).
+export function mergeOnline(db, online) {
+  if (!online || db._merged === online.date) return db;
+  const key = (x) => `${x.maker}|${x.model}|${x.crop}`;
+  const cams = new Set(db.cams.map(key)), lenses = new Set(db.lenses.map(key));
+  for (const c of online.cams || []) if (!cams.has(key(c))) { db.cams.push(c); cams.add(key(c)); }
+  for (const l of online.lenses || []) if (!lenses.has(key(l))) { db.lenses.push({ ...l, mounts: l.mounts || [] }); lenses.add(key(l)); }
+  db._merged = online.date;
+  return db;
 }

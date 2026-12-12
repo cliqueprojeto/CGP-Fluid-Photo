@@ -10,6 +10,7 @@ import { drawObject, bbox, newId } from './objects.js';
 import { activeLayer } from './target.js';
 import { requestRender } from './stage.js';
 import { addSticker } from './panels.js';
+import { animSection } from './anim-ui.js';
 
 export const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
 const TYPE_ICON = { pen: 'pen', highlighter: 'highlighter', line: 'line', arrow: 'arrow', rect: 'square', ellipse: 'circle', text: 'type', counter: 'hash', blur: 'blur', pixelate: 'pixelate', sticker: 'image', spotlight: 'eye', balloon: 'balloon' };
@@ -110,7 +111,7 @@ async function pasteLayer() {
     rerender();
   } catch (err) { showError(err); }
 }
-function layerFromSelection() {
+export function layerFromSelection() {
   const d = app.doc;
   const m = app.mask;
   if (!m || m.w !== d.width) { toast(t('layer_need_selection'), 'info'); return; }
@@ -215,6 +216,7 @@ export function layersPanel(el) {
         btn(t('delete'), 'trash', () => { d.checkpoint('delete'); d.objects = d.objects.filter((x) => x !== o); app.selected = null; changed(); }, 'ghost sm'))));
     el.append(styleSection(o));
   }
+  if (d.objects.length) el.append(animSection(o && !['pixelate', 'blur', 'spotlight'].includes(o.type) ? o : null));
   if (d.objects.length) {
     el.append(btn(t('layer_flatten'), 'layers', async () => {
       if (!(await confirmDialog(t('layer_flatten'), t('layer_flatten_q'), t('layer_flatten')))) return;
