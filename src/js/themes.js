@@ -1,4 +1,4 @@
-// Temas: "Omarchy" segue o tema do sistema ao vivo; os demais são paletas premium,
+// Temas: "Sistema" segue o tema da área de trabalho ao vivo; os demais são paletas premium,
 // cada uma com variação escura e clara.
 
 const P = (bg, bg2, bg3, surface, fg, dim, bright, accent, selection, extra = {}) => ({

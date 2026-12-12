@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gera os instaladores para Omarchy/Arch em dist/:
+# Gera o instalador por usuário (Linux, sem senha) em dist/:
 #   Instalar-GCP-Fluid-Photo          executável de dois cliques (abre direto pelo Files)
 #   GCP-Fluid-Photo-<versão>.run      o mesmo pacote como script, para o terminal
 #   gcp-fluid-photo-<versão>.tar.gz   pacote simples (descompacte e rode install.sh)

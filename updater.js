@@ -1,7 +1,7 @@
 // Atualizações direto das Releases do GitHub (cliqueprojeto/CGP-Fluid-Photo).
 // Descobre como o app foi instalado e aplica o pacote certo, sem desinstalar:
 // .exe (Windows, silencioso), .dmg (macOS), .deb, .rpm, .pacman, AppImage ou a
-// instalação por usuário do Omarchy (.tar.gz). Confere o SHA-256 publicado.
+// instalação por usuário (.tar.gz). Confere o SHA-256 publicado.
 'use strict';
 const fs = require('fs');
 const fsp = fs.promises;
@@ -155,7 +155,7 @@ class Updater {
       return { ok: true, action: 'restart' };
     }
     if (k === 'user') {
-      // Instalação do Omarchy: descompacta e roda o instalador (troca atômica dos arquivos).
+      // Instalação por usuário: descompacta e roda o instalador (troca atômica dos arquivos).
       const dir = path.dirname(file);
       await new Promise((res, rej) => { const p = spawn('tar', ['-xzf', file, '-C', dir], { stdio: 'ignore' }); p.on('exit', (c) => (c ? rej(new Error(`tar ${c}`)) : res())); p.on('error', rej); });
       await new Promise((res, rej) => { const p = spawn('bash', [path.join(dir, 'gcp-fluid-photo', 'install.sh'), '--no-launch'], { stdio: 'ignore' }); p.on('exit', (c) => (c ? rej(new Error(`install ${c}`)) : res())); p.on('error', rej); });

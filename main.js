@@ -1,6 +1,6 @@
 // GCP-Fluid Photo — processo principal.
-// Mantém tudo o que toca o sistema aqui (arquivos, chaves, rede, impressão, tema do
-// Omarchy) e expõe ao renderizador só o necessário, pelo preload.
+// Mantém tudo o que toca o sistema aqui (arquivos, chaves, rede, impressão, tema da
+// área de trabalho) e expõe ao renderizador só o necessário, pelo preload.
 'use strict';
 
 const { app, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, shell, safeStorage, Menu, screen, protocol } = require('electron');
@@ -23,7 +23,7 @@ app.setName('GCP-Fluid Photo');
 protocol.registerSchemesAsPrivileged([{ scheme: 'prisma', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 if (process.platform === 'linux') {
   app.setDesktopName?.(`${APP_ID}.desktop`);
-  // Usa o portal do desktop (Folio no Omarchy) para abrir e salvar arquivos.
+  // Usa o portal do desktop (o seletor de arquivos do sistema) para abrir e salvar arquivos.
   app.commandLine.appendSwitch('xdg-portal-required-version', '1');
   app.commandLine.appendSwitch('enable-features', 'WebGPU,WaylandWindowDecorations');
   app.commandLine.appendSwitch('enable-unsafe-webgpu');

@@ -3,7 +3,7 @@ name: Build & Release
 # Gera os instaladores de todos os sistemas e publica a Release quando a versão do
 # package.json ainda não foi publicada (ou quando uma tag v* é enviada):
 #   Windows (.exe) · macOS Apple Silicon e Intel (.dmg) · Debian/Ubuntu (.deb) ·
-#   Fedora/openSUSE (.rpm) · Arch/Manjaro (.pkg.tar.zst) · AppImage · Omarchy (dois cliques)
+#   Fedora/openSUSE (.rpm) · Arch/Manjaro (.pkg.tar.zst) · AppImage · instalação por usuário (dois cliques)
 #   · Android (APK assinado).
 # Os apps instalados encontram a Release nova e se atualizam sozinhos.
 #
@@ -67,8 +67,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd librsvg2-bin
       - run: npm ci
       - run: npx electron-builder --linux deb rpm pacman AppImage --x64 --publish never
-      - name: Instaladores do Omarchy (dois cliques, .run e .tar.gz)
-        run: bash packaging/build-omarchy.sh
+      - name: Instalador por usuário (dois cliques, .run e .tar.gz)
+        run: bash packaging/build-instalador.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -181,7 +181,7 @@ jobs:
           | Fedora / openSUSE | `GCP-Fluid-Photo-*-x86_64.rpm` |
           | Arch / BigLinux / Manjaro | `GCP-Fluid-Photo-*-x86_64.pkg.tar.zst` |
           | Qualquer Linux | `GCP-Fluid-Photo-*-x86_64.AppImage` |
-          | Omarchy (dois cliques) | `Instalar-GCP-Fluid-Photo` |
+          | Linux, instalação por usuário (dois cliques) | `Instalar-GCP-Fluid-Photo` |
           | Android 11+ (celular, tablet, Chromebook) | `GCP-Fluid-Photo-Android.apk` |
 
           Os apps instalados avisam quando há versão nova e se atualizam sozinhos, sem desinstalar.

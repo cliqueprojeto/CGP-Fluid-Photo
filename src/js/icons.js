@@ -1,4 +1,4 @@
-// Ícones de traço 24×24, no estilo linear usado pelo Omarchy. Servem à interface
+// Ícones de traço 24×24, em estilo linear. Servem à interface
 // e também à coleção de figurinhas de ícones.
 
 export const ICONS = {
