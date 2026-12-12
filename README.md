@@ -1,44 +1,178 @@
+<div align="center">
+
+<img src="src/assets/icon.svg" width="128" alt="GCP-Fluid Photo" />
+
 # GCP-Fluid Photo
 
-Editor e visualizador de imagens premium, com a identidade visual do Omarchy.
-Desenvolvido por **Bruno Albertini** — [Gestão Cultural Pro](https://gestaoculturalpro.com.br).
+**Editor e visualizador de imagens premium: revelação de RAW, correções de lente, retoque de retrato, camadas, colagens e IA multi-modelo.**
 
-![GCP-Fluid Photo](docs/screenshot.png)
+Livre · Gratuito · Linux, Windows, macOS e **Android**
 
-## O que faz
+[![Última versão](https://img.shields.io/github/v/release/cliqueprojeto/CGP-Fluid-Photo?label=vers%C3%A3o&color=8b9cff)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/cliqueprojeto/CGP-Fluid-Photo/total?color=4cc3f5)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-34d399)](LICENSE)
+![Plataformas](https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Android-c49bff)
 
-- **Visualizador e galeria**: abre pelo "Abrir com" do gerenciador de arquivos (a pasta inteira vira a galeria), importa pastas e imagens, apresentação de slides, folha de contatos e informações do arquivo. Marque várias fotos (círculo no canto, Ctrl+A, Shift para intervalo) para imprimir, montar folha de contatos ou colagem só com elas.
-- **Biblioteca organizada**: catálogos com nome (reúnem fotos de qualquer pasta; arraste as fotos para o catálogo na barra lateral), estrelas de 0 a 5, bandeira de escolhida ou rejeitada, rótulos de cor e legenda própria em cada foto, com as coleções automáticas *Escolhidas* e *Com estrelas*. Quatro visões: grade, mosaico na proporção real, lista com detalhes (legenda editável ali mesmo) e comparação de 2 a 4 fotos lado a lado. Filtro por estrelas, bandeira, cor e busca por nome ou legenda. As marcações nunca alteram os arquivos.
-- **Ajustes**: exposição, brilho, contraste, realces, sombras, brancos, pretos, temperatura, matiz, saturação, vibração, tom, clareza, nitidez, desfoque, vinheta, granulação e esmaecer, com prévia ao vivo, comparação com o original e aprimoramento automático.
-- **Dois modos de edição**: *Simples*, com ajustes diretos, e *Revelação*, para quem precisa de controle fotográfico: histograma com aviso de cortes, balanço de branco com conta-gotas e predefinições de luz, curva de tons por regiões ou por pontos (RGB, R, G, B), mixer de cores por faixa (matiz, saturação e luminância), preto e branco com mistura por cor, gradação de cores em sombras, meios-tons, realces e global, textura, clareza, remover névoa, nitidez com raio/detalhe/máscara, redução de ruído, vinheta e granulação completas, ajustes locais com gradiente linear, radial e pincel, comparação antes/depois (dividida ou lado a lado), copiar e colar a revelação entre fotos e 18 predefinições com intensidade de 0 a 200%, além das suas.
-- **Máscaras na Revelação**: objeto (clique), descrever com palavras, assunto, céu, fundo e pessoas, feitas pela IA na nuvem, e mais pincel, linear, radial, luminância e cor. Cada máscara soma, subtrai ou cruza partes, pode ser invertida, renomeada e recalculada, e recebe seus próprios ajustes; pinceis com traço suavizado que aproveitam todos os pontos do movimento do mouse.
-- **85 filtros** com intensidade ajustável, em categorias que se combinam e limpam com um clique: essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ. (Os nomes de filmes pertencem aos fabricantes; os efeitos são emulações inspiradas.)
-- **Colagens e revistas em quadrinhos**: de 1 a 60 fotos por página, 13 famílias de disposição (grade, destaque, faixas, mosaico, revista, página de HQ com cortes inclinados, diagonal, espalhadas, círculos, colmeia, parede de fotos em mosaico, varal com prendedores e coração) com divisórias arrastáveis, 20 designs prontos, espaçamento, margem, cantos, borda, sombra, molduras (nanquim, instantânea, fita, película, neon), 8 tipos de fundo e efeito por quadro. Várias páginas por projeto, modelos salvos com nome e exportação em PDF, CBZ (leitores de quadrinhos) ou imagens. Cada foto pode preencher o quadro ou caber inteira (sem cortar, com fundo desfocado, de cor ou vazio) e ganhar uma legenda escrita por você — nunca o nome do arquivo — em faixa sobre a foto ou à mão no cartão.
-- **HQ em qualquer foto**: balões de fala, pensamento, grito, sussurro, recordatório, rádio, arredondado e berro, com rabicho arrastável e texto que se ajusta; 20 onomatopeias; 14 estilos de letreiro (título de HQ, meme, capa de revista, manchete, convite, neon, pichação, carimbo, retrô…) com contorno, profundidade 3D, degradê e inclinação; fontes de quadrinhos e cartaz incluídas no app.
-- **Corte e ângulo de precisão**: proporções prontas (1:1, 4:5, 16:9, A4, foto 3×4, 10×15, story, capa…), endireitar em passos de 0,1° (com detecção automática da inclinação), medidas exatas em pixels, grade de terços ou áurea, girar, espelhar e redimensionar.
-- **Desenho**: caneta, marca-texto, linha, seta, retângulo, elipse, texto, numeração, desfocar, pixelizar, destaque e conta-gotas, com camadas editáveis.
-- **Figurinhas e selos**: selos, comemorações, redes sociais, avisos, balões, formas, setas, molduras, ícones e todos os emojis, em pt/en/es. Os selos aceitam o seu texto (ex.: PROMOÇÃO), 8 formas e qualquer cor, e viram modelos salvos que aparecem primeiro na lista; dois cliques num selo já colocado reabrem o editor.
-- **WhatsApp**: botão de envio rápido da foto (barra superior, galeria e botão direito) e figurinhas no formato que o WhatsApp aceita — estáticas (WebP 512×512 com fundo transparente, até 100 KB, margem de 16 px e contorno branco opcional) e **animadas** (WebP animado 512×512, até 500 KB e 10 s, com 11 animações: pulsar, batimento, quicar, balançar, pêndulo, tremer, girar, flutuar, gelatina, piscar e zoom). As figurinhas formam pacotes de 3 a 30, exportados em `.wastickers` com ícone da bandeja 96×96.
-- **Gerador de QR Code**: link, texto, Wi-Fi, Pix (cobrança com valor), WhatsApp, cartão de contato, e-mail, telefone, SMS, localização e evento; módulos e cantos em vários estilos, cores com degradê, fundo transparente, logotipo no centro, texto embaixo e aviso quando a combinação de cores pode não ser lida. Sai em PNG, JPG ou SVG (vetor para gráfica), copiado, como imagem nova ou inserido na foto aberta.
-- **Remoção inteligente (IA na nuvem)**: fundo, pessoas e objetos por clique ou por pincel, com preenchimento pela IA; a seleção é feita em duas etapas (localiza os objetos e depois contorna cada um, com duas tentativas em paralelo e escolha do melhor contorno) e refinada nas bordas pelas cores da própria foto. Sem IA: preenchimento *sensível ao conteúdo* (reconstrói a área com trechos da própria foto, melhor em texturas como céu, grama, areia e parede), fundo de assinaturas e carimbos, varinha mágica e remoção por cor com amostra ao vivo.
-- **IA multi-modelo**: Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom. Ao testar uma chave, o app lista os modelos, testa visão e ferramentas, mede o tempo e escolhe o melhor. O **Assistente** vê a imagem e controla o app inteiro por comandos em linguagem natural.
-- **Onde a IA processa**: só na nuvem, com a chave de API que você configurar (nada é baixado para o computador). As ferramentas que não usam IA — ajustes, filtros, varinha, remoção por cor, preenchimento sensível ao conteúdo — funcionam sem internet. As chaves ficam guardadas no próprio computador e nunca aparecem na interface.
-- **Impressão**: A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, várias por página, fotos 3×4 de documento, folha de contatos, cores/cinza/P&B, margens, marcas de corte e legenda; imprime a foto aberta, as marcadas ou a pasta toda (inclusive pelo botão Imprimir do visualizador), gera PDF ou exporta a página.
-- **Exportar**: PNG, JPG, WebP, AVIF, BMP, TIFF, ICO, SVG e PDF, escolhidos direto no botão de salvar da barra superior; no PNG, fundo transparente vem marcado. O original nunca é alterado.
-- **Área de transferência e zoom**: copiar e colar imagens (colar no editor cria uma camada móvel). Zoom por valor: clique na porcentagem para um controle deslizante que muda a imagem ao vivo.
-- **Temas**: Omarchy (segue o tema do sistema ao vivo) e mais 13 temas, cada um com versão clara e escura. Os cantos seguem o arredondamento das janelas do Hyprland.
-- **Idiomas**: português, inglês e espanhol, detectados pelo sistema.
+[![Baixar para Windows, macOS e Linux](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-8b9cff?style=for-the-badge)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest)
+[![Baixar para Android](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Android%20(APK)-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk)
 
-## Instalar no Omarchy
+**[⬇️ Baixar](#️-download-e-instalação)** · **[📱 Android](#-android-celulares-tablets-e-chromebooks)** · **[✨ Recursos](#-recursos)** · **[🖼️ Telas](#️-telas)** · **[📜 Versões](CHANGELOG.md)** · **[❤️ Apoie](#️-apoie-o-projeto)**
 
-Baixe `Instalar-GCP-Fluid-Photo` e dê dois cliques nele no Files. O instalador coloca o app em
-`~/.local/share/gcp-fluid-photo`, cria o comando `gcp-fluid-photo` e registra o atalho no menu de
-aplicativos (categoria **Gráficos**). Se o Electron não estiver instalado, ele abre um terminal
-para instalá-lo com `omarchy-pkg-add electron`.
+🇧🇷 Português · [🇺🇸 English](#-english) · [🇪🇸 Español](#-español)
 
-No terminal: `bash GCP-Fluid-Photo-1.2.0.run`. Para remover: `~/.local/share/gcp-fluid-photo/uninstall.sh`.
+<img src="docs/screenshots/02-editor.png" width="900" alt="Editor do GCP-Fluid Photo" />
 
-## Atalhos
+</div>
+
+---
+
+## Sobre
+
+O **GCP-Fluid Photo** faz parte da série de aplicativos **GCP** da [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br). É um visualizador rápido e um editor de fotos completo no mesmo lugar: abre a pasta inteira como galeria, revela arquivos RAW de câmeras profissionais, corrige lentes, faz retoques de retrato, monta colagens e revistas em quadrinhos, imprime e exporta em qualquer formato.
+
+**O original nunca é alterado.** Toda edição sai como uma cópia, e os arquivos RAW nunca são regravados.
+
+A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Ajustes, filtros, RAW, lentes, vinhetas, camadas, colagens e boa parte das correções funcionam **sem internet e sem IA**.
+
+## ✨ Recursos
+
+| | Ferramenta | Destaques |
+|---|---|---|
+| 🖼️ | **Galeria e visualizador** | Abre pelo "Abrir com" (a pasta vira a galeria) · grade, mosaico, lista e comparação de 2 a 4 fotos · catálogos, estrelas, bandeiras, rótulos de cor e legendas · apresentação, folha de contatos e busca |
+| 📷 | **RAW (negativo digital)** | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW e outros, em resolução total, com o LibRaw embutido · miniaturas pela prévia do arquivo · a cópia editada sai em JPEG |
+| 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · detecção automática pelo EXIF (câmera, lente, focal e abertura) · distorção, vinheta da lente, aberração cromática e franjas roxas e verdes · importa perfis `.xml` e `.lcp` |
+| 🎚️ | **Ajustes e Revelação** | Modo *Simples* e modo *Revelação*: histograma com cortes, balanço de branco com conta-gotas, curva de tons por regiões ou pontos, mixer de cores, gradação de cores, textura, clareza, remover névoa, nitidez, redução de ruído, ajustes locais e 18 predefinições |
+| 🎭 | **Máscaras** | Objeto por clique, descrever com palavras, assunto, céu, fundo e pessoas (IA) · pincel, linear, radial, luminância e cor · somar, subtrair, cruzar e inverter |
+| 🌗 | **Vinhetas** | 12 prontas com prévia da própria foto · estilos realces, cores, tinta e desfoque · formas oval, círculo, retângulo, faixas e laterais · centro arrastável, ângulo, cor e inversão |
+| 💄 | **Correções (retoque)** | Pele (embelezar, pele lisa, espinhas, manchas) · tom de pele · olhos (vivos, aumentar, olheiras, cor) · sobrancelhas · dentes e lábios · afinar e alongar rosto · nariz · corpo · cor do cabelo · deformar, inflar, encolher, corretor e alisar à mão |
+| 🧱 | **Camadas** | Cada elemento é uma camada: miniatura, renomear, ocultar, travar, opacidade e **16 modos de mesclagem** · reordenar arrastando, mesclar e achatar · sombra, brilho externo e contorno |
+| 🎨 | **85 filtros** | Essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ, com intensidade de 0 a 100% |
+| ✂️ | **Remover e trocar** | Fundo, pessoas e objetos (IA), **borracha mágica**, mudar o céu, olhos vermelhos, inverter a remoção, preenchimento sensível ao conteúdo sem IA, varinha mágica, remoção e **troca de cor** |
+| 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, setas, texto, numeração, desfocar e pixelizar · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro |
+| 🧩 | **Colagens e revistas** | 1 a 60 fotos por página, 13 famílias de disposição, 20 designs, molduras, fundos, várias páginas · exporta PDF, CBZ ou imagens |
+| 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · envio rápido da foto |
+| 🔳 | **QR Code** | Link, texto, Wi-Fi, Pix, WhatsApp, contato, e-mail, telefone, SMS, localização e evento · estilos, degradê e logotipo · PNG, JPG ou SVG |
+| 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, AVIF, BMP, TIFF, ICO, SVG e PDF |
+| ✨ | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto e faz as edições pedidas em linguagem natural |
+
+### Interface
+
+- Visual premium, coeso com a série GCP: **Omarchy** (segue o tema do sistema ao vivo) e mais 13 temas, cada um em versão clara e escura.
+- **Português, inglês e espanhol**, com detecção automática do idioma do sistema.
+- Responsiva do celular ao monitor ultralargo: painéis que se reorganizam, textos que não estouram em nenhuma tradução.
+- Mensagens de erro em linguagem simples, com um código para o desenvolvedor (ex.: `GFP-AI-203`) e o botão **Copiar detalhes**.
+- As chaves de API ficam guardadas no próprio aparelho e nunca aparecem na interface.
+
+### Atualizações automáticas
+
+Novas versões chegam direto das [Releases do GitHub](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases). Ao abrir, o app procura uma versão nova e mostra um aviso com **Atualizar agora** e **Novidades**. Ele baixa o pacote certo para o seu sistema, confere o SHA-256 publicado e aplica a atualização **sem desinstalar**:
+
+| Instalação | Como a atualização é aplicada |
+|---|---|
+| Windows (`.exe`) | Instalador silencioso, e o app abre de novo sozinho |
+| macOS (`.dmg`) | Abre a imagem nova para arrastar para Aplicativos |
+| Debian/Ubuntu, Fedora/openSUSE, Arch/Manjaro | Instala o pacote pelo gerenciador do sistema (pede a senha uma vez) |
+| AppImage e Omarchy | Troca o app no lugar e reinicia |
+| Android | Instalador do próprio Android, conferindo assinatura, versão e SHA-256 |
+
+Em **Configurações → Atualizações** dá para ligar ou desligar a verificação ao iniciar e **procurar atualizações agora**.
+
+## ⬇️ Download e instalação
+
+Baixe o arquivo do seu sistema na [página da última versão](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest).
+
+| Sistema | Arquivo | Como instalar |
+|---|---|---|
+| **📱 Android (celulares, tablets e Chromebooks)** | [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk) | Baixe no aparelho, toque no arquivo e confirme **Instalar**. [Mais detalhes](#-android-celulares-tablets-e-chromebooks). |
+| **Windows 10/11** | `GCP-Fluid-Photo-Setup-x.y.z-x64.exe` | Dê dois cliques e siga o instalador. |
+| **macOS Apple Silicon (M1, M2, M3, M4…)** | `GCP-Fluid-Photo-x.y.z-arm64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Photo para **Aplicativos**. |
+| **macOS Intel** | `GCP-Fluid-Photo-x.y.z-x64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Photo para **Aplicativos**. |
+| **Debian, Ubuntu, Mint, Pop!_OS** | `GCP-Fluid-Photo-x.y.z-amd64.deb` | Dê dois cliques e escolha **Instalar**. |
+| **Fedora, openSUSE, RHEL** | `GCP-Fluid-Photo-x.y.z-x86_64.rpm` | Dê dois cliques e escolha **Instalar**. |
+| **Arch, BigLinux, Manjaro** | `GCP-Fluid-Photo-x.y.z-x86_64.pkg.tar.zst` | Dê dois cliques (abre no gerenciador de pacotes) e confirme. |
+| **Omarchy** | `Instalar-GCP-Fluid-Photo` | Dê dois cliques no Files. Instala para o seu usuário, sem senha, usando o Electron do sistema. |
+| **Qualquer Linux** | `GCP-Fluid-Photo-x.y.z-x86_64.AppImage` | Torne executável e dê dois cliques. |
+
+`SHA256SUMS`, na mesma página, traz a soma de verificação de cada arquivo.
+
+### 📱 Android (celulares, tablets e Chromebooks)
+
+| Aparelho | Arquivo | Como instalar |
+|---|---|---|
+| **Android 11 ou superior** (celulares, tablets e Chromebooks com apps Android) | [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk) | Baixe no aparelho, toque no arquivo e confirme **Instalar**. Na primeira vez, o Android pede para permitir instalações a partir do navegador ou do gerenciador de arquivos. |
+
+O app para Android traz **o mesmo editor do computador**, com todas as ferramentas, adaptado para o toque:
+
+- **Galeria das pastas do aparelho** (Câmera, Imagens e Downloads), montada sozinha no primeiro uso.
+- Aparece no **Abrir com** e no **Compartilhar** de outros apps; salva em **Imagens/GCP-Fluid Photo**; compartilha, envia ao **WhatsApp**, imprime e gera PDF pelo Android.
+- **Pinça para zoom**, arrastar para mover, deslizar para trocar de foto e toque duplo para ajustar.
+- **Retrato e paisagem**: painel em folha na parte de baixo com o celular em pé, ao lado da foto com o celular deitado e no tablet.
+- Chaves de IA **cifradas pelo Android Keystore**.
+
+No **Chromebook**, o ChromeOS só instala APKs de fora da Play Store com a depuração de apps Android (ADB) ligada nas opções de desenvolvedor; depois disso, o app funciona como no tablet, em janela redimensionável.
+
+O APK é assinado com a chave oficial do projeto. **Atualizações:** o app verifica novas versões no GitHub e instala pelo instalador do próprio Android, conferindo assinatura, versão e SHA-256 do arquivo.
+
+<details>
+<summary><b>Instalar pelo terminal (Linux)</b></summary>
+
+```bash
+# Debian / Ubuntu / Mint
+sudo apt install ./GCP-Fluid-Photo-*-amd64.deb
+
+# Fedora
+sudo dnf install ./GCP-Fluid-Photo-*-x86_64.rpm
+
+# Arch / BigLinux / Manjaro
+sudo pacman -U GCP-Fluid-Photo-*-x86_64.pkg.tar.zst
+
+# Omarchy (instalação por usuário)
+bash GCP-Fluid-Photo-*.run
+
+# AppImage
+chmod +x GCP-Fluid-Photo-*-x86_64.AppImage && ./GCP-Fluid-Photo-*-x86_64.AppImage
+```
+</details>
+
+<details>
+<summary><b>Avisos de segurança no primeiro uso (Windows e macOS)</b></summary>
+
+O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, por isso o sistema pode exibir um aviso na primeira vez:
+
+- **Windows (SmartScreen):** clique em **Mais informações → Executar assim mesmo**.
+- **macOS:** clique com o botão direito no app em Aplicativos → **Abrir** → **Abrir**. Se aparecer "está danificado", rode no Terminal:
+  ```bash
+  xattr -cr "/Applications/GCP-Fluid Photo.app"
+  ```
+</details>
+
+## 🖼️ Telas
+
+| Galeria e biblioteca | Revelação |
+|---|---|
+| <img src="docs/screenshots/01-galeria.png" alt="Galeria" /> | <img src="docs/screenshots/03-revelacao.png" alt="Revelação" /> |
+| **RAW e correção de lente automática** | **Vinhetas** |
+| <img src="docs/screenshots/04-raw-lentes.png" alt="RAW e lentes" /> | <img src="docs/screenshots/05-vinhetas.png" alt="Vinhetas" /> |
+| **Correções (retoque de retrato)** | **Filtros** |
+| <img src="docs/screenshots/06-correcoes.png" alt="Correções" /> | <img src="docs/screenshots/07-filtros.png" alt="Filtros" /> |
+| **Camadas** | **Colagens e revistas** |
+| <img src="docs/screenshots/08-camadas.png" alt="Camadas" /> | <img src="docs/screenshots/09-colagem.png" alt="Colagem" /> |
+| **Impressão** | **Configurações e atualizações** |
+| <img src="docs/screenshots/10-impressao.png" alt="Impressão" /> | <img src="docs/screenshots/11-configuracoes.png" alt="Configurações" /> |
+| **Sobre e licenças** | **Tema claro (inglês)** |
+| <img src="docs/screenshots/12-sobre.png" alt="Sobre" /> | <img src="docs/screenshots/13-tema-claro-en.png" alt="Tema claro" /> |
+
+### Android
+
+| Galeria | Editor | Correções | Menu |
+|---|---|---|---|
+| <img src="docs/screenshots/android-1-galeria.png" alt="Galeria no Android" /> | <img src="docs/screenshots/android-2-editor.png" alt="Editor no Android" /> | <img src="docs/screenshots/android-3-correcoes.png" alt="Correções no Android" /> | <img src="docs/screenshots/android-4-menu.png" alt="Menu no Android" /> |
+
+<img src="docs/screenshots/android-5-paisagem.png" width="720" alt="Revelação no Android em paisagem" />
+
+<sub>As telas usam imagens sintéticas e amostras RAW de domínio público (CC0, raw.pixls.us).</sub>
+
+## ⌨️ Atalhos
 
 | Tecla | Ação |
 | --- | --- |
@@ -57,6 +191,7 @@ No terminal: `bash GCP-Fluid-Photo-1.2.0.run`. Para remover: `~/.local/share/gcp
 | Y / Shift+Y | Antes e depois lado a lado / dividido (Revelação) |
 | J · W · O | Mostrar cortes · conta-gotas de branco · ver máscara (Revelação) |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copiar / colar a revelação |
+| [ / ] · Shift+[ / Shift+] | Tamanho do pincel · dureza do pincel |
 | Ctrl+A · Esc | Marcar todas / limpar marcação (galeria) |
 | 0–5 · P · X · U · 6–9 | Estrelas · escolhida · rejeitada · sem bandeira · rótulos de cor (galeria) |
 | Alt + rolagem | Zoom da foto dentro do quadro (colagem) |
@@ -65,17 +200,143 @@ No terminal: `bash GCP-Fluid-Photo-1.2.0.run`. Para remover: `~/.local/share/gcp
 | Del | Mover para a lixeira (visualizador) ou excluir objeto (editor) |
 | ? / F1 | Todos os atalhos |
 
-## Desenvolvimento
+## 📜 Histórico de versões
 
-```sh
-electron .          # roda a partir do código
-node tests/run.mjs  # testes
-bash packaging/build-omarchy.sh   # gera dist/
+| Versão | Plataforma | Destaques |
+|---|---|---|
+| **1.3.0** (12/12/2026) | 💻 Desktop · 📱 Android | RAW, correções de lente, retoque de retrato, camadas, vinhetas, pincéis com pontas, mensagens de erro claras, atualização direta no app e instaladores para todos os sistemas, inclusive Android. |
+| **1.2.0** (12/12/2026) | 💻 Desktop | IA só na nuvem, catálogos, colagens novas, QR Code e WhatsApp. |
+| **1.1.0** (11/12/2026) | 💻 Desktop | Revelação, colagens e HQ, filmes e remoção por cor. |
+| **1.0.0** (11/12/2026) | 💻 Desktop | Primeira versão. |
+
+Todas as mudanças estão no [CHANGELOG.md](CHANGELOG.md).
+
+## 🛠️ Desenvolvimento
+
+```bash
+git clone https://github.com/cliqueprojeto/CGP-Fluid-Photo.git
+cd CGP-Fluid-Photo
+npm install
+npm start
 ```
 
-O app usa o Electron do sistema, sem `node_modules` e sem bibliotecas de IA embutidas:
-toda a IA roda na nuvem pelo processo principal, que guarda as chaves.
+| Comando | O que faz |
+|---|---|
+| `npm start` | Abre o aplicativo (também roda com o Electron do sistema: `electron .`) |
+| `npm test` | Testes da interface, das traduções e dos motores de imagem |
+| `npm run dist:linux` | Gera `.deb`, `.rpm`, `.pkg.tar.zst` e AppImage |
+| `npm run dist:win` | Gera o instalador do Windows |
+| `npm run dist:mac` | Gera o `.dmg` do macOS |
+| `npm run pack:omarchy` | Gera o instalador de dois cliques do Omarchy (`.run` e `.tar.gz`) |
+| `npm run android` | Gera um APK de teste do Android em `dist/` (precisa do Android SDK; o APK oficial é assinado pelo GitHub Actions) |
+| `npm run icons` | Recria os ícones a partir de `src/assets/icon.svg` |
 
-## Licença
+### Publicar uma nova versão
 
-MIT.
+1. Atualize a versão no `package.json` e descreva as mudanças no topo do `CHANGELOG.md`.
+2. Envie para a branch `main`. O GitHub Actions gera os instaladores de todos os sistemas, o APK assinado e a Release com as notas do CHANGELOG.
+3. Os apps instalados encontram a versão nova e se atualizam sozinhos.
+
+### Estrutura
+
+```text
+main.js, preload.js   processo principal do Electron (arquivos, impressão, IA na nuvem, chaves)
+updater.js            atualização direta pelas Releases do GitHub
+src/                  interface (HTML, CSS e módulos JavaScript, sem bundler)
+src/js/android.js     ponte da mesma interface com o app Android
+src/vendor/libraw     LibRaw em WebAssembly (arquivos RAW)
+src/data/lensfun.json perfis de câmeras e lentes
+android/              app Android nativo (Java, sem Gradle) e script de build
+packaging/            instalador do Omarchy e geração de ícones
+tests/                testes automatizados
+```
+
+## ❤️ Apoie o projeto
+
+O GCP-Fluid Photo é livre e gratuito. Sua contribuição ajuda a mantê-lo aberto e em evolução. Todas as funções estão disponíveis sem contribuição. Também dá para apoiar pelo botão ❤️ dentro do aplicativo.
+
+<table>
+<tr>
+<td align="center" width="50%">
+
+**PIX · Brasil**
+
+<img src="docs/pix-qrcode.png" width="220" alt="QR Code PIX" />
+
+<details><summary>Código PIX copia e cola</summary>
+
+```
+00020126850014br.gov.bcb.pix0136e474b71b-7491-4eac-992f-632652e5a4eb0223DEV GESTAO CULTURAL PRO5204000053039865802BR5915BRUNO ALBERTINI6006BRASIL62200516ChromeExtensions63042B27
+```
+</details>
+
+</td>
+<td align="center" width="50%">
+
+**Stripe · Internacional**
+
+Contribua com qualquer valor pelo checkout seguro do Stripe.
+
+**[💜 Contribuir via Stripe](https://donate.stripe.com/fZu4gzeBSfhbd7451F6Ri00)**
+
+</td>
+</tr>
+</table>
+
+## 📄 Licenças
+
+- **GCP-Fluid Photo:** [GNU General Public License v3.0](LICENSE) ou posterior.
+- **LibRaw** (arquivos RAW): LGPL-2.1, usado como biblioteca em WebAssembly.
+- **Banco de perfis de lentes do lensfun:** CC BY-SA 3.0.
+- **Fontes:** SIL Open Font License e Apache 2.0.
+- Detalhes e demais componentes em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) pertencem aos seus titulares e aparecem apenas como referência de compatibilidade. Os filtros de filme são emulações inspiradas.
+
+---
+
+## 🇺🇸 English
+
+**GCP-Fluid Photo** is a free, premium **image editor and viewer** for Linux, Windows, macOS (Apple Silicon and Intel) and **Android** (phones, tablets and Chromebooks). Your originals are never modified.
+
+- **Gallery and viewer:** opens from "Open with" (the whole folder becomes the gallery), catalogs, ratings, flags, color labels, captions, slideshow and contact sheets.
+- **RAW files:** DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 and more, at full resolution, with LibRaw built in.
+- **Lens corrections:** **1,062 cameras and 1,579 lens profiles**, automatic detection from EXIF, distortion, lens vignetting, chromatic aberration and fringe removal; imports `.xml` and `.lcp` profiles.
+- **Simple and Develop modes:** histogram, white balance, tone curve, color mixer, color grading, texture, clarity, dehaze, sharpening, noise reduction, local adjustments and masks.
+- **Retouch:** skin smoothing, blemishes, skin tone, eyes, eye color, teeth, lips, face and nose reshaping, body and hair color.
+- **Layers** with 16 blend modes and layer styles · **configurable vignettes** · **85 filters** · brushes with 13 tips.
+- **Remove and replace:** background, people and objects (AI), magic eraser, sky replacement, red eye, content-aware fill and color swap.
+- **Collages and comic pages**, stickers and animated WhatsApp stickers, QR codes, printing and export to PNG, JPG, WebP, AVIF, TIFF, SVG and PDF.
+- **Multi-model AI** (Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg, Photoroom) and an **Assistant** that edits from plain-language requests. AI is optional and runs in the cloud with your own key.
+- Omarchy and 13 more themes (light and dark), Portuguese/English/Spanish, responsive from phone to ultrawide.
+- **Direct updates:** the app downloads the new release, checks its SHA-256 and applies it without uninstalling.
+
+**Install:** download your file from the [latest release](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest) and double-click it (see the table above). Android: [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk).
+
+## 🇪🇸 Español
+
+**GCP-Fluid Photo** es un **editor y visor de imágenes** premium y gratuito para Linux, Windows, macOS (Apple Silicon e Intel) y **Android** (teléfonos, tabletas y Chromebooks). Los originales nunca se modifican.
+
+- **Galería y visor:** se abre desde "Abrir con" (la carpeta entera se convierte en la galería), catálogos, estrellas, banderas, etiquetas de color, leyendas, presentación y hojas de contactos.
+- **Archivos RAW:** DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 y más, en resolución completa, con LibRaw incluido.
+- **Correcciones de lente:** **1.062 cámaras y 1.579 perfiles de lente**, detección automática por EXIF, distorsión, viñeteo de la lente, aberración cromática y franjas; importa perfiles `.xml` y `.lcp`.
+- **Modos Simple y Revelado:** histograma, balance de blancos, curva de tonos, mezclador de color, gradación, textura, claridad, eliminar neblina, nitidez, reducción de ruido, ajustes locales y máscaras.
+- **Retoque:** piel, imperfecciones, tono de piel, ojos, color de ojos, dientes, labios, rostro, nariz, cuerpo y color del cabello.
+- **Capas** con 16 modos de fusión y estilos · **viñetas configurables** · **85 filtros** · pinceles con 13 puntas.
+- **Quitar y reemplazar:** fondo, personas y objetos (IA), borrador mágico, cambiar el cielo, ojos rojos, relleno según el contenido y cambio de color.
+- **Collages y páginas de cómic**, stickers y stickers animados de WhatsApp, códigos QR, impresión y exportación a PNG, JPG, WebP, AVIF, TIFF, SVG y PDF.
+- **IA multimodelo** y un **Asistente** que edita con pedidos en lenguaje natural. La IA es opcional y funciona en la nube con tu propia clave.
+- Omarchy y 13 temas más (claro y oscuro), portugués/inglés/español, adaptable del teléfono al monitor ultraancho.
+- **Actualizaciones directas:** la app descarga la nueva versión, verifica su SHA-256 y la aplica sin desinstalar.
+
+**Instalación:** descarga tu archivo en la [última versión](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest) y haz doble clic (ver la tabla de arriba). Android: [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk).
+
+---
+
+<div align="center">
+
+Desenvolvido por **[Bruno Albertini | Gestão Cultural Pro](https://www.gestaoculturalpro.com.br)**
+
+<sub>Série GCP · <a href="https://github.com/cliqueprojeto">github.com/cliqueprojeto</a></sub>
+
+</div>
