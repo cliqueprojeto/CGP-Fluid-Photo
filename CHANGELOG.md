@@ -3,6 +3,28 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.3.2] - 2026-12-12
+
+### Corrigido
+- **Correções com IA**: o erro "offset is out of bounds" (código `GFP-APP-4350`) ao afinar o nariz, embelezar ou emagrecer não acontece mais. A IA agora recebe a foto num quadro quadrado e devolve a posição do rosto numa escala fixa; respostas em qualquer outro formato são conferidas e ajustadas para dentro da foto.
+- **Assistente honesto**: quando uma edição falha, o Assistente diz que nada mudou (com um aviso em destaque), mesmo que o modelo de IA responda "Pronto!".
+
+### Novidades
+- **Camada ativa**: a camada selecionada passa a ser o alvo de tudo. Ajustes, filtros, Revelação, vinheta, correções de retrato, remoção, troca de cor e de céu e o Assistente (que também gira, endireita e recorta a camada) editam só ela, e a IA recebe só a imagem dessa camada (antes lia todas as fotos juntas). As máscaras locais e a correção de lente continuam valendo para a foto.
+  - Uma barra **Editando** no topo dos painéis mostra a camada ativa, com miniatura, e troca a camada ali mesmo. O Assistente mostra o mesmo logo abaixo do título.
+  - Na foto, a camada ativa ganha um contorno tracejado com o nome; no painel Camadas, o selo **Ativa**. Clique em **Fundo (foto)** para voltar a editar a foto.
+  - A camada continua ativa ao trocar de ferramenta, e desfazer e refazer valem para ela.
+- **Navegação como nos editores profissionais** (no Mac, com Cmd e Option):
+  - **Alt + rolagem** (Option no Mac) amplia e reduz no ponto do cursor; **Ctrl + rolagem** (Cmd no Mac) ou **Shift + rolagem** movem a tela para os lados; a rolagem sozinha sobe e desce, e no touchpad os dois dedos movem para qualquer lado. A pinça do touchpad amplia e reduz.
+  - Fora da imagem o cursor vira uma **mão**: clique e arraste para mover a tela.
+  - No visualizador, a rolagem continua ampliando.
+- **Atalhos personalizáveis**: em **Atalhos** (F1), clique num atalho e pressione a nova combinação para gravá-la ao vivo. Dá para ter mais de um atalho por ação, tirar um atalho, ver os conflitos antes de trocar e **voltar ao padrão** uma ação (↺) ou todas (**Restaurar todos os padrões**). As dicas dos botões e menus mostram os atalhos escolhidos, e no Mac aparecem ⌘ ⌥ ⇧.
+- **IA grátis, passo a passo**: a janela **IA e modelos** explica como conseguir uma chave sem pagar (Google Gemini, Groq, OpenRouter, Ollama no próprio computador e o teste do Mistral), com o selo **Grátis** em cada serviço.
+
+### Mudanças
+- A aba **Camadas** fica antes de **Ajustes** no editor.
+- O tema que acompanha as cores da área de trabalho se chama **Sistema**, e o instalador de dois cliques para Linux passa a ser a **instalação por usuário**.
+
 ## [1.3.1] - 2026-12-12
 
 ### Corrigido
@@ -36,8 +58,8 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Trocar cor**: troca uma cor por outra (ex.: aurora verde → roxa), sem IA.
 - **Assistente**: entende e executa os pedidos de edição com qualquer modelo escolhido, mesmo os que não aceitam fotos (tenta outro modelo quando um falha), e faz sozinho, sem IA, os pedidos comuns em português, inglês e espanhol (cores, céu, olhos vermelhos, fundo, girar, endireitar, retoques de retrato, vinheta e ajustes).
 - **Mensagens de erro em linguagem simples**, traduzidas, com um código para o desenvolvedor (ex.: `GFP-AI-203`) e o botão **Copiar detalhes**; registro local sem chaves nem caminhos pessoais.
-- **Atualizações direto no app**: o app avisa quando há versão nova, baixa, confere o SHA-256 e aplica sozinho (Windows, macOS, .deb, .rpm, Arch, AppImage e instalação do Omarchy), sem desinstalar.
-- **Instaladores para todos os sistemas**: Windows (.exe), macOS Apple Silicon e Intel (.dmg), Debian/Ubuntu (.deb), Fedora/openSUSE (.rpm), Arch/Manjaro (.pacman), AppImage, Omarchy (dois cliques) e **Android** (APK assinado, para celulares, tablets e Chromebooks, em retrato e paisagem).
+- **Atualizações direto no app**: o app avisa quando há versão nova, baixa, confere o SHA-256 e aplica sozinho (Windows, macOS, .deb, .rpm, Arch, AppImage e instalação por usuário), sem desinstalar.
+- **Instaladores para todos os sistemas**: Windows (.exe), macOS Apple Silicon e Intel (.dmg), Debian/Ubuntu (.deb), Fedora/openSUSE (.rpm), Arch/Manjaro (.pacman), AppImage, instalação por usuário (dois cliques) e **Android** (APK assinado, para celulares, tablets e Chromebooks, em retrato e paisagem).
 - **Novo ícone**: um prisma que separa a luz num espectro fluido, nas cores do tema.
 
 ### Android (celulares, tablets e Chromebooks)

@@ -1,7 +1,7 @@
 {
   "name": "gcp-fluid-photo",
   "productName": "GCP-Fluid Photo",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Editor e visualizador de imagens premium: do ajuste rápido à revelação de arquivos RAW, camadas, retoque de retrato e IA.",
   "main": "main.js",
   "homepage": "https://github.com/cliqueprojeto/CGP-Fluid-Photo",
@@ -20,7 +20,7 @@
     "start": "electron .",
     "test": "node tests/run.mjs",
     "icons": "bash packaging/build-icons.sh",
-    "pack:omarchy": "bash packaging/build-omarchy.sh",
+    "pack:instalador": "bash packaging/build-instalador.sh",
     "dist": "electron-builder --publish never",
     "dist:linux": "electron-builder --linux --publish never",
     "dist:win": "electron-builder --win --publish never",

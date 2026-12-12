@@ -45,7 +45,7 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 | 🎭 | **Máscaras** | Objeto por clique, descrever com palavras, assunto, céu, fundo e pessoas (IA) · pincel, linear, radial, luminância e cor · somar, subtrair, cruzar e inverter |
 | 🌗 | **Vinhetas** | 12 prontas com prévia da própria foto · estilos realces, cores, tinta e desfoque · formas oval, círculo, retângulo, faixas e laterais · centro arrastável, ângulo, cor e inversão |
 | 💄 | **Correções (retoque)** | Pele (embelezar, pele lisa, espinhas, manchas) · tom de pele · olhos (vivos, aumentar, olheiras, cor) · sobrancelhas · dentes e lábios · afinar e alongar rosto · nariz · corpo · cor do cabelo · deformar, inflar, encolher, corretor e alisar à mão |
-| 🧱 | **Camadas** | Cada elemento é uma camada: miniatura, renomear, ocultar, travar, opacidade e **16 modos de mesclagem** · reordenar arrastando, mesclar e achatar · sombra, brilho externo e contorno |
+| 🧱 | **Camadas** | Cada elemento é uma camada: miniatura, renomear, ocultar, travar, opacidade e **16 modos de mesclagem** · reordenar arrastando, mesclar e achatar · sombra, brilho externo e contorno · a **camada ativa** recebe ajustes, filtros, correções, remoção e a IA, que vê só ela |
 | 🎨 | **85 filtros** | Essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ, com intensidade de 0 a 100% |
 | ✂️ | **Remover e trocar** | Fundo, pessoas e objetos (IA), **borracha mágica**, mudar o céu, olhos vermelhos, inverter a remoção, preenchimento sensível ao conteúdo sem IA, varinha mágica, remoção e **troca de cor** |
 | 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, setas, texto, numeração, desfocar e pixelizar · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro |
@@ -53,13 +53,15 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 | 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · envio rápido da foto |
 | 🔳 | **QR Code** | Link, texto, Wi-Fi, Pix, WhatsApp, contato, e-mail, telefone, SMS, localização e evento · estilos, degradê e logotipo · PNG, JPG ou SVG |
 | 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, AVIF, BMP, TIFF, ICO, SVG e PDF |
-| ✨ | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto e faz as edições pedidas em linguagem natural |
+| ✨ | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto (ou só a camada ativa) e faz as edições pedidas em linguagem natural · [chaves grátis](#-ia-grátis-como-conseguir-uma-chave) |
 
 ### Interface
 
-- Visual premium, coeso com a série GCP: **Omarchy** (segue o tema do sistema ao vivo) e mais 13 temas, cada um em versão clara e escura.
+- Visual premium, coeso com a série GCP: o tema **Sistema** (segue as cores da área de trabalho ao vivo) e mais 13 temas, cada um em versão clara e escura.
 - **Português, inglês e espanhol**, com detecção automática do idioma do sistema.
 - Responsiva do celular ao monitor ultralargo: painéis que se reorganizam, textos que não estouram em nenhuma tradução.
+- **Navegação como nos editores profissionais**: Alt + rolagem amplia no cursor, Ctrl + rolagem e Shift + rolagem movem para os lados, a rolagem sobe e desce e, fora da imagem, o cursor vira uma mão para arrastar a tela. No Mac: Option, Cmd e a pinça do touchpad.
+- **Atalhos personalizáveis**: grave qualquer combinação ao vivo e volte ao padrão quando quiser.
 - Mensagens de erro em linguagem simples, com um código para o desenvolvedor (ex.: `GFP-AI-203`) e o botão **Copiar detalhes**.
 - As chaves de API ficam guardadas no próprio aparelho e nunca aparecem na interface.
 
@@ -72,7 +74,7 @@ Novas versões chegam direto das [Releases do GitHub](https://github.com/cliquep
 | Windows (`.exe`) | Instalador silencioso, e o app abre de novo sozinho |
 | macOS (`.dmg`) | Abre a imagem nova para arrastar para Aplicativos |
 | Debian/Ubuntu, Fedora/openSUSE, Arch/Manjaro | Instala o pacote pelo gerenciador do sistema (pede a senha uma vez) |
-| AppImage e Omarchy | Troca o app no lugar e reinicia |
+| AppImage e instalação por usuário | Troca o app no lugar e reinicia |
 | Android | Instalador do próprio Android, conferindo assinatura, versão e SHA-256 |
 
 Em **Configurações → Atualizações** dá para ligar ou desligar a verificação ao iniciar e **procurar atualizações agora**.
@@ -90,7 +92,7 @@ Baixe o arquivo do seu sistema na [página da última versão](https://github.co
 | **Debian, Ubuntu, Mint, Pop!_OS** | `GCP-Fluid-Photo-x.y.z-amd64.deb` | Dê dois cliques e escolha **Instalar**. |
 | **Fedora, openSUSE, RHEL** | `GCP-Fluid-Photo-x.y.z-x86_64.rpm` | Dê dois cliques e escolha **Instalar**. |
 | **Arch, BigLinux, Manjaro** | `GCP-Fluid-Photo-x.y.z-x86_64.pkg.tar.zst` | Dê dois cliques (abre no gerenciador de pacotes) e confirme. |
-| **Omarchy** | `Instalar-GCP-Fluid-Photo` | Dê dois cliques no Files. Instala para o seu usuário, sem senha, usando o Electron do sistema. |
+| **Linux, instalação por usuário** | `Instalar-GCP-Fluid-Photo` | Dê dois cliques no gerenciador de arquivos. Instala para o seu usuário, sem senha, usando o Electron do sistema. |
 | **Qualquer Linux** | `GCP-Fluid-Photo-x.y.z-x86_64.AppImage` | Torne executável e dê dois cliques. |
 
 `SHA256SUMS`, na mesma página, traz a soma de verificação de cada arquivo.
@@ -126,7 +128,7 @@ sudo dnf install ./GCP-Fluid-Photo-*-x86_64.rpm
 # Arch / BigLinux / Manjaro
 sudo pacman -U GCP-Fluid-Photo-*-x86_64.pkg.tar.zst
 
-# Omarchy (instalação por usuário)
+# Linux, instalação por usuário (sem senha)
 bash GCP-Fluid-Photo-*.run
 
 # AppImage
@@ -146,6 +148,23 @@ O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, po
   ```
 </details>
 
+## 🔑 IA grátis: como conseguir uma chave
+
+A IA é opcional: o editor inteiro funciona sem ela. Para usar o **Assistente** e as funções de IA sem pagar, crie uma chave gratuita em um destes serviços (nenhum pede cartão de crédito), cole em **IA e modelos** e clique em **Testar**. O app escolhe sozinho os melhores modelos.
+
+| Serviço | Custo | Como conseguir |
+|---|---|---|
+| **Google Gemini** (recomendado) | Grátis, com limite diário | Entre com sua conta Google em [aistudio.google.com/apikey](https://aistudio.google.com/apikey) e clique em **Create API key**. Vê as fotos e faz quase tudo: assistente, rostos e seleção. |
+| **Groq** | Grátis, com limite diário | Entre com Google, GitHub ou e-mail em [console.groq.com/keys](https://console.groq.com/keys) e clique em **Create API Key**. Muito rápido, com modelos que veem fotos. |
+| **OpenRouter** | Modelos marcados como *free* são grátis (cerca de 50 pedidos por dia) | Entre em [openrouter.ai/keys](https://openrouter.ai/keys) e clique em **Create Key**. |
+| **Ollama** | Grátis e sem chave (roda no seu computador) | Instale pelo [ollama.com/download](https://ollama.com/download), baixe um modelo que vê fotos (`ollama pull gemma3`) e clique em **Testar**. Precisa de bastante memória. |
+| **Mistral** | Teste grátis, quando disponível | Plano *Experiment* em [console.mistral.ai](https://console.mistral.ai/api-keys); pede verificação por celular. |
+
+- Nos planos grátis, o serviço pode usar os pedidos para melhorar os modelos. Para fotos pessoais ou sigilosas, prefira o Ollama (local) ou um plano pago.
+- OpenAI, Anthropic e xAI funcionam com créditos pagos. A edição de imagens por IA (gerar e trocar partes da foto) costuma exigir um plano pago.
+- Os limites grátis mudam com o tempo; o painel de cada serviço mostra os valores atuais da sua conta.
+- As chaves ficam guardadas só no próprio aparelho e nunca aparecem na interface.
+
 ## 🖼️ Telas
 
 | Galeria e biblioteca | Revelação |
@@ -155,12 +174,14 @@ O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, po
 | <img src="docs/screenshots/04-raw-lentes.png" alt="RAW e lentes" /> | <img src="docs/screenshots/05-vinhetas.png" alt="Vinhetas" /> |
 | **Correções (retoque de retrato)** | **Filtros** |
 | <img src="docs/screenshots/06-correcoes.png" alt="Correções" /> | <img src="docs/screenshots/07-filtros.png" alt="Filtros" /> |
-| **Camadas** | **Colagens e revistas** |
+| **Camadas (camada ativa em destaque)** | **Colagens e revistas** |
 | <img src="docs/screenshots/08-camadas.png" alt="Camadas" /> | <img src="docs/screenshots/09-colagem.png" alt="Colagem" /> |
 | **Impressão** | **Configurações e atualizações** |
 | <img src="docs/screenshots/10-impressao.png" alt="Impressão" /> | <img src="docs/screenshots/11-configuracoes.png" alt="Configurações" /> |
 | **Sobre e licenças** | **Tema claro (inglês)** |
 | <img src="docs/screenshots/12-sobre.png" alt="Sobre" /> | <img src="docs/screenshots/13-tema-claro-en.png" alt="Tema claro" /> |
+| **Atalhos personalizáveis** | **IA grátis: passo a passo** |
+| <img src="docs/screenshots/14-atalhos.png" alt="Atalhos personalizáveis" /> | <img src="docs/screenshots/15-ia-gratis.png" alt="Chaves de IA grátis" /> |
 
 ### Android
 
@@ -173,6 +194,8 @@ O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, po
 <sub>As telas usam imagens sintéticas e amostras RAW de domínio público (CC0, raw.pixls.us).</sub>
 
 ## ⌨️ Atalhos
+
+No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalhos de teclado podem ser trocados em **Atalhos** (F1): clique no atalho, pressione a nova combinação e pronto; **↺** volta ao padrão.
 
 | Tecla | Ação |
 | --- | --- |
@@ -194,7 +217,10 @@ O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, po
 | [ / ] · Shift+[ / Shift+] | Tamanho do pincel · dureza do pincel |
 | Ctrl+A · Esc | Marcar todas / limpar marcação (galeria) |
 | 0–5 · P · X · U · 6–9 | Estrelas · escolhida · rejeitada · sem bandeira · rótulos de cor (galeria) |
-| Alt + rolagem | Zoom da foto dentro do quadro (colagem) |
+| Alt + rolagem | Ampliar e reduzir no cursor (na colagem, a foto dentro do quadro) |
+| Ctrl + rolagem · Shift + rolagem | Mover a tela para os lados |
+| Rolagem | Mover a tela para cima e para baixo (touchpad: qualquer lado) |
+| Arrastar fora da imagem | Mover a tela (o cursor vira uma mão) |
 | C | Cortar |
 | V H P M L A R E T N B X S I | Ferramentas de desenho |
 | Del | Mover para a lixeira (visualizador) ou excluir objeto (editor) |
@@ -204,6 +230,7 @@ O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, po
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **1.3.2** (12/12/2026) | 💻 Desktop · 📱 Android | Correções com IA sem o erro `GFP-APP-4350`; a camada ativa vira o alvo das edições e da IA; navegação com Alt, Ctrl e Shift + rolagem e mão para arrastar; atalhos personalizáveis com volta ao padrão; guia de chaves de IA grátis. |
 | **1.3.1** (12/12/2026) | 💻 Desktop · 📱 Android | Botões dos avisos voltam a responder ao clique e ao toque; atualização pelo app no Android 15+ concluída do início ao fim. |
 | **1.3.0** (12/12/2026) | 💻 Desktop · 📱 Android | RAW, correções de lente, retoque de retrato, camadas, vinhetas, pincéis com pontas, mensagens de erro claras, atualização direta no app e instaladores para todos os sistemas, inclusive Android. |
 | **1.2.0** (12/12/2026) | 💻 Desktop | IA só na nuvem, catálogos, colagens novas, QR Code e WhatsApp. |
@@ -228,7 +255,7 @@ npm start
 | `npm run dist:linux` | Gera `.deb`, `.rpm`, `.pkg.tar.zst` e AppImage |
 | `npm run dist:win` | Gera o instalador do Windows |
 | `npm run dist:mac` | Gera o `.dmg` do macOS |
-| `npm run pack:omarchy` | Gera o instalador de dois cliques do Omarchy (`.run` e `.tar.gz`) |
+| `npm run pack:instalador` | Gera o instalador de dois cliques por usuário (`.run` e `.tar.gz`) |
 | `npm run android` | Gera um APK de teste do Android em `dist/` (precisa do Android SDK; o APK oficial é assinado pelo GitHub Actions) |
 | `npm run icons` | Recria os ícones a partir de `src/assets/icon.svg` |
 
@@ -248,7 +275,7 @@ src/js/android.js     ponte da mesma interface com o app Android
 src/vendor/libraw     LibRaw em WebAssembly (arquivos RAW)
 src/data/lensfun.json perfis de câmeras e lentes
 android/              app Android nativo (Java, sem Gradle) e script de build
-packaging/            instalador do Omarchy e geração de ícones
+packaging/            instalador por usuário e geração de ícones
 tests/                testes automatizados
 ```
 
@@ -305,11 +332,12 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 - **Lens corrections:** **1,062 cameras and 1,579 lens profiles**, automatic detection from EXIF, distortion, lens vignetting, chromatic aberration and fringe removal; imports `.xml` and `.lcp` profiles.
 - **Simple and Develop modes:** histogram, white balance, tone curve, color mixer, color grading, texture, clarity, dehaze, sharpening, noise reduction, local adjustments and masks.
 - **Retouch:** skin smoothing, blemishes, skin tone, eyes, eye color, teeth, lips, face and nose reshaping, body and hair color.
-- **Layers** with 16 blend modes and layer styles · **configurable vignettes** · **85 filters** · brushes with 13 tips.
+- **Layers** with 16 blend modes and layer styles; the **active layer** receives adjustments, filters, retouching, removal and AI · **configurable vignettes** · **85 filters** · brushes with 13 tips.
 - **Remove and replace:** background, people and objects (AI), magic eraser, sky replacement, red eye, content-aware fill and color swap.
 - **Collages and comic pages**, stickers and animated WhatsApp stickers, QR codes, printing and export to PNG, JPG, WebP, AVIF, TIFF, SVG and PDF.
-- **Multi-model AI** (Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg, Photoroom) and an **Assistant** that edits from plain-language requests. AI is optional and runs in the cloud with your own key.
-- Omarchy and 13 more themes (light and dark), Portuguese/English/Spanish, responsive from phone to ultrawide.
+- **Multi-model AI** (Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg, Photoroom) and an **Assistant** that edits from plain-language requests. AI is optional and runs in the cloud with your own key. **Free keys:** Google Gemini ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)), Groq ([console.groq.com/keys](https://console.groq.com/keys)), OpenRouter free models, or Ollama running locally with no key; the app shows the steps in *AI & models*.
+- Navigation like professional editors (Alt + wheel zooms, Ctrl/Shift + wheel pans sideways, drag outside the image to move; Option, Cmd and pinch on a Mac) and **customizable shortcuts** recorded live, with reset to defaults.
+- A System theme that follows the desktop colors, plus 13 more themes (light and dark), Portuguese/English/Spanish, responsive from phone to ultrawide.
 - **Direct updates:** the app downloads the new release, checks its SHA-256 and applies it without uninstalling.
 
 **Install:** download your file from the [latest release](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest) and double-click it (see the table above). Android: [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk).
@@ -323,11 +351,12 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 - **Correcciones de lente:** **1.062 cámaras y 1.579 perfiles de lente**, detección automática por EXIF, distorsión, viñeteo de la lente, aberración cromática y franjas; importa perfiles `.xml` y `.lcp`.
 - **Modos Simple y Revelado:** histograma, balance de blancos, curva de tonos, mezclador de color, gradación, textura, claridad, eliminar neblina, nitidez, reducción de ruido, ajustes locales y máscaras.
 - **Retoque:** piel, imperfecciones, tono de piel, ojos, color de ojos, dientes, labios, rostro, nariz, cuerpo y color del cabello.
-- **Capas** con 16 modos de fusión y estilos · **viñetas configurables** · **85 filtros** · pinceles con 13 puntas.
+- **Capas** con 16 modos de fusión y estilos; la **capa activa** recibe ajustes, filtros, retoques, eliminación e IA · **viñetas configurables** · **85 filtros** · pinceles con 13 puntas.
 - **Quitar y reemplazar:** fondo, personas y objetos (IA), borrador mágico, cambiar el cielo, ojos rojos, relleno según el contenido y cambio de color.
 - **Collages y páginas de cómic**, stickers y stickers animados de WhatsApp, códigos QR, impresión y exportación a PNG, JPG, WebP, AVIF, TIFF, SVG y PDF.
-- **IA multimodelo** y un **Asistente** que edita con pedidos en lenguaje natural. La IA es opcional y funciona en la nube con tu propia clave.
-- Omarchy y 13 temas más (claro y oscuro), portugués/inglés/español, adaptable del teléfono al monitor ultraancho.
+- **IA multimodelo** y un **Asistente** que edita con pedidos en lenguaje natural. La IA es opcional y funciona en la nube con tu propia clave. **Claves gratis:** Google Gemini ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)), Groq ([console.groq.com/keys](https://console.groq.com/keys)), los modelos gratis de OpenRouter u Ollama en tu computadora, sin clave; la app muestra el paso a paso en *IA y modelos*.
+- Navegación como en los editores profesionales (Alt + rueda amplía, Ctrl/Shift + rueda mueve a los lados, arrastrar fuera de la imagen mueve la vista; Option, Cmd y pellizco en Mac) y **atajos personalizables** grabados en vivo, con vuelta al predeterminado.
+- Un tema Sistema que sigue los colores del escritorio y 13 temas más (claro y oscuro), portugués/inglés/español, adaptable del teléfono al monitor ultraancho.
 - **Actualizaciones directas:** la app descarga la nueva versión, verifica su SHA-256 y la aplica sin desinstalar.
 
 **Instalación:** descarga tu archivo en la [última versión](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest) y haz doble clic (ver la tabla de arriba). Android: [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk).
