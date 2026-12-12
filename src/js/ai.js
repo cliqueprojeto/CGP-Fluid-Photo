@@ -89,11 +89,20 @@ export function rankModels(pid, models, pref = 'quality') {
 }
 
 // Máscaras de segmentação: só a família 2.5 do Gemini as devolve (a 3 não).
+// Modelos do Gemini que traçam contornos (segmentação). A família 2.5 deixou de
+// devolver máscaras; da 3 em diante o contorno vem como caminho vetorial. Os
+// "pro" seguem melhor a silhueta, os "flash" ficam de reserva.
+const SEG_SKIP = /(tts|audio|image|live|embed|lite|omni|nano|banana|customtools|robotics|computer|thinking-exp)/i;
 export function segModels(ids) {
-  const order = [/^gemini-2\.5-flash$/, /^gemini-2\.5-flash-latest$/, /^gemini-2\.5-flash(?!-lite|-image|-preview-tts)/, /^gemini-2\.5-pro$/, /^gemini-2\.5-pro/];
-  const out = [];
-  for (const re of order) for (const id of ids) if (re.test(id) && !out.includes(id)) out.push(id);
-  return out;
+  const major = (id) => Number((id.match(/^gemini-(\d+)/) || [])[1] || 0);
+  const tier = (id) => (/-pro/.test(id) ? 2 : /-flash/.test(id) ? 1 : 0);
+  return [...new Set(ids)].filter((id) => major(id) >= 3 && tier(id) && !SEG_SKIP.test(id)).sort((a, b) => tier(b) - tier(a) || version(b) - version(a));
+}
+// Detecção só de caixas: rápida, qualquer modelo com visão serve.
+export function boxModels(ids) {
+  const fast = ['gemini-2.5-flash', 'gemini-flash-latest'];
+  const out = fast.filter((id) => ids.includes(id));
+  return out.concat(ids.filter((id) => /^gemini-\d/.test(id) && /-flash/.test(id) && !SEG_SKIP.test(id) && !out.includes(id)).sort((a, b) => version(b) - version(a)));
 }
 
 export function editModels(pid, models) {
@@ -239,7 +248,7 @@ function geminiSchema(s) {
   return out;
 }
 
-async function chatGemini({ model, system, messages, tools, maxTokens, temperature, raw }) {
+async function chatGemini({ model, system, messages, tools = [], maxTokens = 2048, temperature, raw, timeout = 240000 }) {
   const contents = [];
   const push = (role, parts) => {
     const last = contents[contents.length - 1];
@@ -255,7 +264,7 @@ async function chatGemini({ model, system, messages, tools, maxTokens, temperatu
   if (temperature !== undefined) body.generationConfig.temperature = temperature;
   if (tools.length) body.tools = [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) }];
   if (raw) Object.assign(body.generationConfig, raw);
-  const r = await req({ provider: 'gemini', path: `/models/${model}:generateContent`, body, timeout: 240000 });
+  const r = await req({ provider: 'gemini', path: `/models/${model}:generateContent`, body, timeout });
   if (!r.ok) throw new Error(errText(r));
   const parts = r.json.candidates?.[0]?.content?.parts || [];
   if (!parts.length && r.json.promptFeedback?.blockReason) throw new Error(`blocked: ${r.json.promptFeedback.blockReason}`);
@@ -278,21 +287,81 @@ export function extractJSON(text) {
   try { return JSON.parse(t.slice(start, end + 1)); } catch { return null; }
 }
 
-// ---------- detecção (caixas, e máscaras quando o Gemini as fornece) ----------
-export async function detect({ provider, model, image, query, masks = false }) {
+// ---------- detecção (caixas) ----------
+const lang = () => (typeof navigator !== 'undefined' && navigator.language) || 'en';
+const toBox = (b) => { const [y0, x0, y1, x1] = b.map(Number); return { x: Math.min(x0, x1) / 1000, y: Math.min(y0, y1) / 1000, w: Math.abs(x1 - x0) / 1000, h: Math.abs(y1 - y0) / 1000 }; };
+export async function detect({ provider, model, image, query }) {
   const what = query ? `every instance of: ${query}` : 'all distinct, prominent objects, people and elements';
-  const prompt = masks && provider === 'gemini'
-    ? `Give the segmentation masks for ${what}. Output a JSON list where each entry contains the 2D bounding box in the key "box_2d" ([ymin, xmin, ymax, xmax] normalized to 0-1000), the segmentation mask in key "mask", and the text label in the key "label". Use descriptive labels in ${navigator.language || 'en'}. Limit to 25 items.`
-    : `Detect ${what} in the image. Output ONLY a JSON array (max 25 items) of objects with keys "label" (short, in the user's language: ${navigator.language || 'en'}) and "box_2d" as [ymin, xmin, ymax, xmax] with integer coordinates normalized to 0-1000. No other text.`;
-  const seg = masks && provider === 'gemini';
+  const prompt = `Detect ${what} in the image. Output ONLY a JSON array (max 25 items) of objects with keys "label" (short, in the user's language: ${lang()}) and "box_2d" as [ymin, xmin, ymax, xmax] with integer coordinates normalized to 0-1000. No other text.`;
+  const system = 'You are a precise visual detector. Coordinates must tightly enclose each object.';
   const res = provider === 'gemini'
-    ? await chatGemini({ model, system: 'You are a precise visual detector. Coordinates must tightly enclose each object.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], tools: [], maxTokens: 8192, temperature: seg ? 0.5 : 0.1, raw: seg && /2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : undefined })
-    : await chat({ provider, model, system: 'You are a precise visual detector. Coordinates must tightly enclose each object.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 8192, temperature: 0.1 });
+    ? await chatGemini({ model, system, messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 8192, temperature: 0.1, raw: /2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : undefined })
+    : await chat({ provider, model, system, messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 8192, temperature: 0.1 });
+  const arr = extractJSON(res.text);
+  if (!Array.isArray(arr)) throw new Error('no-json');
+  return arr.filter((d) => Array.isArray(d.box_2d || d.box) && (d.box_2d || d.box).length === 4).map((d) => ({ label: String(d.label || '?'), box: toBox(d.box_2d || d.box) }));
+}
+
+// ---------- segmentação (contornos) ----------
+// O Gemini traça o contorno como caminho SVG em coordenadas 0..1000 da imagem
+// enviada. Pode vir também como polígono (lista de números) ou PNG (modelos antigos).
+export function parseShape(mask, box) {
+  if (!mask) return null;
+  if (typeof mask === 'string') {
+    const m = mask.trim();
+    if (/^data:image\//.test(m) || /^iVBOR/.test(m)) return { kind: 'png', url: m.startsWith('data:') ? m : `data:image/png;base64,${m}` };
+    if (/^[Mm]/.test(m)) return { kind: 'path', d: fixAxes(m, box) };
+    return null;
+  }
+  if (Array.isArray(mask)) {
+    let pts = [];
+    if (mask.every((v) => typeof v === 'number')) for (let i = 0; i + 1 < mask.length; i += 2) pts.push([mask[i], mask[i + 1]]);
+    else if (mask.every((v) => Array.isArray(v) && v.length >= 2)) pts = mask.map((v) => [Number(v[0]), Number(v[1])]);
+    else if (mask.every((v) => v && typeof v === 'object' && 'x' in v && 'y' in v)) return mask.length < 3 ? null : { kind: 'poly', pts: mask.map((v) => [Number(v.x), Number(v.y)]) };
+    if (pts.length < 3) return null;
+    // Sem rótulo de eixo: a ordem que bate com a caixa é a certa.
+    if (box && axisScore(pts.map(([a, b]) => [b, a]), box) > axisScore(pts, box) + 0.15) pts = pts.map(([a, b]) => [b, a]);
+    return { kind: 'poly', pts };
+  }
+  return null;
+}
+// IoU entre a caixa do contorno (pontos x,y) e a caixa informada (0..1).
+function axisScore(pts, box) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const bx0 = box.x * 1000, by0 = box.y * 1000, bx1 = (box.x + box.w) * 1000, by1 = (box.y + box.h) * 1000;
+  const iw = Math.max(0, Math.min(x1, bx1) - Math.max(x0, bx0)), ih = Math.max(0, Math.min(y1, by1) - Math.max(y0, by0));
+  const inter = iw * ih, uni = (x1 - x0) * (y1 - y0) + (bx1 - bx0) * (by1 - by0) - inter;
+  return uni > 0 ? inter / uni : 0;
+}
+// Caminhos absolutos com coordenadas trocadas (y x) são corrigidos pela caixa.
+function fixAxes(d, box) {
+  // Comandos relativos, H, V e arcos não alternam x/y: ficam como vieram.
+  if (!box || /[a-yHVA]/.test(d.replace(/e[-+]?\d/g, ''))) return d;
+  const nums = (d.match(/-?\d*\.?\d+(?:e[-+]?\d+)?/g) || []).map(Number);
+  if (nums.length < 6 || nums.length % 2) return d;
+  const pts = [];
+  for (let i = 0; i < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+  if (axisScore(pts.map(([a, b]) => [b, a]), box) <= axisScore(pts, box) + 0.15) return d;
+  let k = 0;
+  const sw = [];
+  for (const [a, b] of pts) sw.push(b, a);
+  return d.replace(/-?\d*\.?\d+(?:e[-+]?\d+)?/g, () => String(sw[k++]));
+}
+
+export async function segment({ model, image, query, point, single = false, maxItems = 12 }) {
+  const target = point
+    ? `the single object located at the point [${Math.round(point.y * 1000)}, ${Math.round(point.x * 1000)}] ([y, x] normalized 0-1000). Return exactly one item: the whole object that contains this point`
+    : single ? `the main object in the center of this image (${query || 'the object'}). Return exactly one item`
+      : query ? `every instance of: ${query}` : 'the main foreground subject(s)';
+  const prompt = `Segment ${target}. Output ONLY a JSON array (max ${maxItems} items). Each item: "label" (short, in ${lang()}), "box_2d" [ymin, xmin, ymax, xmax] normalized 0-1000, and "mask": an SVG path string (absolute M/L/C/Q/Z commands) tracing the exact outline of the object, coordinates "x y" normalized 0-1000 over the full image, following the silhouette closely (hair, hands, feet, thin parts).`;
+  // Um contorno demora segundos; travado além de um minuto, vale tentar outro modelo.
+  const res = await chatGemini({ model, system: 'You are a precise image segmentation engine. Outlines must follow object edges tightly.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 16384, temperature: 0.4, timeout: 50000 });
   const arr = extractJSON(res.text);
   if (!Array.isArray(arr)) throw new Error('no-json');
   return arr.filter((d) => Array.isArray(d.box_2d || d.box) && (d.box_2d || d.box).length === 4).map((d) => {
-    const [y0, x0, y1, x1] = (d.box_2d || d.box).map(Number);
-    return { label: String(d.label || '?'), box: { x: Math.min(x0, x1) / 1000, y: Math.min(y0, y1) / 1000, w: Math.abs(x1 - x0) / 1000, h: Math.abs(y1 - y0) / 1000 }, mask: typeof d.mask === 'string' ? d.mask : null };
+    const box = toBox(d.box_2d || d.box);
+    return { label: String(d.label || '?'), box, shape: parseShape(d.mask ?? d.path ?? d.polygon, box) };
   });
 }
 

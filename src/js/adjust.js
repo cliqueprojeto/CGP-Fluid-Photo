@@ -255,6 +255,8 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
 
       if (D) {
         px[0] = r; px[1] = g; px[2] = b;
+        // Máscaras por cor e luminância olham a foto original, não a ajustada.
+        D.or = src[i] / 255; D.og = src[i + 1] / 255; D.ob = src[i + 2] / 255;
         devPixel(D, px, x, y, blurLarge ? blurLarge[pi] : 0, 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2], curveLUT, curveAt);
         r = px[0]; g = px[1]; b = px[2];
       }

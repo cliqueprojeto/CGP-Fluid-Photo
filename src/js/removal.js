@@ -54,6 +54,123 @@ export function growMask(mask, w, h, r) {
   return r > 0 ? b.map((v) => (v > 8 ? 255 : 0)) : b.map((v) => (v > 247 ? 255 : 0));
 }
 
+// Contorno aproximado (da nuvem) ajustado pelas cores: aprende as cores de
+// dentro (área certamente do objeto) e de fora (anel em volta) e reclassifica
+// a faixa da borda, onde o contorno pode ter errado por dezenas de pixels.
+// O resultado ainda passa pelo filtro guiado para a borda fina.
+export function colorBandRefine(img, mask, band) {
+  const { width: w, height: h, data } = img;
+  const N = w * h;
+  const bin = new Uint16Array(N);
+  for (let p = 0; p < N; p++) bin[p] = ((data[p * 4] >> 4) << 8) | ((data[p * 4 + 1] >> 4) << 4) | (data[p * 4 + 2] >> 4);
+  const inner = growMask(mask, w, h, -band);
+  const outer = growMask(mask, w, h, band);
+  const far = growMask(mask, w, h, band * 3);
+  const hf = new Float32Array(4096), hb = new Float32Array(4096);
+  let nf = 0, nb = 0;
+  for (let p = 0; p < N; p++) {
+    if (inner[p]) { hf[bin[p]]++; nf++; } else if (far[p] && !outer[p]) { hb[bin[p]]++; nb++; }
+  }
+  if (nf < 50 || nb < 50) return mask.slice();
+  // Suaviza os histogramas entre caixas vizinhas: cores parecidas contam.
+  const smooth = (hst) => {
+    const o = new Float32Array(4096);
+    for (let i = 0; i < 4096; i++) {
+      const r = i >> 8, g = (i >> 4) & 15, b = i & 15;
+      let s = hst[i] * 2;
+      if (r > 0) s += hst[i - 256] * 0.5; if (r < 15) s += hst[i + 256] * 0.5;
+      if (g > 0) s += hst[i - 16] * 0.5; if (g < 15) s += hst[i + 16] * 0.5;
+      if (b > 0) s += hst[i - 1] * 0.5; if (b < 15) s += hst[i + 1] * 0.5;
+      o[i] = s;
+    }
+    return o;
+  };
+  const sf = smooth(hf), sb = smooth(hb);
+  const out = new Uint8Array(N);
+  for (let p = 0; p < N; p++) {
+    if (inner[p]) { out[p] = 255; continue; }
+    if (!outer[p]) continue;
+    const pf = (sf[bin[p]] + 0.5) / nf, pb = (sb[bin[p]] + 0.5) / nb;
+    const prob = pf / (pf + pb);
+    // Só muda o que a cor decide com folga: cor ambígua (cabelo castanho na
+    // frente de tijolo) fica como o contorno da nuvem disse.
+    out[p] = prob > 0.82 ? 255 : prob < 0.18 ? 0 : mask[p] > 127 ? 255 : 0;
+  }
+  // Duas passadas de maioria 5×5 tiram pontinhos soltos na faixa.
+  let cur = out;
+  for (let it = 0; it < 2; it++) {
+    const bl = blurMask(cur, w, h, 2);
+    const nx = cur.slice();
+    for (let p = 0; p < N; p++) if (outer[p] && !inner[p]) nx[p] = bl[p] > 127 ? 255 : 0;
+    cur = nx;
+  }
+  return cur;
+}
+
+// Céu dentro da caixa que a nuvem achou: cresce a partir do alto da caixa
+// por cores contínuas e lisas (o degradê do céu passa, o prédio não) e soma
+// os pedaços de céu vistos entre galhos, pela cor.
+export function skyInBox(img, box) {
+  const { width: w, height: h, data } = img;
+  const x0 = Math.max(0, Math.floor(box.x)), y0 = Math.max(0, Math.floor(box.y));
+  const x1 = Math.min(w, Math.ceil(box.x + box.w)), y1 = Math.min(h, Math.ceil(box.y + box.h));
+  const out = new Uint8Array(w * h);
+  if (x1 - x0 < 4 || y1 - y0 < 4) return out;
+  const lum = (p) => 0.299 * data[p * 4] + 0.587 * data[p * 4 + 1] + 0.114 * data[p * 4 + 2];
+  // Textura local (gradiente médio 3×3): céu é liso.
+  const tex = (p) => {
+    const x = p % w, y = (p / w) | 0;
+    if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) return 0;
+    return (Math.abs(lum(p - 1) - lum(p + 1)) + Math.abs(lum(p - w) - lum(p + w)) + Math.abs(lum(p - w - 1) - lum(p + w + 1)) + Math.abs(lum(p - w + 1) - lum(p + w - 1))) / 4;
+  };
+  // Semente: pixels lisos e claros da faixa do alto da caixa.
+  const top = y0 + Math.max(2, Math.round((y1 - y0) * 0.12));
+  let seeds = [];
+  for (let y = y0; y < top; y++) for (let x = x0; x < x1; x++) { const p = y * w + x; if (tex(p) < 6) seeds.push(p); }
+  if (seeds.length < 16) return out;
+  seeds.sort((a, b) => lum(b) - lum(a));
+  seeds = seeds.slice(0, Math.max(16, Math.round(seeds.length * 0.6)));
+  const med = (k) => { const v = seeds.map((p) => data[p * 4 + k]).sort((a, b) => a - b); return v[v.length >> 1]; };
+  const mr = med(0), mg = med(1), mb = med(2);
+  const d2 = (p, r, g, b) => (data[p * 4] - r) ** 2 + (data[p * 4 + 1] - g) ** 2 + (data[p * 4 + 2] - b) ** 2;
+  const dev = seeds.map((p) => Math.sqrt(d2(p, mr, mg, mb) / 3)).sort((a, b) => a - b);
+  const mad = dev[Math.floor(dev.length * 0.75)];
+  const far = Math.max(14, mad * 3) ** 2 * 3;
+  const near = Math.max(9, mad * 1.5) ** 2 * 3;
+  const step = 7 ** 2 * 3;
+  const ml = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+  // O céu clareia para o horizonte: mais claro com o mesmo tom ainda é céu.
+  const skyish = (q) => {
+    const dc = d2(q, mr, mg, mb);
+    if (dc <= far) return true;
+    if (lum(q) < ml - 4) return false;
+    const r = data[q * 4], g = data[q * 4 + 1], b = data[q * 4 + 2];
+    return Math.abs((r - g) - (mr - mg)) < 10 && Math.abs((b - g) - (mb - mg)) < 12 && dc <= far * 6;
+  };
+  const stack = [];
+  for (const p of seeds) if (!out[p]) { out[p] = 255; stack.push(p); }
+  while (stack.length) {
+    const p = stack.pop();
+    const x = p % w, y = (p / w) | 0;
+    const r = data[p * 4], g = data[p * 4 + 1], b = data[p * 4 + 2];
+    for (const q of [x > x0 ? p - 1 : -1, x < x1 - 1 ? p + 1 : -1, y > y0 ? p - w : -1, y < y1 - 1 ? p + w : -1]) {
+      if (q < 0 || out[q]) continue;
+      if (d2(q, r, g, b) > step || !skyish(q) || tex(q) > 10) continue;
+      out[q] = 255; stack.push(q);
+    }
+  }
+  // Céu solto entre galhos: muito perto da cor do céu, liso e com céu por perto.
+  const grown = out.slice();
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const p = y * w + x;
+    if (out[p] || d2(p, mr, mg, mb) > near || tex(p) > 8) continue;
+    let nb = 0;
+    for (let dy = -6; dy <= 6 && !nb; dy += 3) for (let dx = -6; dx <= 6; dx += 3) { const q = p + dy * w + dx; if (q >= 0 && q < w * h && grown[q]) { nb = 1; break; } }
+    if (nb) out[p] = 255;
+  }
+  return out;
+}
+
 export function invertMask(mask) { return mask.map((v) => 255 - v); }
 
 export function unionMask(a, b) { const o = a.slice(); for (let i = 0; i < o.length; i++) o[i] = Math.max(a[i], b[i]); return o; }

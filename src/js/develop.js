@@ -10,7 +10,12 @@
 //   grade: { shadows, mids, highs, global: { h, s, l }, blend, balance }
 //   texture, dehaze, sharpRadius, sharpDetail, sharpMask, nrLum, nrColor,
 //   vigMid, vigRound, vigFeather, vigHigh, grainSize, grainRough
-//   masks: [{ id, kind: 'linear'|'radial'|'brush', on, invert, amount, adj: {…}, … }]
+//   masks: [{ id, name, on, amount, adj: {…}, parts: [part…] }]
+//   part:  { id, kind, mode: 'add'|'subtract'|'intersect', invert, on, … }
+//          kind 'linear' (x0,y0,x1,y1), 'radial' (cx,cy,rx,ry,rot,feather),
+//          'brush' (strokes), 'luminance' (lo,hi,feather), 'color' (color,tol,feather),
+//          'ai' (ai: subject|sky|background|object|describe|people, query, raster)
+//   Máscaras antigas (sem parts) valem como uma parte só.
 // }
 
 export const BANDS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'];
@@ -127,8 +132,12 @@ function brushMask(m, w, h) {
     x.strokeStyle = `rgba(255,255,255,${s.flow ?? 1})`;
     x.lineWidth = r * 2 * (1 - feather * 0.35);
     x.beginPath();
-    s.points.forEach(([px, py], i) => (i ? x.lineTo(px * w, py * h) : x.moveTo(px * w, py * h)));
-    if (s.points.length === 1) x.lineTo(s.points[0][0] * w + 0.01, s.points[0][1] * h);
+    // Curvas pelos pontos médios: o traço segue a mão sem quinas.
+    const P = s.points;
+    x.moveTo(P[0][0] * w, P[0][1] * h);
+    for (let i = 1; i < P.length - 1; i++) x.quadraticCurveTo(P[i][0] * w, P[i][1] * h, ((P[i][0] + P[i + 1][0]) / 2) * w, ((P[i][1] + P[i + 1][1]) / 2) * h);
+    if (P.length > 1) x.lineTo(P[P.length - 1][0] * w, P[P.length - 1][1] * h);
+    else x.lineTo(P[0][0] * w + 0.01, P[0][1] * h);
     x.stroke();
   }
   const d = x.getImageData(0, 0, w, h).data;
@@ -139,37 +148,80 @@ function brushMask(m, w, h) {
   return out;
 }
 
-// Peso da máscara (0–1) num pixel, em coordenadas da imagem.
-function maskFn(m, w, h) {
-  const inv = !!m.invert;
+// Peso de uma parte (0–1) num pixel: coordenadas da imagem e a cor (0–1).
+function partFn(m, w, h) {
+  let f = () => 0;
   if (m.kind === 'linear') {
     const x0 = m.x0 * w, y0 = m.y0 * h, x1 = m.x1 * w, y1 = m.y1 * h;
     const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
-    return (x, y) => { const t = smooth(1 - ((x - x0) * dx + (y - y0) * dy) / L2); return inv ? 1 - t : t; };
-  }
-  if (m.kind === 'radial') {
+    f = (x, y) => smooth(1 - ((x - x0) * dx + (y - y0) * dy) / L2);
+  } else if (m.kind === 'radial') {
     const cx = m.cx * w, cy = m.cy * h, rx = Math.max(1, m.rx * w), ry = Math.max(1, m.ry * h);
     const c = Math.cos(-(m.rot || 0)), s = Math.sin(-(m.rot || 0));
     const fe = clamp01((m.feather ?? 50) / 100);
-    return (x, y) => {
+    f = (x, y) => {
       const lx = (x - cx) * c - (y - cy) * s, ly = (x - cx) * s + (y - cy) * c;
       const d = Math.sqrt((lx / rx) ** 2 + (ly / ry) ** 2);
-      const t = d <= 1 - fe ? 1 : d >= 1 ? 0 : smooth((1 - d) / Math.max(1e-3, fe));
-      return inv ? 1 - t : t;
+      return d <= 1 - fe ? 1 : d >= 1 ? 0 : smooth((1 - d) / Math.max(1e-3, fe));
+    };
+  } else if (m.kind === 'brush') {
+    const a = brushMask(m, w, h);
+    f = (x, y) => a[(y | 0) * w + (x | 0)];
+  } else if (m.kind === 'ai') {
+    // Contorno da IA guardado em resolução reduzida; amostra proporcional.
+    const R = m.raster;
+    if (R?.data?.length === R.w * R.h) {
+      const sx = R.w / w, sy = R.h / h, D = R.data;
+      f = (x, y) => D[Math.min(R.h - 1, (y * sy) | 0) * R.w + Math.min(R.w - 1, (x * sx) | 0)] / 255;
+    }
+  } else if (m.kind === 'luminance') {
+    const lo = (m.lo ?? 50) / 100, hi = (m.hi ?? 100) / 100, fe = Math.max(0.004, ((m.feather ?? 30) / 100) * 0.5);
+    f = (x, y, r, g, b) => {
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      return l < lo ? smooth(1 - (lo - l) / fe) : l > hi ? smooth(1 - (l - hi) / fe) : 1;
+    };
+  } else if (m.kind === 'color' && m.color) {
+    // Distância em luma/croma (YCbCr): a cor escolhida e as parecidas.
+    const [cr, cg, cb] = m.color;
+    const ty = 0.299 * cr + 0.587 * cg + 0.114 * cb, tu = cb - ty, tv = cr - ty;
+    const tol = 0.03 + ((m.tol ?? 30) / 100) * 0.35, fe = Math.max(0.01, ((m.feather ?? 40) / 100) * 0.3);
+    f = (x, y, r, g, b) => {
+      const yy = 0.299 * r + 0.587 * g + 0.114 * b;
+      const d = Math.hypot(b - yy - tu, r - yy - tv) + Math.abs(yy - ty) * 0.35;
+      return d <= tol ? 1 : d >= tol + fe ? 0 : smooth(1 - (d - tol) / fe);
     };
   }
-  if (m.kind === 'brush') {
-    const a = brushMask(m, w, h);
-    return (x, y) => { const t = a[(y | 0) * w + (x | 0)]; return inv ? 1 - t : t; };
-  }
-  return () => 0;
+  return m.invert ? (x, y, r, g, b) => 1 - f(x, y, r, g, b) : f;
 }
 
-// Pesos de uma máscara numa grade w×h (para a sobreposição vermelha no palco).
-export function maskWeights(m, w, h) {
+// Peso da máscara: as partes se somam, subtraem ou cruzam, na ordem.
+function maskFn(m, w, h) {
+  if (!m.parts) return partFn(m, w, h);
+  const fns = m.parts.filter((p) => p.on !== false).map((p) => [p.mode || 'add', partFn(p, w, h)]);
+  if (!fns.length) return () => 0;
+  if (fns.length === 1) return fns[0][1];
+  return (x, y, r, g, b) => {
+    let v = fns[0][1](x, y, r, g, b);
+    for (let i = 1; i < fns.length; i++) {
+      const [mode, f] = fns[i];
+      const q = f(x, y, r, g, b);
+      if (mode === 'subtract') v *= 1 - q; else if (mode === 'intersect') v *= q; else if (q > v) v = q;
+    }
+    return v;
+  };
+}
+// Usa cor? Então a sobreposição precisa dos pixels da foto.
+export const maskNeedsColor = (m) => (m.parts || [m]).some((p) => p.kind === 'luminance' || p.kind === 'color');
+
+// Pesos de uma máscara numa grade w×h (para a sobreposição no palco). rgba: os
+// pixels da foto na mesma grade, para as partes por cor e luminância.
+export function maskWeights(m, w, h, rgba) {
   const fn = maskFn(m, w, h);
   const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[y * w + x] = fn(x, y);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    out[i] = rgba ? fn(x, y, rgba[i * 4] / 255, rgba[i * 4 + 1] / 255, rgba[i * 4 + 2] / 255) : fn(x, y, 0.5, 0.5, 0.5);
+  }
   return out;
 }
 
@@ -204,8 +256,9 @@ export function prepareDev(dev, w, h) {
 export function devPixel(D, rgb, x, y, blurLarge, l0, curveLUT, curveAt) {
   let [r, g, b] = rgb;
   if (D.masks) {
+    const r0 = D.or ?? r, g0 = D.og ?? g, b0 = D.ob ?? b;
     for (const m of D.masks) {
-      const wgt = m.fn(x, y) * m.amt;
+      const wgt = m.fn(x, y, r0, g0, b0) * m.amt;
       if (wgt < 0.002) continue;
       const a = m.a;
       if (a.exposure) { const k = 2 ** (a.exposure * 2 * wgt); r *= k; g *= k; b *= k; }

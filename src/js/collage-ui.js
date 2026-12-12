@@ -6,14 +6,15 @@ import { t, tn } from './i18n.js';
 import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, modal, confirmDialog, choiceDialog } from './ui.js';
 import { Doc, decodeBytes, makeCanvas, ctx2d, scaledCanvas, canvasData, dataToCanvas } from './doc.js';
 import { applyAdjustments, ADJUST_DEFAULTS, FILTERS, FILTER_CATS } from './adjust.js';
-import { PAGE_SIZES, FAMILIES, DESIGNS, BG_TYPES, newSpec, makeLayout, familiesFor, computeCells, renderCollage, layoutThumb, pointInPoly } from './collage.js';
+import { PAGE_SIZES, FAMILIES, DESIGNS, BG_TYPES, newSpec, makeLayout, familiesFor, computeCells, renderCollage, layoutThumb, pointInPoly, photoScale } from './collage.js';
 import { requestRender, fit, toScreen } from './stage.js';
 import { encode, canvasBytes } from './export.js';
 import { transformObject } from './objects.js';
+import { meta as libMeta } from './library.js';
 
 const P = window.prisma;
 const ctx = { openDoc: null };
-const MAX_PHOTOS = 20;
+const MAX_PHOTOS = 60;
 
 // ---------- fotos (em memória, reduzidas) ----------
 const PHOTO_MAX = 2200;
@@ -320,7 +321,7 @@ const designThumbs = new Map();
 function designThumb(ds, layout) {
   const key = `${ds.id}|${layout.family}|${layout.n}|${layout.variant}`;
   if (designThumbs.has(key)) return designThumbs.get(key);
-  const spec = { page: { w: 120, h: 150 }, layout: ds.family && ds.family !== layout.family ? makeLayout(ds.family, layout.n, 0) : layout, style: ds.style, cells: Array(layout.n).fill({}) };
+  const spec = { page: { w: 120, h: 150 }, layout: ds.family && ds.family !== layout.family ? makeLayout(ds.family, layout.n, ds.variant || 0) : layout, style: ds.style, cells: Array(layout.n).fill({}) };
   // Cores alternadas nos quadros vazios para a miniatura não parecer cinza.
   const swatch = ['#e0b07d', '#8fb5d9', '#c9a3d1', '#9ccf9a', '#f2c66d', '#e8918f'];
   const c = renderCollage(spec, () => null, { emptyFill: (i) => swatch[i % swatch.length] });
@@ -393,7 +394,7 @@ export function collagePanel(el) {
     onclick: () => change((sp) => {
       sp.style = structuredClone(ds.style);
       sp.design = ds.id;
-      if (ds.family && familiesFor(sp.layout.n).some((f) => f.id === ds.family)) sp.layout = makeLayout(ds.family, sp.layout.n, 0);
+      if (ds.family && familiesFor(sp.layout.n).some((f) => f.id === ds.family)) sp.layout = makeLayout(ds.family, sp.layout.n, ds.variant || 0);
     }, { label: 'collage-design' }),
   }, h('img', { src: designThumb(ds, s.layout), alt: '' }), h('span', {}, t(`design_${ds.id}`)))))));
 
@@ -409,7 +410,20 @@ export function collagePanel(el) {
     slider({ label: t('collage_border'), min: 0, max: 40, value: st.border, onInput: live((x, v) => { x.border = v; }), onChange: done }),
     field(t('collage_border_color'), colorRow(['#ffffff', '#111111', '#000000', '#ffd60a', '#ff375f', '#00e5ff', '#fffaf0', '#8b5e3c'], st.borderColor, (c) => change((sp) => { sp.style.borderColor = c; }, { live: true, label: 'collage-style' }))),
     slider({ label: t('collage_shadow'), min: 0, max: 60, value: st.shadow, onInput: live((x, v) => { x.shadow = v; }), onChange: done }),
-    field(t('collage_frame'), select(['none', 'ink', 'polaroid', 'tape', 'film', 'neon'].map((v) => ({ value: v, label: t(`frame_${v}`) })), st.frame, (v) => change((sp) => { sp.style.frame = v; }, { label: 'collage-style' })))));
+    field(t('collage_frame'), select(['none', 'ink', 'polaroid', 'tape', 'pin', 'film', 'neon'].map((v) => ({ value: v, label: t(`frame_${v}`) })), st.frame, (v) => change((sp) => { sp.style.frame = v; }, { label: 'collage-style' })))));
+  el.append(h('div', { class: 'row gap' }, btn(t('qr_title'), 'qr', () => app.hooks.openQR?.(), 'ghost sm grow')));
+  // Legendas: texto de cada foto (escrito no quadro abaixo) e o visual delas.
+  el.append(section(t('collage_captions'),
+    field(t('collage_caption_style'), select([['auto', t('cap_auto')], ['plain', t('cap_plain')], ['off', t('cap_off')]].map(([value, label]) => ({ value, label })), st.captions || 'auto', (v) => change((sp) => { sp.style.captions = v; }, { label: 'collage-style' }))),
+    field(t('collage_caption_font'), select([['hand', t('font_hand')], ['sans', t('font_sans')], ['serif', t('font_serif')]].map(([value, label]) => ({ value, label })), st.captionFont || (st.frame === 'polaroid' ? 'hand' : 'sans'), (v) => change((sp) => { sp.style.captionFont = v; }, { label: 'collage-style' }))),
+    slider({ label: t('collage_caption_size'), min: 50, max: 200, value: st.captionSize || 100, format: (v) => `${v}%`, reset: 100, onInput: live((x, v) => { x.captionSize = v; }), onChange: done }),
+    field(t('collage_caption_color'), colorRow(['#ffffff', '#2b2b2b', '#000000', '#ffd60a', '#ff375f', '#1d4ed8', '#8b5e3c'], st.captionColor || (st.frame === 'polaroid' ? '#2b2b2b' : '#ffffff'), (c) => change((sp) => { sp.style.captionColor = c; }, { live: true, label: 'collage-style' }))),
+    btn(t('collage_caps_from_lib'), 'bookmark', () => {
+      let n = 0;
+      change((sp) => { sp.cells.forEach((c) => { const cap = c.src && !c.src.startsWith('mem:') ? libMeta(c.src).caption : ''; if (cap && !c.caption) { c.caption = cap; n++; } }); }, { label: 'collage-caption' });
+      toast(t('collage_caps_filled', n), n ? 'ok' : 'info');
+    }, 'ghost sm'),
+    h('p', { class: 'hint small' }, t('collage_caption_hint'))));
   el.append(section(t('collage_background'),
     field(t('collage_bg_type'), select(BG_TYPES.map((v) => ({ value: v, label: t(`bg_${v}`) })), st.bg.type, (v) => change((sp) => { sp.style.bg = { ...sp.style.bg, type: v, c2: sp.style.bg.c2 || '#000000' }; }, { label: 'collage-bg' }))),
     field(t('color_1'), colorRow(bgColors, st.bg.c1, (c) => change((sp) => { sp.style.bg = { ...sp.style.bg, c1: c }; }, { live: true, label: 'collage-bg' }))),
@@ -428,7 +442,14 @@ export function collagePanel(el) {
     const cl = (fn, liveMode = false) => (v) => change((sp) => fn(sp.cells[ci], v), { live: liveMode, label: 'collage-cell', rerender: !liveMode });
     el.append(section(`${t('collage_cell')} ${ci + 1}`,
       cell.src ? h('p', { class: 'hint small ellipsis' }, nameOf(cell.src)) : h('p', { class: 'hint small' }, t('collage_cell_empty')),
+      field(t('collage_caption'), h('input', { class: 'text', maxlength: 80, value: cell.caption || '', placeholder: t('collage_caption_ph'), oninput: (e) => change((sp) => { sp.cells[ci].caption = e.target.value; }, { live: true, label: 'collage-caption', rerender: false }), onchange: () => { gesture = false; } })),
+      field(t('collage_fit'), segmented([{ value: 'cover', label: t('collage_fit_cover'), icon: 'crop' }, { value: 'contain', label: t('collage_fit_contain'), icon: 'fit' }], cell.fit || 'cover', (v) => change((sp) => { Object.assign(sp.cells[ci], { fit: v, ox: 0, oy: 0, zoom: 1 }); }, { label: 'collage-cell' }), 'sm')),
+      cell.fit === 'contain' ? field(t('collage_matte'), select([{ value: 'blur', label: t('collage_matte_blur') }, { value: 'none', label: t('collage_matte_none') }, { value: '#ffffff', label: t('color_white') }, { value: '#000000', label: t('color_black') }], cell.matte || 'blur', (v) => change((sp) => { sp.cells[ci].matte = v; }, { label: 'collage-cell' }))) : null,
+      h('div', { class: 'row gap wrap' },
+        btn(t('collage_fit_all_contain'), 'fit', () => change((sp) => { for (const c of sp.cells) Object.assign(c, { fit: 'contain', matte: cell.matte || c.matte, ox: 0, oy: 0, zoom: 1 }); }, { label: 'collage-cell' }), 'ghost sm'),
+        btn(t('collage_fit_all_cover'), 'crop', () => change((sp) => { for (const c of sp.cells) Object.assign(c, { fit: 'cover', ox: 0, oy: 0, zoom: 1 }); }, { label: 'collage-cell' }), 'ghost sm')),
       slider({ label: t('zoom'), min: 100, max: 400, value: Math.round((cell.zoom || 1) * 100), format: (v) => `${v}%`, reset: 100, onInput: cl((c, v) => { c.zoom = v / 100; }, true), onChange: done }),
+      h('p', { class: 'hint small' }, t(cell.fit === 'contain' ? 'collage_fit_contain_hint' : 'collage_fit_cover_hint')),
       h('div', { class: 'row gap wrap' },
         iconBtn('rotateCw', t('rotate_right'), () => change((sp) => { sp.cells[ci].rot = ((sp.cells[ci].rot || 0) + 90) % 360; }, { label: 'collage-cell' }), 'sm'),
         iconBtn('flipH', t('flip_h'), () => change((sp) => { sp.cells[ci].flip = !sp.cells[ci].flip; }, { label: 'collage-cell' }), 'sm'),
@@ -506,6 +527,38 @@ function dividerMid(dv) {
   return [b.x + b.w / 2, b.y + b.h * dv.node.r];
 }
 
+// Ações do botão direito sobre um quadro da colagem (ou da página toda).
+export function collageMenu(ix, iy) {
+  const d = app.doc;
+  if (!d?.collage) return null;
+  const i = cellAt(d, ix, iy);
+  const done = () => { gesture = false; };
+  const act = (fn, label = 'collage-cell') => () => { change(fn, { label }); done(); };
+  const page = [
+    { head: t('collage_page') },
+    { label: t('collage_add_photos'), icon: 'plus', action: () => addPhotosDialog() },
+    { label: t('collage_fill'), icon: 'grid', disabled: !d.collage.cells.some((c) => !c.src), action: () => { fillEmpty(); done(); } },
+    { label: t('collage_shuffle'), icon: 'refresh', action: () => { shuffle(); done(); } },
+    { label: t('collage_fit_all_contain'), icon: 'fit', action: act((sp) => { for (const c of sp.cells) Object.assign(c, { fit: 'contain', ox: 0, oy: 0, zoom: 1 }); }) },
+    { label: t('collage_fit_all_cover'), icon: 'crop', action: act((sp) => { for (const c of sp.cells) Object.assign(c, { fit: 'cover', ox: 0, oy: 0, zoom: 1 }); }) },
+  ];
+  if (i < 0) return page;
+  if (app.collageCell !== i) { app.collageCell = i; app.hooks.renderPanel?.(); requestRender(); }
+  const c = d.collage.cells[i];
+  const photo = c.src ? [
+    { head: `${t('collage_cell')} ${i + 1}` },
+    c.fit === 'contain'
+      ? { label: t('collage_fit_menu_cover'), icon: 'crop', action: act((sp) => { Object.assign(sp.cells[i], { fit: 'cover', ox: 0, oy: 0, zoom: 1 }); }) }
+      : { label: t('collage_fit_menu_contain'), icon: 'fit', action: act((sp) => { Object.assign(sp.cells[i], { fit: 'contain', ox: 0, oy: 0, zoom: 1 }); }) },
+    { label: t('collage_recenter'), icon: 'refresh', action: act((sp) => { Object.assign(sp.cells[i], { ox: 0, oy: 0, zoom: 1 }); }) },
+    { label: t('rotate_right'), icon: 'rotateCw', action: act((sp) => { sp.cells[i].rot = ((sp.cells[i].rot || 0) + 90) % 360; }) },
+    { label: t('flip_h'), icon: 'flipH', action: act((sp) => { sp.cells[i].flip = !sp.cells[i].flip; }) },
+    c.fit === 'contain' ? { label: t('collage_matte'), icon: 'palette', sub: [['blur', t('collage_matte_blur')], ['none', t('collage_matte_none')], ['#ffffff', t('color_white')], ['#000000', t('color_black')]].map(([v, label]) => ({ label, icon: (c.matte || 'blur') === v ? 'check' : null, action: act((sp) => { sp.cells[i].matte = v; }) })) } : null,
+    { label: t('remove'), icon: 'x', danger: true, action: act((sp) => { sp.cells[i].src = null; }) },
+  ] : [{ head: `${t('collage_cell')} ${i + 1}` }, { label: t('collage_add_photos'), icon: 'plus', action: () => addPhotosDialog() }];
+  return [...photo, '-', ...page];
+}
+
 // Devolve true se a colagem tratou o clique.
 export function collagePointer(phase, ix, iy, e, sx, sy) {
   const d = app.doc;
@@ -540,12 +593,16 @@ export function collagePointer(phase, ix, iy, e, sx, sy) {
     if (!c.src) return true;
     const img = photoCache.get(c.src);
     if (!img) return true;
-    const k = Math.max(drag.w / img.width, drag.h / img.height) * (c.zoom || 1);
-    const spareX = img.width * k - drag.w, spareY = img.height * k - drag.h;
+    const turned = ((c.rot || 0) % 180 + 180) % 180;
+    const iw = turned ? img.height : img.width, ih = turned ? img.width : img.height;
+    const k = photoScale(iw, ih, drag.w, drag.h, c);
+    // Sobra negativa (foto inteira menor que o quadro) também desliza: a foto
+    // anda dentro do vão em vez de o quadro andar sobre a foto.
+    const spareX = iw * k - drag.w, spareY = ih * k - drag.h;
     change((sp) => {
       const cc = sp.cells[drag.i];
-      cc.ox = spareX > 1 ? Math.max(-1, Math.min(1, drag.ox + ((ix - drag.x0) * 2) / spareX)) : 0;
-      cc.oy = spareY > 1 ? Math.max(-1, Math.min(1, drag.oy + ((iy - drag.y0) * 2) / spareY)) : 0;
+      cc.ox = Math.abs(spareX) > 1 ? Math.max(-1, Math.min(1, drag.ox + ((ix - drag.x0) * 2) / spareX)) : 0;
+      cc.oy = Math.abs(spareY) > 1 ? Math.max(-1, Math.min(1, drag.oy + ((iy - drag.y0) * 2) / spareY)) : 0;
     }, { live: true, label: 'collage-pan', rerender: false });
     return true;
   }

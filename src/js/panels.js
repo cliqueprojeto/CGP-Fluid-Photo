@@ -1,18 +1,17 @@
 // Painel lateral do modo de edição: uma aba por grupo de ferramentas.
 import { app, emit, on, saveSettings } from './state.js';
 import { t, tn } from './i18n.js';
-import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog, isCancel } from './ui.js';
+import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog, isCancel, contextMenu, modal } from './ui.js';
 import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, FILTER_CATS, applyAdjustments, autoEnhance, isIdentity } from './adjust.js';
 import { canvasData, dataToCanvas, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, fit, ensureMask, maskChanged, insertPoint, shrinkToFit, cropInside, updateCursor, view } from './stage.js';
 import { FONTS, newId, bbox } from './objects.js';
-import { EMOJI_GROUPS, STICKER_CATS, vectorStickers, vectorSVG, badgeVariants, badgeSVG, iconStickerSVG, ICON_STICKERS, svgURL, emojiURL } from './stickers.js';
+import { EMOJI_GROUPS, STICKER_CATS, vectorStickers, vectorSVG, badgeVariants, badgeSVG, iconStickerSVG, ICON_STICKERS, svgURL, emojiURL, PALETTES, BADGE_SHAPE_IDS } from './stickers.js';
 import { icon } from './icons.js';
 import * as ops from './ops.js';
 import { growMask, featherMask, invertMask, maskArea, colorKey } from './removal.js';
 import { pixelJob } from './pixel.js';
 import { FORMATS } from './export.js';
-import { LocalAI, MODEL_SIZES } from './localai.js';
 import { collagePanel } from './collage-ui.js';
 import { comicPanel } from './comic-ui.js';
 import { developPanel } from './develop-ui.js';
@@ -97,6 +96,8 @@ let sliding = false;
 const sliderRefs = {};
 function adjustPanel(el) {
   const d = app.doc;
+  const fb = filterBanner();
+  if (fb) el.append(fb);
   el.append(h('div', { class: 'row gap' },
     btn(t('auto_enhance'), 'sparkles', () => {
       d.checkpoint('auto');
@@ -166,7 +167,14 @@ function filtersPanel(el) {
       const thumb = h('canvas', { width: fthumbs.src.width, height: fthumbs.src.height });
       const cached = fthumbs.map.get(f.id);
       if (cached) thumb.getContext('2d').drawImage(cached, 0, 0); else pending.push([f, thumb]);
-      grid.append(h('button', { class: `filter ${d.filter === f.id ? 'on' : ''}`, title: f.name || t(`flt_${f.id}`), onclick: () => {
+      grid.append(h('button', { class: `filter ${d.filter === f.id ? 'on' : ''}`, title: `${f.name || t(`flt_${f.id}`)} · ${t('filter_dbl_hint')}`, onclick: () => {
+        // Dois cliques no mesmo filtro: vai aos ajustes com o filtro aplicado.
+        // (O painel é redesenhado no primeiro clique, então o duplo é contado aqui.)
+        const now = performance.now();
+        const dbl = lastFilterClick.id === f.id && now - lastFilterClick.at < 450;
+        lastFilterClick = { id: f.id, at: now };
+        if (dbl && f.id !== 'none') return customizeFilter();
+        if (d.filter === f.id) return;
         d.checkpoint('filter'); d.filter = f.id; d.touch(); requestRender(); emit('doc-changed'); renderPanel();
       } }, thumb, h('span', {}, f.name || t(`flt_${f.id}`))));
     }
@@ -195,8 +203,29 @@ function filtersPanel(el) {
     el.append(h('div', { class: 'sticky-actions col' }, slider({ label: `${t('intensity')} · ${cur?.name || t(`flt_${d.filter}`)}`, min: 0, max: 100, value: d.filterStrength, reset: 100,
       onInput: (v) => { if (!sliding) { d.checkpoint('filter-strength'); sliding = true; } d.filterStrength = v; d.touch(); requestRender(); },
       onChange: () => { sliding = false; emit('doc-changed'); } }),
+    btn(t('filter_customize'), 'sliders', () => customizeFilter(), 'primary full'),
     h('div', { class: 'row gap' }, compareButton(), btn(t('remove_filter'), 'x', () => { d.checkpoint('filter'); d.filter = 'none'; d.touch(); requestRender(); emit('doc-changed'); renderPanel(); }, 'ghost grow'))));
   } else el.append(h('div', { class: 'row gap' }, compareButton()));
+}
+
+let lastFilterClick = { id: '', at: 0 };
+// Os ajustes valem por cima do filtro: abre o painel de ajustes com ele aplicado.
+function customizeFilter() {
+  const d = app.doc;
+  if (!d || d.filter === 'none') return;
+  openPanel('adjust');
+  const cur = FILTERS.find((f) => f.id === d.filter);
+  toast(t('filter_customize_toast', cur?.name || t(`flt_${d.filter}`)), 'info', 3500);
+}
+
+// Faixa no topo dos ajustes: lembra que há um filtro aplicado por baixo.
+export function filterBanner() {
+  const d = app.doc;
+  if (!d || d.filter === 'none') return null;
+  const cur = FILTERS.find((f) => f.id === d.filter);
+  return h('div', { class: 'filter-banner' }, iconEl('aperture', 15),
+    h('span', { class: 'grow' }, t('filter_applied_on', cur?.name || t(`flt_${d.filter}`), d.filterStrength)),
+    h('button', { class: 'link', onclick: () => openPanel('filters') }, t('filter_change')));
 }
 
 // ---------- corte ----------
@@ -425,6 +454,7 @@ function drawPanel(el) {
   }
   if (kind === 'counter') props.append(h('div', { class: 'row gap' }, h('span', { class: 'muted' }, t('next_number', s.counter)), btn(t('restart'), 'refresh', () => { s.counter = 1; renderPanel(); }, 'ghost sm')));
   if (kind === 'pick') props.append(h('p', { class: 'hint' }, t('pick_hint')));
+  if (kind === 'sticker' && o?.badge) props.append(btn(t('badge_customize'), 'type', () => badgeEditor(o), 'primary full'));
   if (kind === 'sticker' && o) props.append(h('div', { class: 'row gap' }, btn(t('flip_h'), 'flipH', () => { d.checkpoint('flip'); o.flip = !o.flip; d.touch(); requestRender(); }, 'ghost grow')));
   el.append(props);
 
@@ -494,14 +524,14 @@ let stickerCat = 'badges';
 let stickerColor = null;
 let stickerQuery = '';
 
-export function addSticker(src, aspect = 1, at = null, label = '') {
+export function addSticker(src, aspect = 1, at = null, label = '', extra = null) {
   const d = app.doc;
   if (!d) return;
   const [x, y] = at || insertPoint();
   const w = Math.min(d.width, d.height) * 0.24;
   const hh = w / aspect;
   d.checkpoint('sticker');
-  const o = { id: newId(), type: 'sticker', src, x: x - w / 2, y: y - hh / 2, w, h: hh, rot: 0, opacity: 1, label };
+  const o = { id: newId(), type: 'sticker', src, x: x - w / 2, y: y - hh / 2, w, h: hh, rot: 0, opacity: 1, label, ...(extra || {}) };
   d.objects.push(o);
   app.selected = o.id;
   if (app.panel === 'draw' || app.panel === 'stickers') app.tool = 'select';
@@ -520,7 +550,8 @@ function stickerItems() {
     if (cat.startsWith('emoji-')) {
       for (const ch of EMOJI_GROUPS[cat.slice(6)]) if (!q || q === ch) out.push({ kind: 'emoji', ch, cat });
     } else if (['badges', 'celebrate', 'social', 'notices'].includes(cat)) {
-      for (const v of badgeVariants(cat)) { const text = t(v.key); if (!q || text.toLowerCase().includes(q)) out.push({ kind: 'svg', svg: badgeSVG(v.shape, text, v.pal), name: text, cat }); }
+      if (cat === 'badges') for (const b of badgeTemplates()) if (!q || b.text.toLowerCase().includes(q)) out.push({ kind: 'svg', svg: badgeSVG(b.shape, b.text, b.pal), name: b.text, cat, badge: { shape: b.shape, text: b.text, pal: b.pal }, mine: b.id });
+      for (const v of badgeVariants(cat)) { const text = t(v.key); if (!q || text.toLowerCase().includes(q)) out.push({ kind: 'svg', svg: badgeSVG(v.shape, text, v.pal), name: text, cat, badge: { shape: v.shape, text, pal: v.pal } }); }
     } else if (cat === 'icons') {
       for (const n of ICON_STICKERS) if (!q || n.toLowerCase().includes(q) || t(`ic_${n}`, '').toLowerCase().includes(q)) out.push({ kind: 'svg', svg: iconStickerSVG(n, col), name: n, cat });
     } else {
@@ -530,7 +561,69 @@ function stickerItems() {
   return out.slice(0, q ? 400 : 2000);
 }
 
+// ---------- selos com texto próprio ----------
+// O selo guarda forma, texto e cores: dá para reescrever depois (duplo clique)
+// e guardar como modelo, que aparece primeiro em Selos.
+export function badgeTemplates() { return (app.settings.badgeTemplates ||= []); }
+export function badgeEditor(o = null, init = null) {
+  const b = structuredClone(o?.badge || init || { shape: 'pill', text: t('st_sale'), pal: PALETTES[0] });
+  const preview = h('div', { class: 'badge-preview checker' });
+  const draw = () => { preview.replaceChildren(h('img', { src: svgURL(badgeSVG(b.shape, b.text || ' ', b.pal)), alt: '' })); };
+  const textIn = h('input', { class: 'text', value: b.text, maxlength: 40, placeholder: t('badge_text_ph'), oninput: (e) => { b.text = e.target.value; draw(); } });
+  const shapes = h('div', { class: 'chips' });
+  const renderShapes = () => shapes.replaceChildren(...BADGE_SHAPE_IDS.map((id) => h('button', { class: `chip ${b.shape === id ? 'on' : ''}`, onclick: () => { b.shape = id; renderShapes(); draw(); } }, t(`badge_shape_${id}`))));
+  renderShapes();
+  const pals = h('div', { class: 'badge-pals' });
+  const renderPals = () => pals.replaceChildren(...PALETTES.map((pp) => h('button', { class: `badge-pal ${pp[0] === b.pal[0] && pp[1] === b.pal[1] ? 'on' : ''}`, style: { '--bg': pp[0], '--fg': pp[1] }, title: pp.join(' / '), onclick: () => { b.pal = [...pp]; renderPals(); bgIn.value = pp[0]; fgIn.value = pp[1]; draw(); } }, 'Aa')));
+  const bgIn = h('input', { type: 'color', value: b.pal[0], oninput: (e) => { b.pal = [e.target.value, b.pal[1]]; renderPals(); draw(); } });
+  const fgIn = h('input', { type: 'color', value: b.pal[1], oninput: (e) => { b.pal = [b.pal[0], e.target.value]; renderPals(); draw(); } });
+  renderPals();
+  draw();
+  const apply = () => {
+    const svg = badgeSVG(b.shape, b.text || ' ', b.pal);
+    const d = app.doc;
+    if (o && d) {
+      d.checkpoint('badge');
+      const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+      const ar = svgAspect(svg);
+      o.src = svgURL(svg); o.badge = structuredClone(b); o.label = b.text;
+      o.h = o.w / ar; o.x = cx - o.w / 2; o.y = cy - o.h / 2;
+      d.touch(); emit('doc-changed'); requestRender();
+    } else addSticker(svgURL(svg), svgAspect(svg), null, b.text, { badge: structuredClone(b) });
+  };
+  const saveTpl = () => {
+    const list = badgeTemplates();
+    if (!list.some((x) => x.text === b.text && x.shape === b.shape && x.pal[0] === b.pal[0] && x.pal[1] === b.pal[1])) list.unshift({ id: `b${Date.now().toString(36)}`, ...structuredClone(b) });
+    app.settings.badgeTemplates = list.slice(0, 60);
+    saveSettings();
+    toast(t('badge_tpl_saved'), 'ok');
+    if (app.panel === 'stickers') renderPanel();
+  };
+  const m = modal({
+    title: o ? t('badge_customize') : t('badge_create'),
+    body: h('div', { class: 'badge-editor' }, preview,
+      h('div', { class: 'badge-side' },
+        field(t('badge_text'), textIn),
+        field(t('badge_shape'), shapes),
+        field(t('badge_colors'), h('div', {}, pals, h('div', { class: 'row gap' }, h('label', { class: 'row gap small' }, bgIn, t('badge_bg')), h('label', { class: 'row gap small' }, fgIn, t('badge_fg'))))))),
+    footer: [
+      btn(t('badge_tpl_save'), 'bookmark', () => saveTpl(), 'ghost'),
+      btn(o ? t('apply') : t('badge_insert'), o ? 'check' : 'plus', () => { apply(); m.close(); }, 'primary'),
+    ],
+  });
+  setTimeout(() => { textIn.focus(); textIn.select(); }, 30);
+}
+app.hooks.editBadge = (o) => badgeEditor(o);
+
 function stickersPanel(el) {
+  // Figurinhas do WhatsApp a partir da imagem atual (estáticas ou animadas).
+  el.append(h('div', { class: 'wa-card' },
+    h('div', { class: 'wa-card-head' }, iconEl('whatsapp', 18), h('b', {}, t('wa_stickers')), h('small', { class: 'muted' }, t('wa_stickers_hint'))),
+    h('div', { class: 'row gap wrap' },
+      btn(t('wa_make_sticker'), 'sticker', () => { const d = app.doc; if (d) import('./whatsapp.js').then((W) => { app.settings.waSticker = { ...(app.settings.waSticker || {}), kind: 'static' }; W.stickerDialog(d.render(), d.meta.name); }); }, 'primary sm'),
+      btn(t('wa_animated'), 'play', () => { const d = app.doc; if (d) import('./whatsapp.js').then((W) => { app.settings.waSticker = { ...(app.settings.waSticker || {}), kind: 'animated' }; W.stickerDialog(d.render(), d.meta.name); }); }, 'ghost sm'),
+      btn(t('wa_pack'), 'layers', () => import('./whatsapp.js').then((W) => W.packDialog()), 'ghost sm'))));
+  el.append(h('div', { class: 'row gap' }, btn(t('qr_title'), 'qr', () => app.hooks.openQR?.(), 'ghost sm grow')));
   const search = h('input', { class: 'search', type: 'search', placeholder: t('search_stickers'), value: stickerQuery, oninput: (e) => { stickerQuery = e.target.value; renderGrid(); } });
   el.append(h('div', { class: 'search-wrap' }, iconEl('search', 15), search));
   const cats = h('div', { class: 'chips scroll' }, STICKER_CATS.map((c) => h('button', { class: `chip ${c === stickerCat ? 'on' : ''}`, onclick: (e) => { stickerCat = c; stickerQuery = ''; search.value = ''; for (const x of e.currentTarget.parentElement.children) x.classList.toggle('on', x === e.currentTarget); renderGrid(); renderColor(); } },
@@ -543,6 +636,9 @@ function stickersPanel(el) {
   };
   renderColor();
   el.append(colorWrap);
+  if (['badges', 'celebrate', 'social', 'notices'].includes(stickerCat)) el.append(h('div', { class: 'row gap' },
+    btn(t('badge_create'), 'type', () => badgeEditor(null, { shape: 'burst', text: t('st_sale'), pal: PALETTES[0] }), 'ghost sm grow'),
+    h('small', { class: 'muted' }, t('badge_hint'))));
   const grid = h('div', { class: 'sticker-grid' });
   el.append(grid);
   const renderGrid = () => {
@@ -557,9 +653,17 @@ function stickersPanel(el) {
       else b.append(h('img', { src: svgURL(it.svg), alt: it.name || '', loading: 'lazy', draggable: 'false' }));
       const add = (at) => {
         if (it.kind === 'emoji') addSticker(emojiURL(it.ch, 320), 1, at, it.ch);
-        else addSticker(svgURL(it.svg), svgAspect(it.svg), at, it.name);
+        else addSticker(svgURL(it.svg), svgAspect(it.svg), at, it.name, it.badge ? { badge: structuredClone(it.badge) } : null);
       };
       b.onclick = () => add(null);
+      if (it.badge) {
+        if (it.mine) b.classList.add('mine');
+        b.oncontextmenu = (e) => { e.preventDefault(); contextMenu(e.clientX, e.clientY, [
+          { label: t('badge_insert'), icon: 'plus', action: () => add(null) },
+          { label: t('badge_customize'), icon: 'type', action: () => badgeEditor(null, it.badge) },
+          it.mine ? { label: t('badge_tpl_delete'), icon: 'trash', danger: true, action: () => { app.settings.badgeTemplates = badgeTemplates().filter((x) => x.id !== it.mine); saveSettings(); renderGrid(); } } : null,
+        ]); };
+      }
       b.ondragstart = (e) => { e.dataTransfer.setData('application/x-prisma-sticker', '1'); app.dragSticker = add; };
       frag.append(b);
     }
@@ -608,7 +712,7 @@ function removePanel(el) {
   if (app.signatureMode) return signaturePanel(el);
   if (app.colorKey) return colorKeyPanel(el);
   if (app.maskActive) return maskPanel(el);
-  const selTool = () => (ops.isLocal() ? 'sam' : 'brush');
+  const selTool = () => (ops.segModel() ? 'sam' : 'brush');
 
   const card = (ic, title, desc, onClick, cls = '') => h('button', { class: `rcard ${cls}`, onclick: onClick }, h('span', { class: 'rcard-ic' }, iconEl(ic, 20)), h('span', { class: 'rcard-txt' }, h('b', {}, title), h('small', {}, desc)));
   el.append(h('div', { class: 'rcards' },
@@ -621,13 +725,14 @@ function removePanel(el) {
   ));
 
   // Opções do recorte de fundo.
-  const bgEngines = ['auto', 'birefnet', 'modnet', 'removebg', 'photoroom', 'gemini', 'border'];
+  const bgEngines = ops.BG_ENGINES;
+  const engName = (e) => (e === 'none' ? t('engine_none') : t(`engine_${e}`));
   el.append(section(t('bg_options'),
     field(t('subject'), segmented([{ value: 'auto', label: t('subj_auto') }, { value: 'person', label: t('subj_person') }, { value: 'product', label: t('subj_product') }], app.bgSubject || 'auto', (v) => { app.bgSubject = v; })),
     field(t('new_background'), segmented([{ value: '', label: t('bg_transparent') }, { value: '#ffffff', label: t('bg_white') }, { value: 'blur', label: t('bg_blur') }, { value: 'gradient', label: t('bg_gradient') }], app.bgReplace || '', (v) => { app.bgReplace = v || null; })),
     slider({ label: t('edge_softness'), min: 0, max: 8, value: app.bgFeather ?? 1, onInput: (v) => { app.bgFeather = v; } }),
-    field(t('bg_engine'), select(bgEngines.map((e) => ({ value: e, label: e === 'auto' ? `${t('engine_auto')} → ${t(`engine_${ops.bgEngine(app.bgSubject)}`)}` : t(`engine_${e}`) })), app.settings.ai.bgEngine || 'auto', (v) => { app.settings.ai.bgEngine = v; saveSettings(); renderPanel(); })),
-    field(t('fill_engine'), select(['auto', 'lama', 'cloud', 'fast'].map((e) => ({ value: e, label: e === 'auto' ? `${t('engine_auto')} → ${t(`engine_${ops.fillEngine()}`)}` : t(`engine_${e}`) })), app.settings.ai.fillEngine || 'auto', (v) => { app.settings.ai.fillEngine = v; saveSettings(); renderPanel(); }))));
+    field(t('bg_engine'), select(bgEngines.map((e) => ({ value: e, label: e === 'auto' ? `${t('engine_auto')} → ${engName(ops.bgEngine())}` : engName(e) })), app.settings.ai.bgEngine || 'auto', (v) => { app.settings.ai.bgEngine = v; saveSettings(); renderPanel(); })),
+    field(t('fill_engine'), select(ops.FILL_ENGINES.map((e) => ({ value: e, label: e === 'auto' ? `${t('engine_auto')} → ${engName(ops.fillEngine())}` : engName(e) })), app.settings.ai.fillEngine || 'auto', (v) => { app.settings.ai.fillEngine = v; saveSettings(); renderPanel(); }))));
 
   // Refinar a transparência.
   const hasAlpha = !!app.refineSource;
@@ -645,7 +750,7 @@ function removePanel(el) {
   const prompt = h('input', { class: 'text', placeholder: t('ai_remove_placeholder') });
   el.append(section(t('ai_describe'),
     h('div', { class: 'row gap' }, prompt, btn(t('remove'), 'wand', () => { const q = prompt.value.trim(); if (q) run(() => ops.removeByQuery(q), t('object_removed')); }, 'primary')),
-    h('p', { class: 'hint' }, ops.aiRole('vision') ? t('ai_using', ops.aiRole('vision').model) : t('need_ai_vision'))));
+    h('p', { class: 'hint' }, ops.segModel() || ops.detectRole() ? t('ai_using', ops.segModel() || ops.detectRole().model) : t('need_ai_vision'))));
 
   aiWhere(el);
 }
@@ -656,29 +761,17 @@ function brushSliders() {
     slider({ label: t('hardness'), min: 0, max: 100, value: Math.round(app.brush.hardness * 100), format: (v) => `${v}%`, onInput: (v) => { app.brush.hardness = v / 100; } }));
 }
 
-// Onde a IA trabalha: nuvem primeiro quando há chave; local só se escolhido.
-async function aiWhere(el) {
-  const ai = app.settings.ai;
-  const eff = ops.processing();
-  const box = h('div', { class: 'local-status' }, iconEl(eff === 'cloud' ? 'cloud' : 'cpu', 15), h('span', {}, ''));
-  el.append(section(t('ai_processing'),
-    segmented([{ value: 'auto', label: t('proc_auto') }, { value: 'cloud', label: t('proc_cloud') }, { value: 'local', label: t('proc_local') }], ai.processing || 'auto', (v) => { ai.processing = v; saveSettings(); emit('ai-changed'); renderPanel(); }),
-    box));
-  const txt = box.lastChild;
-  if (eff === 'cloud') {
-    const bg = ops.bgEngine(app.bgSubject), fill = ops.fillEngine();
-    txt.append(h('b', {}, t('proc_cloud_on')), h('br'),
-      `${t('rm_bg')}: ${bg === 'ask' ? t('proc_ask') : bg === 'gemini' ? ops.segModel() : t(`engine_${bg}`)}`, h('br'),
-      `${t('remove_fill')}: ${fill === 'ask' ? t('proc_ask') : fill === 'cloud' ? ops.aiRole('edit')?.model : t(`engine_${fill}`)}`);
-    if (!ops.cloudConfigured()) txt.append(h('br'), h('span', { class: 'bad' }, t('need_cloud_key')));
-    return;
-  }
-  txt.textContent = t('local_ai_checking');
-  try {
-    const st = await LocalAI.status();
-    const parts = ['birefnet', 'modnet', 'sam', 'lama'].map((k) => `${st[k] ? '✓' : '↓'} ${t(`engine_${k}`)}${st[k] ? '' : ` (${MODEL_SIZES[k]} MB)`}`);
-    txt.replaceChildren(h('b', {}, st.native ? t('cpu_native') : st.webgpu ? t('gpu_on') : t('gpu_off')), h('br'), parts.join(' · '));
-  } catch { txt.textContent = t('local_ai_unavailable'); }
+// Quem faz cada tarefa: a IA é sempre na nuvem; sem chave, valem os modos sem IA.
+function aiWhere(el) {
+  const bg = ops.bgEngine(), fill = ops.fillEngine();
+  const seg = ops.segModel();
+  const box = h('div', { class: 'local-status' }, iconEl('cloud', 15), h('span', {},
+    h('b', {}, t('proc_cloud_on')), h('br'),
+    `${t('rm_bg')}: ${bg === 'none' ? t('engine_none') : bg === 'gemini' ? seg : t(`engine_${bg}`)}`, h('br'),
+    `${t('remove_fill')}: ${fill === 'cloud' ? ops.aiRole('edit')?.model : t(`engine_${fill}`)}`, h('br'),
+    `${t('mt_sam')}: ${seg || t('engine_none')}`,
+    ops.cloudConfigured() ? '' : h('span', {}, h('br'), h('span', { class: 'bad' }, t('need_cloud_key')))));
+  el.append(section(t('ai_processing'), box));
 }
 
 // ---------- remover por cor (conta-gotas ao vivo) ----------
@@ -775,7 +868,7 @@ function maskPanel(el) {
   const tools = [{ value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
   el.append(h('div', { class: 'callout' }, iconEl('info', 16), h('span', {}, t(`mt_${app.maskTool}_hint`))));
   el.append(segmented(tools, app.maskTool, (v) => { app.maskTool = v; app.samPoints = []; updateCursor(); renderPanel(); requestRender(); }, 'tools5'));
-  if (app.maskTool === 'sam' && !ops.isLocal()) el.append(h('p', { class: 'hint' }, iconEl('cpu', 12), ' ', t('sam_local_note')));
+  if ((app.maskTool === 'sam' || app.maskTool === 'box') && !ops.segModel()) el.append(h('p', { class: 'hint' }, iconEl('cloud', 12), ' ', t(app.maskTool === 'sam' ? 'need_seg' : 'box_no_cloud')));
   if (app.maskTool === 'brush' || app.maskTool === 'erase') el.append(brushSliders());
   if (app.maskTool === 'wand') {
     el.append(slider({ label: t('tolerance'), min: 1, max: 100, value: app.wandTolerance ?? 32, onInput: (v) => { app.wandTolerance = v; } }));
@@ -806,7 +899,7 @@ function maskPanel(el) {
   };
   renderDets();
   el.append(section(t('detect_ai'), h('div', { class: 'row gap' }, q, btn(t('detect'), 'scan', () => run(async () => { await ops.detectObjects(q.value.trim()); renderDets(); }), 'ghost')), detList,
-    ops.aiRole('vision') ? null : h('p', { class: 'hint' }, t('need_ai_vision'))));
+    ops.detectRole() ? null : h('p', { class: 'hint' }, t('need_ai_vision'))));
 
   const has = area > 0;
   el.append(h('div', { class: 'sticky-actions col' },
@@ -851,7 +944,11 @@ function exportPanel(el) {
   const updDims = () => { dims.textContent = `${Math.round((d.width * ex.scale) / 100)} × ${Math.round((d.height * ex.scale) / 100)} px`; };
   el.append(section(t('size'), slider({ label: t('scale'), min: 5, max: 400, value: ex.scale, reset: 100, format: (v) => `${v}%`, onInput: (v) => { ex.scale = v; updDims(); }, onChange: () => saveSettings() }), dims));
   updDims();
-  if (!fmt.alpha) el.append(h('p', { class: 'hint' }, iconEl('info', 13), ' ', t('no_alpha_note')));
+  // Fundo: transparente (PNG, WEBP…) por padrão; ou uma cor sólida.
+  const bgColors = ['#ffffff', '#000000', '#f5f5f4', '#1f2937'];
+  if (fmt.alpha) el.append(toggle(t('export_transparent'), ex.transparent !== false, (v) => { ex.transparent = v; saveSettings(); renderPanel(); }, t('export_transparent_hint')));
+  else el.append(h('p', { class: 'hint' }, iconEl('info', 13), ' ', t('no_alpha_note')));
+  if (!fmt.alpha || ex.transparent === false) el.append(field(t('export_bg'), colorRow(bgColors, ex.background || '#ffffff', (c) => { ex.background = c; saveSettings(); })));
   el.append(h('div', { class: 'col gap' },
     btn(t('save_as'), 'save', () => emit('export', {}), 'primary full'),
     btn(t('copy_image'), 'copy', () => emit('copy'), 'ghost full'),

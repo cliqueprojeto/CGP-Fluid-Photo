@@ -26,7 +26,7 @@ export const app = {
 };
 
 const listeners = {};
-export function on(evt, fn) { (listeners[evt] ||= []).push(fn); }
+export function on(evt, fn) { (listeners[evt] ||= []).push(fn); return () => { const l = listeners[evt]; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }; }
 export function emit(evt, data) { for (const fn of listeners[evt] || []) fn(data); }
 
 let saveTimer = null;
@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS = {
   thumbSize: 168,
   sort: 'date',
   ai: { pref: 'quality', agent: null, vision: null, edit: null, models: {}, bgEngine: 'auto', fillEngine: 'auto' },
-  export: { format: 'png', quality: 92, scale: 100, suffix: '-editado' },
+  export: { format: 'png', quality: 92, scale: 100, suffix: '-editado', transparent: true, background: '#ffffff' },
   print: { paper: 'a4', layout: 'single', fit: 'fit', margin: 8, orientation: 'auto', color: 'color', copies: 1 },
   localAI: true,
   updates: true,

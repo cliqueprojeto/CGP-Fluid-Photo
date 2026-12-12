@@ -1,22 +1,24 @@
 // GCP-Fluid Photo — núcleo da interface.
 import { app, on, emit, saveSettings, DEFAULT_SETTINGS } from './state.js';
 import { t, tn, setLang, lang, resolveLang, LANGS } from './i18n.js';
-import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, isBusy, cancelBusy, isCancel } from './ui.js';
+import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, field, isBusy, cancelBusy, isCancel } from './ui.js';
 import { resolveTheme, tokens, applyTokens, THEMES } from './themes.js';
 import { Doc, decodeBytes, makeCanvas, ctx2d, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc } from './doc.js';
 import { initStage, fit, zoomBy, zoom100, zoomTo, view, requestRender, updateCursor, insertPoint, closeTextEditor, selectionScreenBox, toImage } from './stage.js';
-import { initPanels, openPanel, renderPanel, setTool, duplicateSelected, deleteSelected, applyCrop, enterCrop, addSticker, detectTilt, palette } from './panels.js';
+import { initPanels, openPanel, renderPanel, setTool, duplicateSelected, deleteSelected, reorder, applyCrop, enterCrop, addSticker, detectTilt, palette } from './panels.js';
 import { initAssistant } from './assistant.js';
 import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShortcuts, creditCard } from './dialogs.js';
 import { openPrint } from './print.js';
-import { encode, FORMATS, canvasBytes } from './export.js';
+import { encode, FORMATS, canvasBytes, flattenOn } from './export.js';
 import { autoEnhance, ADJUST_DEFAULTS, FILTERS } from './adjust.js';
 import { rankModels, editModels, segModels } from './ai.js';
 import { canvasData } from './doc.js';
 import { newId, measureText, loadFonts } from './objects.js';
 import { badgeSVG, svgURL, emojiURL } from './stickers.js';
 import * as ops from './ops.js';
-import { startCollage, exportProject } from './collage-ui.js';
+import { startCollage, exportProject, collageMenu } from './collage-ui.js';
+import * as WApp from './whatsapp.js';
+import * as Lib from './library.js';
 import { copySettings, pasteSettings } from './develop-ui.js';
 import { addBalloon, addStyledText } from './comic-ui.js';
 import { devDefaults, DEV_PRESETS, presetAdjust, BANDS, LOCAL_KEYS } from './develop.js';
@@ -61,11 +63,15 @@ async function init() {
 // dos modelos de edição.
 function migrateSettings() {
   const s = app.settings, ai = s.ai;
-  if (!ai.processing) ai.processing = s.localAI === false ? 'cloud' : 'auto';
+  // A IA local saiu: motores e preferências antigas voltam ao automático.
+  delete ai.processing; delete s.localAI;
+  if (['birefnet', 'modnet'].includes(ai.bgEngine)) ai.bgEngine = 'auto';
+  if (ai.fillEngine === 'lama') ai.fillEngine = 'auto';
   const changed = [];
   for (const [pid, m] of Object.entries(ai.models || {})) {
     if (!m?.list?.length) continue;
-    if (pid === 'gemini' && !m.seg) m.seg = segModels(m.list);
+    // Os contornos saíram da família 2.5: a lista é refeita com os modelos atuais.
+    if (pid === 'gemini') m.seg = segModels(m.list);
     // A pontuação antiga lia o tamanho do modelo ("31b") como versão.
     const best = rankModels(pid, m.list.map((id) => ({ id })), ai.pref || 'quality')[0]?.id;
     if (best && m.best !== best && /gemma|\d+b\b/i.test(m.best || '')) {
@@ -129,7 +135,7 @@ function renderSidebar() {
   const sb = $('#sidebar');
   syncSidebar();
   const allCount = app.images.length;
-  const srcItem = (id, ic, label, count, extra) => h('button', { class: `nav-item ${app.source === id ? 'on' : ''}`, onclick: () => { app.source = id; renderSidebar(); setMode('gallery'); }, title: typeof label === 'string' ? label : '' },
+  const srcItem = (id, ic, label, count, extra, more = {}) => h('button', { class: `nav-item ${app.source === id ? 'on' : ''}`, onclick: () => selectSource(id), ...more, title: typeof label === 'string' ? label : '' },
     iconEl(ic, 16), h('span', { class: 'grow ellipsis' }, label), count !== undefined ? h('span', { class: 'count' }, count) : null, extra || null);
   sb.replaceChildren(
     h('div', { class: 'brand' },
@@ -138,11 +144,13 @@ function renderSidebar() {
     h('div', { class: 'side-actions' },
       btn(t('open_images'), 'open', () => openDialog(), 'primary full', 'Ctrl+O'),
       btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', 'Ctrl+Shift+O'),
-      btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full')),
+      btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full'),
+      btn(t('qr_title'), 'qr', () => openQR(), 'ghost full')),
     h('div', { class: 'side-scroll' },
       h('div', { class: 'side-label' }, t('library')),
       srcItem('all', 'images', t('all_images'), allCount),
       srcItem('recent', 'clock', t('recent'), Math.min(60, allCount)),
+      catalogSection(srcItem),
       app.sources.length ? h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('folders')), iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')) : null,
       app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : 'folder', s.temp ? t('opened_files') : baseName(s.path), s.items.length,
         iconBtn('x', t('remove_folder'), (e) => { e.stopPropagation(); removeSource(s.path); }, 'xs hover-only')))),
@@ -185,7 +193,7 @@ function renderTopbar() {
         iconBtn('redo', `${t('redo')} (Ctrl+Shift+Z)`, () => redo(), d.future.length ? '' : 'disabled')) : null,
       d && app.mode !== 'gallery' ? h('div', { class: 'tb-group zoom' },
         iconBtn('zoomOut', t('zoom_out'), () => zoomBy(1 / 1.25)),
-        h('button', { class: 'zoom-val', onclick: () => (view.fitted ? zoom100() : fit()), title: t('zoom_toggle') }, `${Math.round(view.zoom * 100)}%`),
+        h('button', { class: 'zoom-val', onclick: (e) => { const el = e.currentTarget; clearTimeout(zoomClick); zoomClick = setTimeout(() => zoomPopover(el), 230); }, ondblclick: () => { clearTimeout(zoomClick); zoomPop?.close(); if (view.fitted) zoom100(); else fit(); }, title: t('zoom_custom_hint') }, `${Math.round(view.zoom * 100)}%`),
         iconBtn('zoomIn', t('zoom_in'), () => zoomBy(1.25)),
         iconBtn('fit', t('fit'), () => fit())) : null),
     h('div', { class: 'tb-center' }, modeSeg,
@@ -194,8 +202,9 @@ function renderTopbar() {
         { value: 'develop', label: t('editor_develop'), icon: 'aperture', title: t('editor_develop_hint') },
       ], app.settings.editorMode || 'simple', (v) => setEditorMode(v), 'modes editor-mode') : null),
     h('div', { class: 'tb-right' },
+      d && app.mode !== 'gallery' ? iconBtn('whatsapp', t('wa_send_quick'), (e) => whatsappMenu(e.currentTarget), 'wa-btn') : null,
       d && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: `${t('print')} (Ctrl+P)` }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
-      d ? iconBtn('download', t('save_as'), () => exportDialog(), 'tb-save') : null,
+      d ? h('button', { class: 'btn ghost tb-save', title: `${t('save_as')} (Ctrl+Shift+S)`, onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
       h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: 'Ctrl+J' }, iconEl('sparkles', 15), h('span', {}, t('assistant'))),
       langSeg,
       iconBtn(app.themeLight ? 'moon' : 'sun', t('toggle_mode'), () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); }),
@@ -250,7 +259,8 @@ function renderEmpty() {
       btn(t('open_images'), 'open', () => openDialog(), 'primary lg'),
       btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost lg'),
       btn(t('paste_image'), 'paste', () => pasteImage(), 'ghost lg'),
-      btn(t('new_collage'), 'layout', () => newCollage([]), 'ghost lg')),
+      btn(t('new_collage'), 'layout', () => newCollage([]), 'ghost lg'),
+      btn(t('qr_title'), 'qr', () => openQR(), 'ghost lg')),
     h('div', { class: 'hero-feats' }, [['sparkles', 'feat_ai'], ['bgRemove', 'feat_remove'], ['crop', 'feat_crop'], ['pen', 'feat_draw'], ['layout', 'feat_collage'], ['balloon', 'feat_comic'], ['curve', 'feat_develop'], ['sticker', 'feat_stickers'], ['printer', 'feat_print']].map(([ic, k]) => h('div', {}, iconEl(ic, 18), h('span', {}, t(k))))),
     h('small', { class: 'muted' }, t('hero_drop'))));
 }
@@ -304,13 +314,188 @@ function toggleAssistant(force) {
 // ---------------------------------------------------------------- biblioteca
 function currentList() {
   let list;
-  if (app.source === 'all' || app.source === 'recent') list = app.sources.flatMap((s) => s.items);
+  if (isVirtual(app.source)) list = app.virtualItems || [];
+  else if (app.source === 'all' || app.source === 'recent') list = app.sources.flatMap((s) => s.items);
   else list = app.sources.find((s) => s.path === app.source)?.items || [];
   const seen = new Set();
   list = list.filter((x) => (seen.has(x.path) ? false : seen.add(x.path)));
+  if (Lib.filterActive(app.libFilter)) list = list.filter((x) => Lib.passes(x, app.libFilter));
   if (app.source === 'recent') return [...list].sort((a, b) => b.mtime - a.mtime).slice(0, 60);
   const s = app.settings.sort;
-  return [...list].sort((a, b) => (s === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true }) : s === 'size' ? b.size - a.size : b.mtime - a.mtime));
+  const rate = (x) => Lib.meta(x.path).rating || 0;
+  return [...list].sort((a, b) => (s === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true }) : s === 'size' ? b.size - a.size : s === 'rating' ? rate(b) - rate(a) || b.mtime - a.mtime : b.mtime - a.mtime));
+}
+
+// ---------------------------------------------------------------- catálogos
+// Fontes "virtuais": catálogos (cat:<id>) e as coleções automáticas de fotos
+// escolhidas ou com estrelas. Os itens são resolvidos do disco ao abrir.
+const isVirtual = (id) => typeof id === 'string' && (id.startsWith('cat:') || id.startsWith('smart:'));
+function virtualPaths(id) {
+  if (id.startsWith('cat:')) return Lib.catalogById(id.slice(4))?.paths || [];
+  const m = Lib.lib().meta;
+  if (id === 'smart:picks') return Object.keys(m).filter((p) => m[p].flag === 'pick');
+  if (id === 'smart:rated') return Object.keys(m).filter((p) => (m[p].rating || 0) > 0);
+  return [];
+}
+async function loadVirtual() {
+  if (!isVirtual(app.source)) return;
+  const known = new Map(app.sources.flatMap((s) => s.items).map((x) => [x.path, x]));
+  const { items, missing } = await Lib.resolvePaths(virtualPaths(app.source), known);
+  app.virtualItems = items;
+  app.virtualMissing = missing;
+}
+async function selectSource(id) {
+  app.source = id;
+  if (isVirtual(id)) await loadVirtual();
+  renderSidebar();
+  if (app.mode === 'gallery') renderGallery(); else setMode('gallery');
+}
+function sourceTitle() {
+  if (app.source === 'all') return t('all_images');
+  if (app.source === 'recent') return t('recent');
+  if (app.source === '::opened') return t('opened_files');
+  if (app.source === 'smart:picks') return t('lib_picks');
+  if (app.source === 'smart:rated') return t('lib_rated');
+  if (app.source.startsWith('cat:')) return Lib.catalogById(app.source.slice(4))?.name || t('lib_catalog');
+  return baseName(app.source);
+}
+async function promptText(title, value = '', { label = t('lib_name'), ok = t('save'), max = 60, multiline = false } = {}) {
+  return new Promise((resolve) => {
+    const input = multiline ? h('textarea', { class: 'text', rows: 3, maxlength: max }, value) : h('input', { class: 'text', value, maxlength: max });
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+    const m = modal({
+      title, body: h('div', { class: 'col gap' }, field(label, input)),
+      footer: [btn(t('cancel'), '', () => finish(null), 'ghost'), btn(ok, 'check', () => finish(input.value.trim()), 'primary')],
+      onClose: () => finish(null),
+    });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !(multiline && e.shiftKey)) { e.preventDefault(); finish(input.value.trim()); } });
+    setTimeout(() => { input.focus(); input.select?.(); }, 30);
+  });
+}
+async function createCatalog(paths = []) {
+  const name = await promptText(t('lib_new_catalog'), paths.length ? tn('lib_n_photos_default', paths.length) : '');
+  if (!name) return null;
+  const c = Lib.newCatalog(name, paths);
+  renderSidebar();
+  toast(paths.length ? t('lib_catalog_created_n', c.name, paths.length) : t('lib_catalog_created', c.name), 'ok');
+  return c;
+}
+function catalogMenu(e, c) {
+  contextMenu(e.clientX, e.clientY, [
+    { head: c.name },
+    { label: t('lib_open'), icon: 'eye', action: () => selectSource(`cat:${c.id}`) },
+    { label: t('rename'), icon: 'type', action: async () => { const n = await promptText(t('rename'), c.name); if (n) { Lib.updateCatalog(c.id, { name: n }); renderSidebar(); if (app.mode === 'gallery') renderGallery(); } } },
+    { label: t('lib_color'), icon: 'palette', sub: Lib.CATALOG_COLORS.map((col) => ({ label: t('lib_color'), color: col, checked: col === c.color, action: () => { Lib.updateCatalog(c.id, { color: col }); renderSidebar(); } })) },
+    { label: t('lib_add_selected'), icon: 'plus', disabled: !app.gsel.size, action: () => { const n = Lib.addToCatalog(c.id, [...app.gsel]); toast(t('lib_added_n', n, c.name), 'ok'); renderSidebar(); } },
+    { label: t('collage'), icon: 'layout', action: async () => { await selectSource(`cat:${c.id}`); newCollage(app.images.slice(0, 20)); } },
+    { label: t('print_contact'), icon: 'grid', action: async () => { await selectSource(`cat:${c.id}`); openContactSheet(); } },
+    '-',
+    { label: t('lib_delete_catalog'), icon: 'trash', danger: true, action: async () => {
+      if (!(await confirmDialog(t('lib_delete_catalog'), t('lib_delete_q', c.name), t('lib_delete_catalog'), true))) return;
+      Lib.deleteCatalog(c.id);
+      if (app.source === `cat:${c.id}`) app.source = 'all';
+      renderSidebar();
+      if (app.mode === 'gallery') renderGallery();
+    } },
+  ]);
+}
+// Seção da barra lateral: catálogos (soltar fotos sobre um catálogo as adiciona)
+// e as coleções automáticas.
+function catalogSection(srcItem) {
+  const cats = Lib.catalogs();
+  const meta = Lib.lib().meta;
+  const picks = Object.values(meta).filter((m) => m.flag === 'pick').length;
+  const rated = Object.values(meta).filter((m) => (m.rating || 0) > 0).length;
+  const drop = (c) => ({
+    ondragover: (e) => { if (e.dataTransfer.types.includes('application/x-fluid-paths')) { e.preventDefault(); e.currentTarget.classList.add('drop-on'); } },
+    ondragleave: (e) => e.currentTarget.classList.remove('drop-on'),
+    ondrop: (e) => {
+      e.currentTarget.classList.remove('drop-on');
+      const raw = e.dataTransfer.getData('application/x-fluid-paths');
+      if (!raw) return;
+      e.preventDefault(); e.stopPropagation();
+      const n = Lib.addToCatalog(c.id, JSON.parse(raw));
+      toast(n ? t('lib_added_n', n, c.name) : t('lib_already'), n ? 'ok' : 'info');
+      renderSidebar();
+    },
+    oncontextmenu: (e) => { e.preventDefault(); catalogMenu(e, c); },
+  });
+  return [
+    h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('lib_catalogs')), iconBtn('plus', t('lib_new_catalog'), () => createCatalog(app.gsel.size ? [...app.gsel] : []), 'xs')),
+    ...cats.map((c) => srcItem(`cat:${c.id}`, 'bookmark', c.name, c.paths.length, h('i', { class: 'cat-dot', style: { background: c.color } }), drop(c))),
+    !cats.length ? h('button', { class: 'nav-item faint', onclick: () => createCatalog(app.gsel.size ? [...app.gsel] : []) }, iconEl('plus', 16), h('span', { class: 'grow ellipsis' }, t('lib_new_catalog_hint'))) : null,
+    picks ? srcItem('smart:picks', 'flag', t('lib_picks'), picks) : null,
+    rated ? srcItem('smart:rated', 'star', t('lib_rated'), rated) : null,
+  ];
+}
+
+// ---------------------------------------------------------------- marcações
+// Estrelas (0–5), bandeira (P escolhe, X rejeita, U tira), cor (6–9) e legenda.
+// Valem para as fotos marcadas ou, sem marcação, para a que está sob o mouse.
+function markTargets(path) {
+  if (path && !app.gsel.has(path)) return [path];
+  if (app.gsel.size) return [...app.gsel];
+  return app.hoverPath ? [app.hoverPath] : app.images[app.index] ? [app.images[app.index].path] : [];
+}
+function applyMark(paths, patch, msg) {
+  if (!paths.length) return;
+  Lib.setMeta(paths, patch);
+  if (msg) toast(paths.length > 1 ? `${msg} · ${tn('n_images', paths.length)}` : msg, 'ok', 1400);
+  refreshMarks(paths);
+  renderSidebar();
+}
+// Atualiza só os selos das miniaturas mudadas (sem refazer a galeria); com
+// filtro ativo a foto pode sair da lista, então aí refaz.
+function refreshMarks(paths) {
+  if (app.mode !== 'gallery') return;
+  if (Lib.filterActive(app.libFilter) || isVirtual(app.source) || app.settings.sort === 'rating') { if (isVirtual(app.source)) loadVirtual().then(renderGallery); else renderGallery(); return; }
+  for (const p of paths) {
+    const el = $(`#gallery [data-path="${CSS.escape(p)}"]`);
+    el?.querySelector('.tile-marks')?.replaceWith(tileMarks(p));
+    el?.classList.toggle('rejected', Lib.meta(p).flag === 'reject');
+    if (el?.classList.contains('lrow')) el.replaceWith(listRow(app.images.findIndex((x) => x.path === p)));
+  }
+}
+const ratingMsg = (n) => (n ? Lib.stars(n) : t('lib_no_stars'));
+const setRating = (paths, n) => applyMark(paths, { rating: n }, ratingMsg(n));
+const setFlag = (paths, f) => applyMark(paths, { flag: f || null }, f === 'pick' ? t('lib_flag_pick') : f === 'reject' ? t('lib_flag_reject') : t('lib_flag_none'));
+const setLabel = (paths, l) => applyMark(paths, { label: l || null }, l ? t(`lib_label_${l}`) : t('lib_label_none'));
+async function editCaption(paths) {
+  const cur = paths.length === 1 ? Lib.meta(paths[0]).caption || '' : '';
+  const v = await promptText(t('lib_caption'), cur, { label: t('lib_caption_label'), max: 140, multiline: true });
+  if (v === null) return;
+  applyMark(paths, { caption: v || null }, v ? t('lib_caption_saved') : t('lib_caption_removed'));
+}
+function tileMarks(path) {
+  const m = Lib.meta(path);
+  const lab = Lib.LABELS.find((l) => l.id === m.label);
+  return h('span', { class: 'tile-marks' },
+    m.flag ? h('i', { class: `tm-flag ${m.flag}`, title: t(`lib_flag_${m.flag}`) }, iconEl(m.flag === 'pick' ? 'flag' : 'xCircle', 12)) : null,
+    m.rating ? h('i', { class: 'tm-stars', title: Lib.stars(m.rating) }, '★'.repeat(m.rating)) : null,
+    lab ? h('i', { class: 'tm-label', style: { background: lab.hex }, title: t(`lib_label_${lab.id}`) }) : null);
+}
+function marksMenu(paths) {
+  const m = paths.length === 1 ? Lib.meta(paths[0]) : {};
+  return [
+    { label: t('lib_rating'), icon: 'star', sub: [0, 1, 2, 3, 4, 5].map((n) => ({ label: n ? `${Lib.stars(n)}` : t('lib_no_stars'), kbd: String(n), checked: (m.rating || 0) === n, action: () => setRating(paths, n) })) },
+    { label: t('lib_flag'), icon: 'flag', sub: [
+      { label: t('lib_flag_pick'), kbd: 'P', checked: m.flag === 'pick', action: () => setFlag(paths, 'pick') },
+      { label: t('lib_flag_reject'), kbd: 'X', checked: m.flag === 'reject', action: () => setFlag(paths, 'reject') },
+      { label: t('lib_flag_none'), kbd: 'U', action: () => setFlag(paths, null) },
+    ] },
+    { label: t('lib_label'), icon: 'tag', sub: [...Lib.LABELS.map((l) => ({ label: t(`lib_label_${l.id}`), color: l.hex, kbd: l.key, checked: m.label === l.id, action: () => setLabel(paths, l.id) })), { label: t('lib_label_none'), action: () => setLabel(paths, null) }] },
+    { label: t('lib_caption_edit'), icon: 'type', action: () => editCaption(paths) },
+    { label: t('lib_catalogs'), icon: 'bookmark', sub: [
+      ...Lib.catalogs().map((c) => {
+        const all = paths.every((p) => c.paths.includes(p));
+        return { label: c.name, color: c.color, checked: all, action: () => { if (all) { Lib.removeFromCatalog(c.id, paths); toast(t('lib_removed_from', c.name), 'ok'); if (app.source === `cat:${c.id}`) selectSource(app.source); } else { const n = Lib.addToCatalog(c.id, paths); toast(t('lib_added_n', n, c.name), 'ok'); } renderSidebar(); } };
+      }),
+      Lib.catalogs().length ? '-' : null,
+      { label: t('lib_new_catalog_with'), icon: 'plus', action: () => createCatalog(paths) },
+    ].filter(Boolean) },
+    app.source.startsWith('cat:') ? { label: t('lib_remove_here'), icon: 'minus', action: () => { const id = app.source.slice(4); Lib.removeFromCatalog(id, paths); app.gsel = new Set(); selectSource(app.source); } } : null,
+  ].filter(Boolean);
 }
 
 async function refreshSources(quiet) {
@@ -450,24 +635,36 @@ function renderGallery() {
   const g = $('#gallery');
   app.images = currentList();
   const list = app.images;
-  const title = app.source === 'all' ? t('all_images') : app.source === 'recent' ? t('recent') : app.source === '::opened' ? t('opened_files') : baseName(app.source);
+  const title = sourceTitle();
+  const view = app.settings.galleryView || 'grid';
+  const cat = app.source.startsWith('cat:') ? Lib.catalogById(app.source.slice(4)) : null;
   const head = h('div', { class: 'gal-head' },
-    h('div', {}, h('h2', {}, title), h('small', { class: 'muted' }, tn('n_images', list.length))),
+    h('div', {}, h('h2', {}, cat ? h('i', { class: 'cat-dot lg', style: { background: cat.color } }) : null, title),
+      h('small', { class: 'muted' }, tn('n_images', list.length), app.virtualMissing?.length && isVirtual(app.source) ? ` · ${tn('lib_missing', app.virtualMissing.length)}` : '')),
     h('div', { class: 'row gap' },
-      segmented([{ value: 'date', label: t('sort_date') }, { value: 'name', label: t('sort_name') }, { value: 'size', label: t('sort_size') }], app.settings.sort, (v) => { app.settings.sort = v; saveSettings(); renderGallery(); }),
+      segmented([{ value: 'grid', icon: 'grid', title: t('view_grid') }, { value: 'justified', icon: 'justified', title: t('view_justified') }, { value: 'list', icon: 'list', title: t('view_list') }, { value: 'compare', icon: 'splitView', title: t('view_compare') }], view, (v) => { app.settings.galleryView = v; saveSettings(); renderGallery(); }, 'icon-seg'),
+      segmented([{ value: 'date', label: t('sort_date') }, { value: 'name', label: t('sort_name') }, { value: 'size', label: t('sort_size') }, { value: 'rating', label: '★', title: t('sort_rating') }], app.settings.sort, (v) => { app.settings.sort = v; saveSettings(); renderGallery(); }),
       h('input', { type: 'range', class: 'thumb-size', min: 110, max: 320, value: app.settings.thumbSize, title: t('thumb_size'), oninput: (e) => { app.settings.thumbSize = +e.target.value; g.style.setProperty('--thumb', `${e.target.value}px`); saveSettings(); } }),
       list.length ? btn(t('slideshow'), 'play', () => { openIndex(0, 'viewer').then(() => toggleSlideshow(true)); }, 'ghost') : null,
       list.length ? btn(t('print_short'), 'printer', () => printGallery(), 'ghost') : null,
       list.length ? btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost') : null,
       list.length ? btn(t('collage'), 'layout', () => newCollage(selItems().length ? selItems() : []), 'ghost') : null),
+    filterBar(),
     selectionBar());
   g.style.setProperty('--thumb', `${app.settings.thumbSize}px`);
+  g.dataset.view = view;
   if (!list.length) {
-    g.replaceChildren(head, h('div', { class: 'gal-empty' }));
+    const filtered = Lib.filterActive(app.libFilter);
+    g.replaceChildren(head, h('div', { class: 'gal-empty' }, filtered || isVirtual(app.source) ? h('div', { class: 'lib-empty' },
+      iconEl(filtered ? 'search' : 'bookmark', 28),
+      h('p', {}, filtered ? t('lib_filter_empty') : cat ? t('lib_catalog_empty') : t('lib_smart_empty')),
+      filtered ? btn(t('lib_filter_clear'), 'x', () => { app.libFilter = { ...Lib.EMPTY_FILTER }; renderGallery(); }, 'ghost sm') : null) : null));
     updateEmpty();
     return;
   }
   updateEmpty();
+  if (view === 'list') { g.replaceChildren(head, listView(list)); return; }
+  if (view === 'compare') { g.replaceChildren(head, compareView()); return; }
   // Agrupa por mês (ou por pasta na visão geral com várias pastas).
   const groups = new Map();
   const fmt = new Intl.DateTimeFormat(document.documentElement.lang, { month: 'long', year: 'numeric' });
@@ -479,18 +676,113 @@ function renderGallery() {
   const frag = document.createDocumentFragment();
   for (const [key, items] of groups) {
     if (key) frag.append(h('h3', { class: 'gal-group' }, key, h('small', {}, ` · ${items.length}`)));
-    const grid = h('div', { class: 'gal-grid' });
+    const grid = h('div', { class: view === 'justified' ? 'gal-just' : 'gal-grid' });
     for (const [i, it] of items) {
-      grid.append(h('button', { class: `tile ${i === app.index ? 'on' : ''} ${app.gsel.has(it.path) ? 'picked' : ''}`, title: it.name, dataset: { path: it.path, i },
+      const m = Lib.meta(it.path);
+      const img = thumbImg(it);
+      const tile = h('button', { class: `tile ${i === app.index ? 'on' : ''} ${app.gsel.has(it.path) ? 'picked' : ''} ${m.flag === 'reject' ? 'rejected' : ''}`, title: m.caption ? `${m.caption}\n${it.name}` : it.name, dataset: { path: it.path, i },
+        draggable: 'true',
+        ondragstart: (e) => tileDragStart(e, it.path),
+        onmouseenter: () => { app.hoverPath = it.path; },
+        onmouseleave: () => { if (app.hoverPath === it.path) app.hoverPath = null; },
         ondblclick: (e) => { if (!(e.ctrlKey || e.shiftKey) && !app.gsel.size) openIndex(i, 'edit'); },
         onclick: (e) => tileClick(e, i),
         oncontextmenu: (e) => { e.preventDefault(); tileMenu(e, i); } },
-        thumbImg(it), h('span', { class: 'tile-name' }, it.name),
-        h('span', { class: 'tile-check', title: t('select'), onclick: (e) => { e.stopPropagation(); toggleSel(i, e.shiftKey); } }, iconEl('check', 13))));
+        img, h('span', { class: `tile-name ${m.caption ? 'cap' : ''}` }, m.caption || it.name), tileMarks(it.path),
+        h('span', { class: 'tile-check', title: t('select'), onclick: (e) => { e.stopPropagation(); toggleSel(i, e.shiftKey); } }, iconEl('check', 13)));
+      // Mosaico justificado: cada miniatura ocupa a largura da sua proporção.
+      if (view === 'justified') {
+        const ar = it.w && it.h ? it.w / it.h : 1.5;
+        setAspect(tile, ar);
+        img.addEventListener('load', () => { if (img.naturalWidth) setAspect(tile, img.naturalWidth / img.naturalHeight); });
+      }
+      grid.append(tile);
     }
     frag.append(grid);
   }
   g.replaceChildren(head, frag);
+}
+
+function setAspect(tile, ar) {
+  ar = Math.max(0.4, Math.min(3, ar));
+  tile.style.flexGrow = ar;
+  tile.style.flexBasis = `calc(var(--thumb) * ${ar.toFixed(3)})`;
+  tile.style.aspectRatio = ar.toFixed(3);
+}
+// Arrastar miniaturas: para um catálogo da barra lateral (adiciona) ou para
+// fora da janela (outros programas recebem os arquivos).
+function tileDragStart(e, path) {
+  const paths = app.gsel.has(path) ? [...app.gsel] : [path];
+  e.dataTransfer.setData('application/x-fluid-paths', JSON.stringify(paths));
+  e.dataTransfer.setData('text/uri-list', paths.map((p) => `file://${encodeURI(p)}`).join('\r\n'));
+  e.dataTransfer.effectAllowed = 'copy';
+}
+
+// Barra de filtro: estrelas mínimas, bandeira, cor e busca por nome ou legenda.
+app.libFilter = { ...Lib.EMPTY_FILTER };
+function filterBar() {
+  const f = app.libFilter;
+  const set = (patch) => { app.libFilter = { ...f, ...patch }; renderGallery(); };
+  const search = h('input', { class: 'text lib-search', type: 'search', placeholder: t('lib_search_ph'), value: f.text,
+    oninput: (e) => { clearTimeout(filterBar.timer); const v = e.target.value; filterBar.timer = setTimeout(() => { app.libFilter = { ...app.libFilter, text: v }; const pos = e.target.selectionStart; renderGallery(); const n = $('#gallery .lib-search'); n?.focus(); n?.setSelectionRange(pos, pos); }, 220); } });
+  return h('div', { class: `lib-filter ${Lib.filterActive(f) ? 'active' : ''}` },
+    iconEl('search', 14),
+    search,
+    h('div', { class: 'lib-stars', title: t('lib_filter_stars') }, [1, 2, 3, 4, 5].map((n) => h('button', { class: `star ${f.rating >= n ? 'on' : ''}`, onclick: () => set({ rating: f.rating === n ? 0 : n }), title: `${n}+` }, '★'))),
+    segmented([{ value: '', label: t('lib_all') }, { value: 'pick', icon: 'flag', title: t('lib_flag_pick') }, { value: 'unflagged', label: '—', title: t('lib_unflagged') }, { value: 'reject', icon: 'xCircle', title: t('lib_flag_reject') }], f.flag, (v) => set({ flag: v }), 'sm'),
+    h('div', { class: 'lib-labels' }, Lib.LABELS.map((l) => h('button', { class: `lab ${f.label === l.id ? 'on' : ''}`, style: { background: l.hex }, title: t(`lib_label_${l.id}`), onclick: () => set({ label: f.label === l.id ? '' : l.id }) }))),
+    Lib.filterActive(f) ? btn(t('lib_filter_clear'), 'x', () => { app.libFilter = { ...Lib.EMPTY_FILTER }; renderGallery(); }, 'ghost xs') : null);
+}
+
+// Lista com detalhes: miniatura, nome e legenda, data, tamanho, medidas,
+// estrelas, bandeira, cor e catálogos. A legenda é editável ali mesmo.
+const fmtDate = (ms) => new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));
+function listView(list) {
+  return h('div', { class: 'lib-list' },
+    h('div', { class: 'lrow lhead' }, h('span', {}), h('span', {}, t('lib_col_name')), h('span', {}, t('lib_col_date')), h('span', {}, t('lib_col_size')), h('span', {}, t('lib_rating')), h('span', {}, t('lib_flag')), h('span', {}, t('lib_catalogs'))),
+    ...list.map((_, i) => listRow(i)));
+}
+function listRow(i) {
+  const it = app.images[i];
+  const m = Lib.meta(it.path);
+  const cap = h('input', { class: 'lcap', value: m.caption || '', placeholder: t('lib_caption_ph'), maxlength: 140,
+    onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation(),
+    onchange: (e) => applyMark([it.path], { caption: e.target.value.trim() || null }) });
+  return h('div', { class: `lrow ${app.gsel.has(it.path) ? 'picked' : ''} ${i === app.index ? 'on' : ''} ${m.flag === 'reject' ? 'rejected' : ''}`, dataset: { path: it.path, i },
+    draggable: 'true', ondragstart: (e) => tileDragStart(e, it.path),
+    onmouseenter: () => { app.hoverPath = it.path; },
+    onclick: (e) => { if (e.target.closest('button, input')) return; tileClick(e, i); },
+    ondblclick: () => openIndex(i, 'edit'),
+    oncontextmenu: (e) => { e.preventDefault(); tileMenu(e, i); } },
+    h('span', { class: 'lthumb' }, thumbImg(it)),
+    h('span', { class: 'lname' }, h('b', { class: 'ellipsis' }, it.name), cap),
+    h('span', { class: 'muted small' }, fmtDate(it.mtime)),
+    h('span', { class: 'muted small' }, `${fmtBytes(it.size)}${it.w ? ` · ${it.w}×${it.h}` : ''}`),
+    h('span', { class: 'lib-stars' }, [1, 2, 3, 4, 5].map((n) => h('button', { class: `star ${(m.rating || 0) >= n ? 'on' : ''}`, onclick: () => setRating([it.path], m.rating === n ? 0 : n) }, '★'))),
+    h('span', { class: 'lflags' },
+      h('button', { class: `lflag ${m.flag === 'pick' ? 'pick' : ''}`, title: t('lib_flag_pick'), onclick: () => setFlag([it.path], m.flag === 'pick' ? null : 'pick') }, iconEl('flag', 14)),
+      h('button', { class: `lflag ${m.flag === 'reject' ? 'reject' : ''}`, title: t('lib_flag_reject'), onclick: () => setFlag([it.path], m.flag === 'reject' ? null : 'reject') }, iconEl('xCircle', 14)),
+      h('button', { class: 'lflag', title: t('lib_label'), onclick: (e) => contextMenu(e.clientX, e.clientY, marksMenu([it.path])[2].sub) }, h('i', { class: 'tm-label', style: { background: Lib.LABELS.find((l) => l.id === m.label)?.hex || 'transparent' } }))),
+    h('span', { class: 'lcats' }, Lib.catalogsOf(it.path).map((c) => h('i', { class: 'cat-chip', style: { '--c': c.color } }, c.name))));
+}
+
+// Comparar: 2 a 4 fotos marcadas lado a lado, grandes, para escolher a melhor.
+function compareView() {
+  const sel = selItems().slice(0, 4);
+  if (sel.length < 2) return h('div', { class: 'lib-empty' }, iconEl('splitView', 28), h('p', {}, t('lib_compare_hint')));
+  return h('div', { class: `lib-compare n${sel.length}` }, sel.map((it) => {
+    const i = app.images.indexOf(it);
+    const m = Lib.meta(it.path);
+    const img = h('img', { alt: it.name, draggable: 'false' });
+    P.fs.read(it.path).then((b) => { img.src = URL.createObjectURL(new Blob([b])); });
+    return h('div', { class: `cmp-card ${m.flag === 'pick' ? 'picked-best' : ''}`, dataset: { path: it.path } },
+      h('div', { class: 'cmp-img', ondblclick: () => openIndex(i, 'viewer'), oncontextmenu: (e) => { e.preventDefault(); tileMenu(e, i); } }, img),
+      h('div', { class: 'cmp-bar' },
+        h('b', { class: 'ellipsis' }, m.caption || it.name),
+        h('span', { class: 'lib-stars' }, [1, 2, 3, 4, 5].map((n) => h('button', { class: `star ${(m.rating || 0) >= n ? 'on' : ''}`, onclick: () => { setRating([it.path], m.rating === n ? 0 : n); renderGallery(); } }, '★'))),
+        btn(m.flag === 'pick' ? t('lib_flag_pick') : t('lib_choose'), 'flag', () => { setFlag([it.path], m.flag === 'pick' ? null : 'pick'); renderGallery(); }, m.flag === 'pick' ? 'primary sm' : 'ghost sm'),
+        iconBtn('x', t('lib_compare_drop'), () => { app.gsel.delete(it.path); renderGallery(); }, 'sm')));
+  }));
 }
 
 // ---------------------------------------------------------------- seleção na galeria
@@ -529,9 +821,58 @@ function selectionBar() {
     btn(t('select_all'), 'checkCircle', () => setSelection(app.images.map((x) => x.path)), 'ghost sm'),
     btn(t('clear_selection'), 'x', () => setSelection([]), 'ghost sm'),
     h('span', { class: 'grow' }),
+    btn(t('lib_catalogs'), 'bookmark', (e) => { const r = e.currentTarget.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, marksMenu([...app.gsel]).find((x) => x.icon === 'bookmark').sub); }, 'ghost sm'),
+    btn(t('lib_marks'), 'star', (e) => { const r = e.currentTarget.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, marksMenu([...app.gsel])); }, 'ghost sm'),
+    app.gsel.size >= 2 && app.gsel.size <= 4 ? btn(t('view_compare'), 'splitView', () => { app.settings.galleryView = 'compare'; saveSettings(); renderGallery(); }, 'ghost sm') : null,
+    btn(t('wa_send'), 'whatsapp', () => shareSelection(), 'ghost sm wa-sm'),
     btn(t('print_short'), 'printer', () => printGallery(), 'ghost sm'),
     btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost sm'),
     btn(t('collage'), 'layout', () => newCollage(selItems()), 'primary sm'));
+}
+
+// ---------- QR Code ----------
+// Com imagem aberta no editor, o QR entra como figurinha; sempre dá para abrir
+// como imagem nova (para editar, imprimir, exportar).
+async function openQR() {
+  const { openQRGenerator } = await import('./qr-ui.js');
+  openQRGenerator({
+    onInsert: app.doc && app.mode === 'edit' ? (canvas) => { const o = addSticker(canvas.toDataURL('image/png'), canvas.width / canvas.height, null, 'QR Code'); if (o) toast(t('qr_inserted'), 'ok'); } : null,
+    onOpen: async (canvas, name) => { if (!(await confirmLeave())) return; openDoc(new Doc(canvas, { name: `${name}.png`, path: null }), 'edit'); },
+  });
+}
+app.hooks.openQR = () => openQR();
+
+// ---------- WhatsApp ----------
+async function shareSelection(paths) {
+  const list = paths || selItems().map((x) => x.path);
+  if (!list.length) return;
+  const first = app.images.find((x) => x.path === list[0]);
+  let preview = null;
+  try { preview = await decodeBytes(await P.fs.read(list[0]), first?.name || ''); } catch { /* sem miniatura */ }
+  WApp.shareFiles(list, preview);
+}
+function shareCurrent() {
+  const d = app.doc;
+  if (!d) return;
+  closeTextEditor();
+  WApp.shareImage(d.render(), d.meta.name);
+}
+function stickerFromCurrent() {
+  const d = app.doc;
+  if (!d) return;
+  closeTextEditor();
+  WApp.stickerDialog(d.render(), d.meta.name);
+}
+function whatsappMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  contextMenu(r.left, r.bottom + 6, [
+    { head: t('wa_share') },
+    { label: t('wa_send_photo'), icon: 'image', action: () => shareCurrent() },
+    { label: t('wa_make_sticker'), icon: 'sticker', action: () => stickerFromCurrent() },
+    { label: t('wa_make_animated'), icon: 'play', action: () => { app.settings.waSticker = { ...(app.settings.waSticker || {}), kind: 'animated' }; stickerFromCurrent(); } },
+    '-',
+    { label: t('wa_pack'), icon: 'layers', action: () => WApp.packDialog() },
+  ]);
 }
 
 function printCurrent() {
@@ -552,9 +893,17 @@ function tileMenu(e, i) {
     { label: t('view'), icon: 'eye', action: () => openIndex(i, 'viewer') },
     { label: t('edit'), icon: 'sliders', action: () => openIndex(i, 'edit') },
     { label: app.gsel.has(it.path) ? t('unselect') : t('select'), icon: 'checkCircle', action: () => toggleSel(i, false) },
+    '-',
+    { head: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('lib_marks')} · ${tn('n_images', app.gsel.size)}` : t('lib_marks') },
+    ...marksMenu(markTargets(it.path)),
+    '-',
     { label: t('print_short'), icon: 'printer', action: () => openPrint({ current: { name: it.name, path: it.path }, selected: selItems(), all: app.images, source: 'current' }) },
     { label: t('copy_image'), icon: 'copy', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); await P.clip.writeImage(await canvasBytes(c)); toast(t('copied'), 'ok'); } },
     { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(it.path) },
+    '-',
+    { head: t('wa_share') },
+    { label: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('wa_send')} (${app.gsel.size})` : t('wa_send'), icon: 'whatsapp', action: () => (app.gsel.size > 1 && app.gsel.has(it.path) ? shareSelection() : shareSelection([it.path])) },
+    { label: t('wa_make_sticker'), icon: 'sticker', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); WApp.stickerDialog(c, it.name); } },
     '-',
     { label: t('move_to_trash'), icon: 'trash', danger: true, action: () => trashItem(i) },
   ]);
@@ -667,6 +1016,8 @@ async function trashItem(i) {
   try {
     await P.fs.trash(it.path);
     for (const s of app.sources) s.items = s.items.filter((x) => x.path !== it.path);
+    Lib.movePath(it.path, null);
+    if (app.virtualItems) app.virtualItems = app.virtualItems.filter((x) => x.path !== it.path);
     app.images = currentList();
     if (app.doc?.meta.path === it.path) {
       app.doc = null;
@@ -710,7 +1061,9 @@ async function writeOutput(file, fmtId) {
       const html = `<!DOCTYPE html><html><head><style>@page{size:${wmm}mm ${hmm}mm;margin:0}body{margin:0}img{display:block;width:${wmm}mm;height:${hmm}mm}</style></head><body><img src="data:image/png;base64,${b64(bytes)}"></body></html>`;
       await P.print.pdf(html, file, { pageSize: { width: wmm, height: hmm } });
     } else {
-      const bytes = await encode(c, fmtId, { quality: ex.quality / 100 });
+      // PNG e outros formatos com transparência: o fundo pode ser preenchido.
+      const fmtAlpha = FORMATS.find((x) => x.id === fmtId)?.alpha;
+      const bytes = await encode(fmtAlpha && ex.transparent === false ? flattenOn(c, ex.background || '#ffffff') : c, fmtId, { quality: ex.quality / 100, background: ex.background || '#ffffff' });
       await P.fs.write(file, bytes);
     }
     app.doc.markSaved();
@@ -725,6 +1078,55 @@ async function writeOutput(file, fmtId) {
     toast(err.message === 'avif-unsupported' ? t('avif_unsupported') : `${t('save_failed')}: ${err.message}`, 'error', 6000);
     return null;
   } finally { b.done(); }
+}
+
+// Zoom por valor: controle deslizante (escala logarítmica, ao vivo), campo
+// numérico e atalhos. Fecha com Esc ou clique fora.
+let zoomPop = null, zoomClick = 0;
+function zoomPopover(anchor) {
+  if (zoomPop) { zoomPop.close(); return; }
+  const LMIN = Math.log(0.02), LMAX = Math.log(32);
+  const toPos = (z) => Math.round(((Math.log(z) - LMIN) / (LMAX - LMIN)) * 1000);
+  const fromPos = (v) => Math.exp(LMIN + (v / 1000) * (LMAX - LMIN));
+  const range = h('input', { type: 'range', min: 0, max: 1000, step: 1, value: toPos(view.zoom), class: 'zoom-range', 'aria-label': t('zoom') });
+  const num = h('input', { type: 'number', min: 2, max: 3200, step: 1, value: Math.round(view.zoom * 100), class: 'text zoom-num' });
+  const apply = (z) => { zoomTo(z); };
+  range.addEventListener('input', () => { const z = fromPos(+range.value); num.value = Math.round(z * 100); apply(z); });
+  num.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const v = Math.max(2, Math.min(3200, +num.value || 100)); apply(v / 100); range.value = toPos(v / 100); } e.stopPropagation(); });
+  num.addEventListener('change', () => { const v = Math.max(2, Math.min(3200, +num.value || 100)); apply(v / 100); range.value = toPos(v / 100); });
+  const chip = (label, fn) => h('button', { class: 'chip', onclick: () => { fn(); range.value = toPos(view.zoom); num.value = Math.round(view.zoom * 100); } }, label);
+  const pop = h('div', { class: 'zoom-pop', role: 'dialog' },
+    h('div', { class: 'row gap' }, iconEl('zoomOut', 14), range, iconEl('zoomIn', 14)),
+    h('div', { class: 'row gap' }, num, h('span', { class: 'muted' }, '%'), h('span', { class: 'grow' }), chip(t('fit'), () => fit())),
+    h('div', { class: 'chips' }, [10, 25, 50, 100, 200, 400, 800].map((v) => chip(`${v}%`, () => zoomTo(v / 100)))));
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - 150, innerWidth - 308))}px`;
+  pop.style.top = `${r.bottom + 8}px`;
+  const sync = () => { if (document.activeElement !== num) num.value = Math.round(view.zoom * 100); range.value = toPos(view.zoom); };
+  const off = on('zoom', sync);
+  const out = (e) => { if (!pop.contains(e.target) && !e.target.closest?.('.zoom-val')) close(); };
+  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  const close = () => { pop.remove(); off?.(); document.removeEventListener('mousedown', out, true); document.removeEventListener('keydown', key, true); zoomPop = null; };
+  setTimeout(() => { document.addEventListener('mousedown', out, true); document.addEventListener('keydown', key, true); }, 0);
+  zoomPop = { close };
+  setTimeout(() => range.focus(), 20);
+}
+
+// Menu do botão de exportar: formato, fundo do PNG e atalhos de saída.
+function exportMenu(anchor) {
+  const ex = app.settings.export;
+  const r = anchor.getBoundingClientRect();
+  const alpha = FORMATS.find((f) => f.id === ex.format)?.alpha;
+  contextMenu(r.left, r.bottom + 6, [
+    ...FORMATS.map((f) => ({ label: `${f.id.toUpperCase()} · ${t(`fmt_${f.id}_short`)}`, icon: f.id === ex.format ? 'checkCircle' : 'fileImage', kbd: f.id === ex.format ? '●' : '', action: () => { ex.format = f.id; saveSettings(); renderTopbar(); exportDialog(f.id); } })),
+    '-',
+    alpha ? { label: t('export_transparent'), icon: ex.transparent !== false ? 'checkCircle' : 'square', action: () => { ex.transparent = ex.transparent === false; saveSettings(); toast(ex.transparent ? t('export_transparent_on') : t('export_transparent_off'), 'info'); exportMenu(anchor); } } : null,
+    { label: `${t('save_as')} (${ex.format.toUpperCase()})`, icon: 'save', kbd: 'Ctrl+Shift+S', action: () => exportDialog() },
+    { label: t('copy_image'), icon: 'copy', kbd: 'Ctrl+C', action: () => copyImage() },
+    { label: t('wa_send_photo'), icon: 'whatsapp', action: () => shareCurrent() },
+    { label: t('export_options'), icon: 'sliders', action: () => { if (app.mode !== 'edit') setMode('edit'); openPanel('export'); } },
+  ]);
 }
 
 async function exportDialog(fmt) {
@@ -1107,11 +1509,8 @@ function bindGlobal() {
   on('mask-updated', () => { if (app.panel === 'remove') renderPanel(); });
   on('detections', () => { renderFloatbar(); if (app.panel === 'remove' && app.mode === 'edit') renderPanel(); });
   on('mask-pointer', ({ phase, x, y, box, e }) => {
-    if (phase === 'down' && app.maskTool === 'sam') ops.samClick(x, y, !(e.altKey || e.button === 2), e.ctrlKey || e.metaKey);
-    if (phase === 'box') {
-      if (ops.isLocal()) ops.samBox(box).catch((err) => reportError(err));
-      else { import('./stage.js').then((m) => { m.ensureMask(); for (let yy = Math.floor(box.y); yy < box.y + box.h; yy++) for (let xx = Math.floor(box.x); xx < box.x + box.w; xx++) if (xx >= 0 && yy >= 0 && xx < app.mask.w && yy < app.mask.h) app.mask.data[yy * app.mask.w + xx] = 255; m.maskChanged(); renderPanel(); }); }
-    }
+    if (phase === 'down' && app.maskTool === 'sam') ops.clickSelect(x, y, !(e.altKey || e.button === 2)).then(() => renderPanel()).catch((err) => reportError(err));
+    if (phase === 'box') ops.boxSelect(box).then(() => renderPanel()).catch((err) => reportError(err));
   });
   on('alpha-stroke', (ev) => ops.alphaStroke(ev));
   on('stage-context', (e) => stageMenu(e));
@@ -1173,25 +1572,80 @@ function bindGlobal() {
 
 function renderStatusLight() { const el = $('#status-hint'); if (el) el.textContent = statusHint(); }
 
+// Botão direito no palco: o que está sob o cursor vem primeiro (quadro da
+// colagem, objeto, seleção), depois a imagem, agrupada em submenus.
 function stageMenu(e) {
   const d = app.doc;
   if (!d) return;
+  const [ix, iy] = toImage(e.offsetX ?? e.clientX, e.offsetY ?? e.clientY);
   const sel = d.objects.find((x) => x.id === app.selected);
-  contextMenu(e.clientX, e.clientY, [
-    sel ? { label: t('duplicate'), icon: 'copy', kbd: 'Ctrl+D', action: () => duplicateSelected() } : null,
-    sel ? { label: t('delete'), icon: 'trash', kbd: 'Del', danger: true, action: () => deleteSelected() } : null,
-    sel ? '-' : null,
+  const go = (panel) => () => { setMode('edit'); openPanel(panel); };
+  const items = [];
+  const cm = d.collage ? collageMenu(ix, iy) : null;
+  if (cm) items.push(...cm, '-');
+  if (sel) items.push(
+    { head: t('ctx_object') },
+    { label: t('duplicate'), icon: 'copy', kbd: 'Ctrl+D', action: () => duplicateSelected() },
+    { label: t('bring_front'), icon: 'bringFront', action: () => reorder(1) },
+    { label: t('send_back'), icon: 'sendBack', action: () => reorder(-1) },
+    { label: t('delete'), icon: 'trash', kbd: 'Del', danger: true, action: () => deleteSelected() },
+    '-');
+  if (app.mode === 'edit' && app.mask) items.push(
+    { head: t('selection') },
+    { label: t('rm_object'), icon: 'objectRemove', action: () => { const m = app.mask.data; app.mask = null; app.maskActive = false; openPanel('remove'); ops.fillMask(m).then(() => { toast(t('object_removed'), 'ok'); renderPanel(); requestRender(); }).catch((err) => reportError(err)); } },
+    { label: t('ctx_clear_selection'), icon: 'x', action: () => { app.mask = null; renderPanel(); requestRender(); } },
+    '-');
+  items.push(
+    { head: t('ctx_image') },
     { label: t('copy_image'), icon: 'copy', kbd: 'Ctrl+C', action: () => copyImage() },
     { label: t('paste'), icon: 'paste', kbd: 'Ctrl+V', action: () => pasteImage() },
+    { label: t('wa_share'), icon: 'whatsapp', sub: [
+      { label: t('wa_send_photo'), icon: 'image', action: () => shareCurrent() },
+      { label: t('wa_make_sticker'), icon: 'sticker', action: () => stickerFromCurrent() },
+      { label: t('wa_make_animated'), icon: 'play', action: () => { app.settings.waSticker = { ...(app.settings.waSticker || {}), kind: 'animated' }; stickerFromCurrent(); } },
+      { label: t('wa_pack'), icon: 'layers', action: () => WApp.packDialog() },
+    ] },
+    !d.collage ? { label: t('ctx_transform'), icon: 'rotateCw', sub: [
+      { label: t('rotate_left'), icon: 'rotateCcw', action: () => execTool('rotate', { direction: 'ccw' }) },
+      { label: t('rotate_right'), icon: 'rotateCw', action: () => execTool('rotate', { direction: 'cw' }) },
+      { label: t('flip_h'), icon: 'flipH', action: () => execTool('flip', { axis: 'horizontal' }) },
+      { label: t('flip_v'), icon: 'flipV', action: () => execTool('flip', { axis: 'vertical' }) },
+      '-',
+      { label: t('auto_straighten'), icon: 'ruler', action: () => execTool('auto_straighten').catch((err) => reportError(err)) },
+      { label: t('tab_crop'), icon: 'crop', action: go('crop') },
+    ] } : null,
+    !d.collage ? { label: t('ctx_adjust'), icon: 'sliders', sub: [
+      { label: t('auto_enhance'), icon: 'sparkles', action: () => { setMode('edit'); execTool('auto_enhance'); } },
+      { label: t('tab_adjust'), icon: 'sliders', action: go('adjust') },
+      { label: t('tab_filters'), icon: 'aperture', action: go('filters') },
+      { label: t('editor_develop'), icon: 'aperture', action: () => { setMode('edit'); setEditorMode('develop'); } },
+      '-',
+      app.mode === 'edit' ? { label: t('copy_settings'), icon: 'copy', kbd: 'Ctrl+Shift+C', action: () => copySettings() } : null,
+      app.mode === 'edit' ? { label: t('paste_settings'), icon: 'paste', kbd: 'Ctrl+Shift+V', action: () => pasteSettings() } : null,
+    ] } : null,
+    !d.collage ? { label: t('ctx_ai'), icon: 'wandSparkle', sub: [
+      { label: t('rm_bg'), icon: 'bgRemove', action: () => { setMode('edit'); openPanel('remove'); ops.removeBackground({}).then(() => toast(t('bg_removed'), 'ok')).catch((err) => reportError(err)); } },
+      { label: t('rm_object'), icon: 'objectRemove', action: go('remove') },
+    ] } : null,
+    { label: t('ctx_insert'), icon: 'plus', sub: [
+      { label: t('tool_text'), icon: 'type', kbd: 'T', action: () => { setMode('edit'); openPanel('draw'); setTool('text'); } },
+      { label: t('tab_draw'), icon: 'pen', action: go('draw') },
+      { label: t('tab_stickers'), icon: 'sticker', action: go('stickers') },
+      { label: t('tab_comic'), icon: 'balloon', action: go('comic') },
+      { label: t('qr_title'), icon: 'qr', action: () => openQR() },
+    ] },
     '-',
-    { label: t('rotate_right'), icon: 'rotateCw', action: () => { rotate90(d, 1); fit(); emit('doc-changed'); } },
-    { label: t('rm_bg'), icon: 'bgRemove', action: () => { setMode('edit'); openPanel('remove'); ops.removeBackground({}).then(() => toast(t('bg_removed'), 'ok')).catch((err) => reportError(err)); } },
-    { label: t('auto_enhance'), icon: 'sparkles', action: () => execTool('auto_enhance') },
+    { head: t('ctx_view') },
+    { label: t('fit'), icon: 'fit', kbd: 'Ctrl+0', action: () => fit() },
+    { label: '100%', icon: 'zoomIn', kbd: 'Ctrl+1', action: () => zoom100() },
+    { label: t('zoom_custom'), icon: 'search', action: () => { const el = $('.zoom-val'); if (el) zoomPopover(el); } },
     '-',
-    { label: t('save_as'), icon: 'save', kbd: 'Ctrl+Shift+S', action: () => exportDialog() },
+    { head: t('ctx_output') },
+    { label: t('save'), icon: 'save', kbd: 'Ctrl+S', action: () => quickSave() },
+    { label: t('save_as'), icon: 'download', kbd: 'Ctrl+Shift+S', sub: ['png', 'jpg', 'webp', 'avif', 'pdf'].map((f) => ({ label: t(`fmt_${f}_short`), action: () => exportDialog(f) })).concat(['-', { label: t('export_options'), icon: 'settings', action: () => exportDialog() }]) },
     { label: t('print'), icon: 'printer', kbd: 'Ctrl+P', action: () => printCurrent() },
-    d.meta.path ? { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(d.meta.path) } : null,
-  ]);
+    d.meta.path ? { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(d.meta.path) } : null);
+  contextMenu(e.clientX, e.clientY, items);
 }
 
 const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable) && a.type !== 'range' && a.type !== 'checkbox'; };
@@ -1268,6 +1722,15 @@ function onKey(e) {
   if (k.toLowerCase() === 'g') return setMode('gallery');
   if (app.mode === 'gallery') {
     if (k === 'Enter' && app.images.length) openIndex(Math.max(0, app.index), 'viewer');
+    if (e.altKey) return;
+    // Marcações pelo teclado, como num organizador de fotos: 0–5 estrelas,
+    // P escolhe, X rejeita, U tira a bandeira, 6–9 rótulos de cor.
+    if (/^[0-5]$/.test(k)) { e.preventDefault(); return setRating(markTargets(), +k); }
+    const lab = Lib.LABELS.find((l) => l.key && l.key === k);
+    if (lab) { e.preventDefault(); const tg = markTargets(); return setLabel(tg, tg.length === 1 && Lib.meta(tg[0]).label === lab.id ? null : lab.id); }
+    if (k.toLowerCase() === 'p') { e.preventDefault(); return setFlag(markTargets(), 'pick'); }
+    if (k.toLowerCase() === 'x') { e.preventDefault(); return setFlag(markTargets(), 'reject'); }
+    if (k.toLowerCase() === 'u') { e.preventDefault(); return setFlag(markTargets(), null); }
     return;
   }
   // Objetos detectados pela IA: clique marca, Delete remove.

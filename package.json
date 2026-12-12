@@ -1,7 +1,7 @@
 {
   "name": "gcp-fluid-photo",
   "productName": "GCP-Fluid Photo",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "GCP-Fluid Photo - editor e visualizador de imagens premium",
   "main": "main.js",
   "author": "Bruno Albertini <https://gestaoculturalpro.com.br>",

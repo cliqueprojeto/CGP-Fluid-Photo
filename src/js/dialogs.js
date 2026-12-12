@@ -3,8 +3,7 @@ import { app, emit, saveSettings } from './state.js';
 import { t, LANGS } from './i18n.js';
 import { h, modal, btn, iconBtn, iconEl, segmented, select, toggle, field, toast } from './ui.js';
 import { THEMES, previewColors } from './themes.js';
-import { PROVIDERS, autoSetup } from './ai.js';
-import { LocalAI } from './localai.js';
+import { PROVIDERS, autoSetup, segModels } from './ai.js';
 
 export const SITE = 'https://gestaoculturalpro.com.br';
 export const PIX_CODE = '00020126850014br.gov.bcb.pix0136e474b71b-7491-4eac-992f-632652e5a4eb0223DEV GESTAO CULTURAL PRO5204000053039865802BR5915BRUNO ALBERTINI6006BRASIL62200516ChromeExtensions63042B27';
@@ -51,7 +50,6 @@ export function openThemes() {
 // ---------- configurações ----------
 export function openSettings() {
   const s = app.settings;
-  const localBox = h('div', { class: 'muted' }, t('local_ai_checking'));
   const body = h('div', { class: 'settings' },
     h('section', {}, h('h4', {}, t('language')),
       segmented([{ value: 'auto', label: t('lang_auto') }, ...LANGS.map((l) => ({ value: l, label: t(`lang_${l}`) }))], s.lang, (v) => { s.lang = v; saveSettings(); emit('lang'); })),
@@ -61,19 +59,14 @@ export function openSettings() {
     h('section', {}, h('h4', {}, t('viewer')),
       toggle(t('show_filmstrip'), s.filmstrip, (v) => { s.filmstrip = v; saveSettings(); emit('layout'); }),
       btn(t('set_default_viewer'), 'image', async () => { const ok = await window.prisma.setDefaultViewer(); toast(ok ? t('default_viewer_ok') : t('default_viewer_fail'), ok ? 'ok' : 'error'); }, 'ghost')),
-    h('section', {}, h('h4', {}, t('ai_processing')),
-      segmented([{ value: 'auto', label: t('proc_auto') }, { value: 'cloud', label: t('proc_cloud') }, { value: 'local', label: t('proc_local') }], s.ai.processing || 'auto', (v) => { s.ai.processing = v; saveSettings(); emit('ai-changed'); emit('settings'); }),
-      h('p', { class: 'hint' }, t('proc_hint')),
-      localBox,
-      btn(t('local_ai_clear'), 'trash', async () => { await LocalAI.clear(); toast(t('local_ai_cleared'), 'ok'); }, 'ghost')),
     h('section', {}, h('h4', {}, t('ai_cloud')),
       h('p', { class: 'muted' }, app.settings.ai.agent ? t('ai_agent_is', `${app.settings.ai.agent.provider} · ${app.settings.ai.agent.model}`) : t('ai_not_configured')),
+      h('p', { class: 'hint' }, t('ai_cloud_only')),
       btn(t('configure_ai'), 'key', () => openAISetup(), 'ghost')),
     h('section', {}, h('h4', {}, t('updates')),
       toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint'))),
   );
   modal({ title: t('settings'), kicker: 'GCP-Fluid Photo', body });
-  LocalAI.status().then((st) => { localBox.textContent = `${st.webgpu ? t('gpu_on') : t('gpu_off')} · ${['birefnet', 'modnet', 'sam', 'lama'].filter((k) => st[k]).map((k) => t(`engine_${k}`)).join(', ') || t('no_models_yet')}`; }).catch(() => { localBox.textContent = t('local_ai_unavailable'); });
 }
 
 // ---------- IA: chaves, testes automáticos e escolha do modelo ----------
@@ -93,6 +86,7 @@ export function openAISetup() {
     }
     const eopts = [];
     for (const pid of ['gemini', 'openai']) for (const id of ai.models?.[pid]?.edit || []) if (app.keys[pid]) eopts.push({ value: `${pid}|${id}`, label: `${PROVIDERS.find((p) => p.id === pid).name} · ${id}` });
+    const sopts = app.keys.gemini ? segModels([...(ai.models?.gemini?.seg || []), ...(ai.models?.gemini?.list || [])]).map((id) => ({ value: `gemini|${id}`, label: `Gemini · ${id}` })) : [];
     const role = (key, label, hint, options) => {
       const cur = ai[key] ? `${ai[key].provider}|${ai[key].model}` : '';
       return field(label, select([{ value: '', label: options.length ? t('auto') : t('test_a_key_first') }, ...options], cur, (v) => { ai[key] = v ? { provider: v.split('|')[0], model: v.split('|').slice(1).join('|') } : null; saveSettings(); emit('ai-changed'); }), hint);
@@ -100,7 +94,8 @@ export function openAISetup() {
     roles.append(
       role('agent', t('role_agent'), t('role_agent_hint'), opts),
       role('vision', t('role_vision'), t('role_vision_hint'), opts),
-      role('edit', t('role_edit'), t('role_edit_hint'), eopts));
+      role('edit', t('role_edit'), t('role_edit_hint'), eopts),
+      role('seg', t('role_seg'), t('role_seg_hint'), sopts));
   };
 
   const renderList = () => {
@@ -166,9 +161,8 @@ export function openAISetup() {
       h('p', { class: 'muted' }, t('ai_setup_intro')),
       h('div', { class: 'row gap wrap' },
         field(t('ai_pref'), segmented([{ value: 'quality', label: t('pref_quality') }, { value: 'balanced', label: t('pref_balanced') }, { value: 'speed', label: t('pref_speed') }], ai.pref || 'quality', (v) => { ai.pref = v; saveSettings(); })),
-        field(t('ai_processing'), segmented([{ value: 'auto', label: t('proc_auto') }, { value: 'cloud', label: t('proc_cloud') }, { value: 'local', label: t('proc_local') }], ai.processing || 'auto', (v) => { ai.processing = v; saveSettings(); emit('ai-changed'); }), t('proc_hint')),
         btn(t('test_all'), 'refresh', testAll, 'ghost')),
-      h('div', { class: 'ai-cols' }, list, h('div', {}, h('h4', {}, t('roles')), roles, h('div', { class: 'callout' }, iconEl('shield', 15), h('span', {}, t('keys_private'))), h('div', { class: 'callout' }, iconEl('cpu', 15), h('span', {}, t('local_ai_note')))))),
+      h('div', { class: 'ai-cols' }, list, h('div', {}, h('h4', {}, t('roles')), roles, h('div', { class: 'callout' }, iconEl('shield', 15), h('span', {}, t('keys_private'))), h('div', { class: 'callout' }, iconEl('cloud', 15), h('span', {}, t('ai_cloud_only')))))),
   });
 }
 
@@ -226,7 +220,7 @@ export const SHORTCUTS = [
   ['view', [['G', 'sc_gallery'], ['Enter', 'sc_view'], ['E', 'sc_edit'], ['← →', 'sc_nav'], ['F / F11', 'sc_full'], ['0', 'sc_fit'], ['1', 'sc_100'], ['+ / −', 'sc_zoom'], ['Space+drag', 'sc_pan'], ['\\', 'sc_compare'], ['Delete', 'sc_trash']]],
   ['edit', [['V', 'tool_select'], ['H', 'tool_pan'], ['P', 'tool_pen'], ['M', 'tool_highlighter'], ['L', 'tool_line'], ['A', 'tool_arrow'], ['R', 'tool_rect'], ['E', 'tool_ellipse'], ['T', 'tool_text'], ['N', 'tool_counter'], ['B', 'tool_blur'], ['X', 'tool_pixelate'], ['S', 'tool_spotlight'], ['I', 'tool_pick'], ['C', 'sc_crop'], ['Ctrl+D', 'duplicate'], ['Delete', 'delete'], ['Shift', 'sc_shift'], ['Alt+drag', 'sc_alt'], ['Enter', 'sc_apply'], ['Esc', 'sc_cancel']]],
   ['develop', [['Y', 'ba_side'], ['Shift+Y', 'ba_split'], ['J', 'clip_view'], ['W', 'wb_picker'], ['O', 'mask_overlay'], ['Ctrl+Shift+C', 'copy_settings'], ['Ctrl+Shift+V', 'paste_settings']]],
-  ['gallery', [['Ctrl+A', 'sc_select_all'], ['Shift+click', 'sc_select_range'], ['Ctrl+click', 'sc_select_toggle'], ['Esc', 'clear_selection'], ['Delete', 'sc_detection_delete']]],
+  ['gallery', [['Ctrl+A', 'sc_select_all'], ['Shift+click', 'sc_select_range'], ['Ctrl+click', 'sc_select_toggle'], ['Esc', 'clear_selection'], ['0–5', 'sc_rate'], ['P', 'lib_flag_pick'], ['X', 'lib_flag_reject'], ['U', 'lib_flag_none'], ['6–9', 'sc_label'], ['drag', 'sc_drag_catalog'], ['Delete', 'sc_detection_delete']]],
   ['collage', [['Alt+wheel', 'sc_cell_zoom'], ['drag', 'sc_cell_pan'], ['Ctrl+S', 'export_project']]],
 ];
 

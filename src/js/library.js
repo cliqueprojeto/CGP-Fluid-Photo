@@ -1,0 +1,117 @@
+// Biblioteca: catálogos com nome (coleções de fotos de qualquer pasta) e as
+// marcações de cada foto: estrelas (0–5), bandeira (escolhida ou rejeitada),
+// rótulo de cor e legenda. Tudo fica nas configurações, indexado pelo caminho
+// do arquivo; os arquivos em si nunca são tocados.
+import { app, saveSettings } from './state.js';
+
+export const LABELS = [
+  { id: 'red', key: '6', hex: '#ff453a' },
+  { id: 'yellow', key: '7', hex: '#ffd60a' },
+  { id: 'green', key: '8', hex: '#30d158' },
+  { id: 'blue', key: '9', hex: '#0a84ff' },
+  { id: 'purple', key: '', hex: '#bf5af2' },
+];
+export const CATALOG_COLORS = ['#8b9cff', '#ff9f0a', '#30d158', '#ff375f', '#64d2ff', '#bf5af2', '#ffd60a', '#a2845e'];
+
+export function lib() {
+  const l = (app.settings.library ||= {});
+  l.catalogs ||= [];
+  l.meta ||= {};
+  return l;
+}
+export const meta = (path) => lib().meta[path] || {};
+
+// Muda marcações de várias fotos; apaga o registro que ficou vazio.
+export function setMeta(paths, patch) {
+  const m = lib().meta;
+  for (const p of paths) {
+    const cur = { ...(m[p] || {}), ...patch };
+    for (const k of Object.keys(cur)) if (cur[k] === null || cur[k] === '' || cur[k] === 0 || cur[k] === undefined) delete cur[k];
+    if (Object.keys(cur).length) m[p] = cur; else delete m[p];
+  }
+  saveSettings();
+}
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+export const catalogs = () => lib().catalogs;
+export const catalogById = (id) => catalogs().find((c) => c.id === id);
+export function newCatalog(name, paths = []) {
+  const used = new Set(catalogs().map((c) => c.color));
+  const c = { id: uid(), name: name.trim().slice(0, 60), color: CATALOG_COLORS.find((x) => !used.has(x)) || CATALOG_COLORS[catalogs().length % CATALOG_COLORS.length], paths: [...new Set(paths)], created: Date.now() };
+  catalogs().push(c);
+  saveSettings();
+  return c;
+}
+export function updateCatalog(id, patch) { const c = catalogById(id); if (c) { Object.assign(c, patch); saveSettings(); } return c; }
+export function deleteCatalog(id) { const l = lib(); l.catalogs = l.catalogs.filter((c) => c.id !== id); saveSettings(); }
+export function addToCatalog(id, paths) {
+  const c = catalogById(id);
+  if (!c) return 0;
+  const set = new Set(c.paths);
+  let added = 0;
+  for (const p of paths) if (!set.has(p)) { set.add(p); added++; }
+  c.paths = [...set];
+  saveSettings();
+  return added;
+}
+export function removeFromCatalog(id, paths) {
+  const c = catalogById(id);
+  if (!c) return;
+  const out = new Set(paths);
+  c.paths = c.paths.filter((p) => !out.has(p));
+  saveSettings();
+}
+export const catalogsOf = (path) => catalogs().filter((c) => c.paths.includes(path));
+
+// Quando um arquivo é renomeado ou vai para a lixeira, as marcações seguem.
+export function movePath(from, to) {
+  const l = lib();
+  if (l.meta[from]) { if (to) l.meta[to] = l.meta[from]; delete l.meta[from]; }
+  for (const c of l.catalogs) {
+    const i = c.paths.indexOf(from);
+    if (i >= 0) { if (to) c.paths[i] = to; else c.paths.splice(i, 1); }
+  }
+  saveSettings();
+}
+
+// Filtro da biblioteca: estrelas mínimas, bandeira, cor e texto (nome ou legenda).
+export const EMPTY_FILTER = { rating: 0, flag: '', label: '', text: '' };
+export function filterActive(f) { return !!(f && (f.rating || f.flag || f.label || f.text)); }
+export function passes(item, f) {
+  if (!filterActive(f)) return true;
+  const m = meta(item.path);
+  if (f.rating && (m.rating || 0) < f.rating) return false;
+  if (f.flag === 'pick' && m.flag !== 'pick') return false;
+  if (f.flag === 'reject' && m.flag !== 'reject') return false;
+  if (f.flag === 'unflagged' && m.flag) return false;
+  if (f.label && m.label !== f.label) return false;
+  if (f.text) {
+    const q = f.text.toLocaleLowerCase();
+    if (!item.name.toLocaleLowerCase().includes(q) && !(m.caption || '').toLocaleLowerCase().includes(q)) return false;
+  }
+  return true;
+}
+
+// Itens (caminho, nome, tamanho, data) das fotos de um catálogo. As que já estão
+// nas pastas abertas vêm de lá; as outras são lidas do disco uma vez.
+const statCache = new Map();
+export async function resolvePaths(paths, known) {
+  const out = [];
+  const missing = [];
+  await Promise.all(paths.map(async (p) => {
+    if (known.has(p)) return;
+    if (statCache.has(p)) return;
+    try {
+      const s = await window.prisma.fs.stat(p);
+      statCache.set(p, { path: p, name: p.split('/').pop(), size: s.size, mtime: s.mtime });
+    } catch { statCache.set(p, null); }
+  }));
+  for (const p of paths) {
+    const it = known.get(p) || statCache.get(p);
+    if (it) out.push(it); else missing.push(p);
+  }
+  return { items: out, missing };
+}
+export const forgetStat = (p) => statCache.delete(p);
+
+export const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);

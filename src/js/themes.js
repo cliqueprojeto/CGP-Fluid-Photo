@@ -68,6 +68,43 @@ export function contrastOn(hex) {
   return (1.05 / (L + 0.05)) >= ((L + 0.05) / (0.0137 + 0.05)) ? '#ffffff' : '#0b0d12';
 }
 
+// Contraste WCAG entre duas cores (1 a 21).
+export function contrast(a, b) {
+  const la = luminance(a), lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+// Aproxima a cor de `toward` até ter o contraste pedido com `bg`.
+export function ensureContrast(col, bg, min, toward) {
+  let c = col;
+  for (let i = 1; i <= 12 && contrast(c, bg) < min; i++) c = mix(col, toward, i / 12);
+  return c;
+}
+function hueSat(hex) {
+  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (!d) return [0, 0];
+  let hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hh *= 60; if (hh < 0) hh += 360;
+  const l = (mx + mn) / 2;
+  return [hh, d / (1 - Math.abs(2 * l - 1) || 1)];
+}
+// Segunda cor de destaque: a cor da própria paleta mais distante do acento
+// no círculo cromático (e com saturação), para os dois grupos de botões
+// ativos não se confundirem.
+function secondAccent(c, accent) {
+  const [ha] = hueSat(accent);
+  let best = null, bd = -1;
+  for (const k of ['blue', 'magenta', 'cyan', 'green', 'orange', 'red', 'yellow']) {
+    const v = c[k];
+    if (!v || !/^#[0-9a-f]{6}/i.test(v)) continue;
+    const [hv, sv] = hueSat(v);
+    if (sv < 0.25) continue;
+    const dist = Math.min(Math.abs(hv - ha), 360 - Math.abs(hv - ha));
+    if (dist > bd) { bd = dist; best = v; }
+  }
+  return best || mix(accent, '#7f8cff', 0.6);
+}
+
 // Monta o conjunto completo de variáveis CSS a partir de uma paleta.
 export function tokens(pal, light) {
   const c = { ...(light ? LIGHT_SPECTRUM : DARK_SPECTRUM), ...pal };
@@ -75,6 +112,11 @@ export function tokens(pal, light) {
   const fg = c.foreground || FALLBACK.foreground;
   const accent = c.accent || '#FFD60A';
   const surface = c.lighter_background || mix(bg, fg, 0.06);
+  // Botão ativo preenchido: precisa se destacar da barra; o texto sobre ele
+  // escolhe claro ou escuro pelo contraste, em qualquer tema.
+  const away = light ? '#000000' : '#ffffff';
+  const fill = ensureContrast(accent, bg, 1.9, light ? '#000000' : mix(accent, '#ffffff', 0.5));
+  const accent2 = ensureContrast(secondAccent(c, accent), bg, 1.9, light ? '#000000' : '#ffffff');
   return {
     '--bg': bg,
     '--bg2': c.dark_background || mix(bg, light ? '#ffffff' : '#000000', 0.25),
@@ -87,6 +129,14 @@ export function tokens(pal, light) {
     '--fg-bright': c.bright_foreground || fg,
     '--accent': accent,
     '--accent-fg': contrastOn(accent),
+    '--accent-fill': fill,
+    '--accent-fill-fg': contrastOn(fill),
+    '--accent2': accent2,
+    '--accent2-fg': contrastOn(accent2),
+    '--accent2-soft': mix(bg, accent2, light ? 0.14 : 0.2),
+    // Acento como texto ou ícone sobre o fundo (amarelo no claro vira ocre).
+    '--accent-ink': ensureContrast(accent, bg, 3.2, light ? '#000000' : fg),
+    '--accent-ring': mix(fill, away, 0.28),
     '--accent-soft': mix(bg, accent, light ? 0.14 : 0.18),
     '--accent-line': mix(bg, accent, 0.45),
     '--selection': c.selection || mix(bg, accent, 0.3),

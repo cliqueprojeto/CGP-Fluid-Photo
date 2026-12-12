@@ -1,5 +1,5 @@
 // Assistente: conversa com o agente que opera o app. Sem chave configurada,
-// os atalhos rápidos continuam funcionando com a IA local.
+// os atalhos rápidos continuam funcionando sem chave de IA.
 import { app, emit, on } from './state.js';
 import { t, lang } from './i18n.js';
 import { h, $, iconEl, iconBtn, btn, toast } from './ui.js';

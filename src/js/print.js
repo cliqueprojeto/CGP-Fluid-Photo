@@ -5,6 +5,7 @@ import { t, tn } from './i18n.js';
 import { h, modal, btn, select, segmented, slider, toggle, field, toast, busy } from './ui.js';
 import { makeCanvas, ctx2d, decodeBytes } from './doc.js';
 import { canvasBytes, encode } from './export.js';
+import { meta } from './library.js';
 
 export const PAPERS = [
   { id: 'a4', w: 210, h: 297 }, { id: 'a3', w: 297, h: 420 }, { id: 'a5', w: 148, h: 210 }, { id: 'a6', w: 105, h: 148 },
@@ -125,12 +126,26 @@ export async function renderPage(o, plan, index, getImg, dpi) {
     minDpi = Math.min(minDpi, res.dpi);
     const mw = Math.min(res.w, cell.w), mh = Math.min(res.h, cell.h);
     if (o.marks && !L.contact) cutMarks(x, cell.x + (cell.w - mw) / 2, cell.y + (cell.h - mh) / 2, mw, mh, s);
-    if (o.caption && cell.capY) {
-      x.fillStyle = '#333'; x.font = `${Math.round(3 * s)}px Inter, sans-serif`; x.textAlign = 'center';
-      x.fillText((im.name || '').slice(0, 60), (cell.x + cell.w / 2) * s, cell.capY * s);
+    const cap = o.caption && cell.capY ? captionFor(im, o.captionMode) : '';
+    if (cap) {
+      x.fillStyle = '#333'; x.textAlign = 'center';
+      let fs = 3 * s;
+      x.font = `${Math.round(fs)}px Inter, sans-serif`;
+      while (x.measureText(cap).width > cell.w * s * 0.96 && fs > 1.6 * s) { fs *= 0.92; x.font = `${Math.round(fs)}px Inter, sans-serif`; }
+      x.fillText(cap, (cell.x + cell.w / 2) * s, cell.capY * s);
     }
   }
   return { canvas: c, minDpi };
+}
+
+// Texto sob a foto: a legenda escrita na biblioteca (padrão, com o nome do
+// arquivo só quando não há legenda), só o nome, ou a data.
+function captionFor(im, mode = 'caption_name') {
+  const cap = (im.path && meta(im.path).caption) || '';
+  if (mode === 'caption') return cap.slice(0, 90);
+  if (mode === 'name') return (im.name || '').slice(0, 60);
+  if (mode === 'date') return im.mtime ? new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium' }).format(new Date(im.mtime)) : '';
+  return (cap || im.name || '').slice(0, 90);
 }
 
 function quality(dpi) {
@@ -169,7 +184,7 @@ export async function openPrint({ current = null, selected = [], all = [], sourc
     if (it.render) full = it.render();
     else if (it.current && current?.render) full = current.render();
     else { try { full = await decodeBytes(await window.prisma.fs.read(it.path), it.name); } catch { return null; } }
-    const r = { canvas: shrink(full, max), w0: full.width, h0: full.height, name: it.name };
+    const r = { canvas: shrink(full, max), w0: full.width, h0: full.height, name: it.name, path: it.path, mtime: it.mtime };
     // Guarda só as prévias pequenas; as de impressão ocupam muita memória.
     if (max <= 900) cache.set(key, r);
     return r;
@@ -219,7 +234,8 @@ export async function openPrint({ current = null, selected = [], all = [], sourc
       slider({ label: t('print_boost'), min: 0, max: 30, value: o.boost, format: (v) => `+${v}%`, onChange: (v) => change('boost', v) }),
       h('div', { class: 'row gap wrap' },
         toggle(t('cut_marks'), o.marks, (v) => change('marks', v)),
-        toggle(t('caption'), o.caption, (v) => change('caption', v))),
+        null),
+      field(t('print_caption'), select([['none', t('pcap_none')], ['caption_name', t('pcap_caption_name')], ['caption', t('pcap_caption')], ['name', t('pcap_name')], ['date', t('pcap_date')]].map(([value, label]) => ({ value, label })), o.caption ? o.captionMode || 'caption_name' : 'none', (v) => { o.captionMode = v === 'none' ? o.captionMode : v; change('caption', v !== 'none'); })),
       field(t('copies'), h('input', { class: 'num', type: 'number', min: 1, max: 99, value: o.copies || 1, onchange: (e) => change('copies', Math.max(1, +e.target.value)) })));
   };
   renderOpts();

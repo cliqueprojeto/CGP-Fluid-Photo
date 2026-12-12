@@ -117,17 +117,31 @@ export function choiceDialog(title, text, choices) {
 export function contextMenu(x, y, items) {
   const root = $('#ctxmenu');
   root.innerHTML = '';
-  const menu = h('div', { class: 'ctx' }, items.filter(Boolean).map((it) => it === '-' ? h('div', { class: 'ctx-sep' }) :
-    h('button', { class: `ctx-item ${it.danger ? 'danger' : ''}`, disabled: it.disabled, onclick: () => { hide(); it.action(); } },
-      iconEl(it.icon || 'chevronRight', 15), h('span', {}, it.label), it.kbd ? h('kbd', {}, it.kbd) : null)));
+  // '-' separa grupos; { head } rotula um grupo; { sub: [...] } abre um submenu.
+  const list = items.filter(Boolean).filter((it, i, a) => !(it === '-' && (i === 0 || a[i - 1] === '-' || i === a.length - 1)));
+  const menu = h('div', { class: 'ctx', role: 'menu' }, list.map((it) => it === '-' ? h('div', { class: 'ctx-sep' }) : it.head ? h('div', { class: 'ctx-head' }, it.head) :
+    h('button', { class: `ctx-item ${it.danger ? 'danger' : ''} ${it.sub ? 'has-sub' : ''}`, role: 'menuitem', disabled: it.disabled, title: it.title || '', onclick: (e) => {
+      if (it.sub) { const r = e.currentTarget.getBoundingClientRect(); hide(); contextMenu(r.right - 6, r.top - 5, it.sub); return; }
+      hide(); it.action();
+    } },
+      // color: bolinha no lugar do ícone (rótulos, catálogos); checked: marca de escolha.
+      it.color ? h('i', { class: 'ctx-dot', style: { background: it.color } }) : iconEl(it.icon || 'chevronRight', 15), h('span', {}, it.label), it.checked ? iconEl('check', 14) : null, it.kbd ? h('kbd', {}, it.kbd) : null, it.sub ? iconEl('chevronRight', 13) : null)));
   root.append(menu);
   root.hidden = false;
   const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
-  menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
-  const hide = () => { root.hidden = true; root.innerHTML = ''; document.removeEventListener('mousedown', out, true); };
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+  const buttons = () => [...menu.querySelectorAll('.ctx-item:not(:disabled)')];
+  const hide = () => { root.hidden = true; root.innerHTML = ''; document.removeEventListener('mousedown', out, true); document.removeEventListener('keydown', key, true); };
   const out = (e) => { if (!menu.contains(e.target)) hide(); };
-  setTimeout(() => document.addEventListener('mousedown', out, true), 0);
+  // Teclado: setas andam, Enter escolhe, Esc fecha.
+  const key = (e) => {
+    const bs = buttons();
+    const i = bs.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hide(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length]?.focus(); }
+  };
+  setTimeout(() => { document.addEventListener('mousedown', out, true); document.addEventListener('keydown', key, true); }, 0);
   return hide;
 }
 

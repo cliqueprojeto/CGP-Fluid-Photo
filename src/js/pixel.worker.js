@@ -1,10 +1,14 @@
 // Contas pesadas de pixels fora da janela: a interface continua respondendo e o
 // trabalho pode ser cancelado (o worker é encerrado).
-import { guidedRefine, colorKey } from './removal.js';
+import { guidedRefine, colorKey, colorBandRefine } from './removal.js';
+import { contentAwareFill } from './contentaware.js';
 
 const FNS = {
   guided: ({ img, mask, r, eps }) => guidedRefine(img, mask, r, eps),
+  // Duas passadas: a segunda parte da borda já corrigida e alcança erros maiores.
+  cloudRefine: ({ img, mask, band, r, eps }) => guidedRefine(img, colorBandRefine(img, colorBandRefine(img, mask, band), band), r, eps),
   colorKey: ({ img, opts }) => colorKey(img, opts),
+  contentAware: ({ img, mask, opts }) => contentAwareFill(img, mask, opts),
 };
 
 self.onmessage = (e) => {

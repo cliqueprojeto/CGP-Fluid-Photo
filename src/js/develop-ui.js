@@ -2,11 +2,14 @@
 // gradação, detalhe, efeitos, máscaras locais e predefinições.
 import { app, emit, on, saveSettings } from './state.js';
 import { t } from './i18n.js';
-import { h, iconEl, btn, iconBtn, slider, segmented, toggle, field, toast, modal } from './ui.js';
+import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, field, toast, modal } from './ui.js';
 import { ADJUST_DEFAULTS, autoEnhance, curveLUT } from './adjust.js';
 import { scaledCanvas, canvasData, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, toScreen, toImage, view } from './stage.js';
-import { devDefaults, BANDS, BAND_COLORS, LOCAL_KEYS, DEV_PRESETS, presetAdjust, neutralWB, maskWeights, paramCurveLUT, IDENT } from './develop.js';
+import { filterBanner } from './panels.js';
+import { devDefaults, BANDS, BAND_COLORS, LOCAL_KEYS, DEV_PRESETS, presetAdjust, neutralWB, maskWeights, maskNeedsColor, paramCurveLUT, IDENT } from './develop.js';
+import * as ops from './ops.js';
+import { isCancel, contextMenu } from './ui.js';
 
 const RANGES = { exposure: [-100, 100], contrast: [-100, 100], highlights: [-100, 100], shadows: [-100, 100], whites: [-100, 100], blacks: [-100, 100], temperature: [-100, 100], tint: [-100, 100], vibrance: [-100, 100], saturation: [-100, 100], clarity: [-100, 100], sharpness: [0, 150], vignette: [-100, 100], grain: [0, 100] };
 const fmt = (min) => (v) => (v > 0 && min < 0 ? `+${Math.round(v)}` : `${Math.round(v)}`);
@@ -222,23 +225,137 @@ function wheel(region, size = 92) {
 }
 
 // ---------- máscaras locais ----------
-const newMaskId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-function addMask(kind) {
+// Cada máscara junta partes (somar, subtrair, cruzar, inverter) e tem os seus
+// próprios ajustes. As partes de IA (objeto, assunto, céu, fundo, pessoas,
+// descrição) são contornadas na nuvem; as outras são desenhadas aqui.
+const newId = (p = 'm') => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+export const MASK_KINDS = [
+  { id: 'object', icon: 'scan', ai: true }, { id: 'describe', icon: 'type', ai: true }, { id: 'subject', icon: 'user', ai: true },
+  { id: 'sky', icon: 'cloud', ai: true }, { id: 'background', icon: 'image', ai: true }, { id: 'people', icon: 'users', ai: true },
+  { id: 'brush', icon: 'brush' }, { id: 'linear', icon: 'gradientLinear' }, { id: 'radial', icon: 'gradientRadial' },
+  { id: 'luminance', icon: 'sun' }, { id: 'color', icon: 'pipette' },
+];
+const kindOf = (p) => (p.kind === 'ai' ? p.ai : p.kind);
+const kindIcon = (p) => MASK_KINDS.find((k) => k.id === kindOf(p))?.icon || 'layers';
+const OVERLAY_COLORS = ['#ff2d55', '#30d158', '#0a84ff', '#ffd60a', '#ffffff'];
+const overlay = () => (app.settings.devOverlay ||= { color: '#ff2d55', opacity: 50, pins: true });
+
+// Máscaras antigas (uma forma só) viram máscaras com uma parte.
+function normMask(m) {
+  if (m.parts) return m;
+  const part = { id: newId('p'), mode: 'add', on: true };
+  for (const k of Object.keys(m)) if (!['id', 'on', 'amount', 'adj', 'name'].includes(k)) { part[k] = m[k]; delete m[k]; }
+  m.parts = [part];
+  return m;
+}
+function newPart(kind, extra = {}) {
+  const p = { id: newId('p'), kind, mode: 'add', invert: false, on: true };
+  if (kind === 'linear') Object.assign(p, { x0: 0.5, y0: 0.05, x1: 0.5, y1: 0.55 });
+  if (kind === 'radial') Object.assign(p, { cx: 0.5, cy: 0.5, rx: 0.25, ry: 0.25, rot: 0, feather: 50 });
+  if (kind === 'brush') p.strokes = [];
+  if (kind === 'luminance') Object.assign(p, { lo: 60, hi: 100, feather: 30 });
+  if (kind === 'color') Object.assign(p, { color: null, tol: 30, feather: 40 });
+  return Object.assign(p, extra);
+}
+const curMask = () => doc()?.adjust.dev?.masks?.find((m) => m.id === app.devMask) || null;
+function curPart() {
+  const m = curMask();
+  if (!m?.parts) return m;
+  return m.parts.find((p) => p.id === app.devPart) || m.parts[m.parts.length - 1] || null;
+}
+
+// Põe a parte numa máscara (nova ou a escolhida), com o modo pedido.
+function commitPart(part, { maskId = null, mode = 'add' } = {}) {
   const D = dev();
   begin('mask-add');
-  const base = { id: newMaskId(), kind, on: true, invert: false, amount: 100, adj: Object.fromEntries(LOCAL_KEYS.map((k) => [k, 0])) };
-  if (kind === 'linear') Object.assign(base, { x0: 0.5, y0: 0.05, x1: 0.5, y1: 0.55 });
-  if (kind === 'radial') Object.assign(base, { cx: 0.5, cy: 0.5, rx: 0.25, ry: 0.25, rot: 0, feather: 50 });
-  if (kind === 'brush') Object.assign(base, { strokes: [] });
-  // Sem ajuste a máscara não faz nada: começa com um pouco de exposição.
-  base.adj.exposure = kind === 'linear' ? -30 : 25;
-  D.masks.push(base);
-  app.devMask = base.id;
+  let m = maskId ? D.masks.find((x) => x.id === maskId) : null;
+  if (!m) {
+    m = { id: newId(), name: '', on: true, amount: 100, adj: Object.fromEntries(LOCAL_KEYS.map((k) => [k, 0])), parts: [] };
+    // Sem ajuste a máscara não faz nada: começa com um efeito discreto e visível.
+    const k = kindOf(part);
+    m.adj.exposure = ['linear', 'sky', 'background', 'luminance'].includes(k) ? -25 : 25;
+    D.masks.push(m);
+  }
+  normMask(m);
+  part.mode = m.parts.length ? mode : 'add';
+  m.parts.push(part);
+  app.devMask = m.id;
+  app.devPart = part.id;
   app.devMaskOverlay = true;
   touched(); end();
   app.hooks.renderPanel?.();
 }
-const curMask = () => doc()?.adjust.dev?.masks?.find((m) => m.id === app.devMask) || null;
+
+// Começa uma parte: as de IA vão à nuvem; objeto e cor esperam um clique na foto.
+async function startPart(kind, target = {}) {
+  app.devPick = null;
+  const k = MASK_KINDS.find((x) => x.id === kind);
+  if (k?.ai && !ops.segModel()) { toast(t('need_seg'), 'error', 6000); return; }
+  if (kind === 'object' || kind === 'color') {
+    app.devPick = { type: kind, ...target };
+    toast(t(kind === 'object' ? 'mask_pick_object' : 'mask_pick_color'), 'info', 4000);
+    app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); requestRender();
+    return;
+  }
+  if (kind === 'describe') {
+    const q = await askText(t('mask_describe_title'), t('mask_describe_ph'));
+    if (q) await runAI('describe', target, { query: q });
+    return;
+  }
+  if (k?.ai) return runAI(kind, target);
+  commitPart(newPart(kind), target);
+}
+
+async function runAI(ai, target, extra = {}) {
+  const d = doc();
+  try {
+    const raster = await ops.aiMask({ ai, ...extra });
+    const frac = extra.box ? { x: extra.box.x / d.width, y: extra.box.y / d.height, w: extra.box.w / d.width, h: extra.box.h / d.height } : null;
+    const pt = extra.point ? { x: extra.point.x / d.width, y: extra.point.y / d.height } : null;
+    commitPart(newPart('ai', { ai, query: extra.query || '', boxF: frac, pointF: pt, label: raster.labels?.[0] || '', raster }), target);
+  } catch (err) {
+    if (isCancel(err) || /abort/i.test(err.message)) toast(t('cancelled'), 'info');
+    else toast(`${t('mask_ai_failed')} ${String(err.message || err).slice(0, 160)}`, 'error', 7000);
+  }
+}
+
+// Refaz o contorno da IA (foto trocada, ajuste colado de outra foto).
+async function refreshPart(p) {
+  const d = doc();
+  const spec = { ai: p.ai, query: p.query };
+  if (p.boxF) spec.box = { x: p.boxF.x * d.width, y: p.boxF.y * d.height, w: p.boxF.w * d.width, h: p.boxF.h * d.height };
+  if (p.pointF) spec.point = { x: p.pointF.x * d.width, y: p.pointF.y * d.height };
+  try {
+    const raster = await ops.aiMask(spec);
+    begin('mask-refresh'); p.raster = raster; p.stale = false; touched(); end();
+    app.hooks.renderPanel?.();
+  } catch (err) { if (!isCancel(err)) toast(`${t('mask_ai_failed')} ${String(err.message || err).slice(0, 160)}`, 'error', 7000); }
+}
+
+function askText(title, placeholder, value = '') {
+  return new Promise((resolve) => {
+    const input = h('input', { class: 'text', maxlength: 120, placeholder, value });
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+    const m = modal({ title, body: input, footer: [btn(t('cancel'), '', () => finish(null), 'ghost'), btn(t('ok'), 'check', () => finish(input.value.trim() || null), 'primary')], onClose: () => finish(null) });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(input.value.trim() || null); });
+    setTimeout(() => input.focus(), 30);
+  });
+}
+
+// Efeitos prontos para uma máscara (valores dos ajustes locais).
+const MASK_EFFECTS = {
+  custom: null,
+  brighten: { exposure: 35, shadows: 20 },
+  darken: { exposure: -35, highlights: -20 },
+  dramatic_sky: { exposure: -25, highlights: -40, contrast: 25, dehaze: 30, saturation: 15, temperature: -8 },
+  pop_subject: { exposure: 15, contrast: 15, clarity: 25, saturation: 12 },
+  soften: { clarity: -45, contrast: -10, exposure: 5 },
+  warm: { temperature: 35, tint: 5 },
+  cool: { temperature: -35 },
+  mute_bg: { saturation: -55, exposure: -15, clarity: -20 },
+  golden: { temperature: 30, exposure: 12, highlights: -15, saturation: 10 },
+};
 
 // ---------- predefinições ----------
 let presetState = null; // { pr, base, k }
@@ -288,6 +405,8 @@ export function pasteSettings() {
   if (!d || !c) { toast(t('nothing_to_paste'), 'info'); return; }
   d.checkpoint('paste-settings');
   d.adjust = structuredClone(c.adjust);
+  // Contornos da IA são desta foto: em outra, ficam marcados para refazer.
+  for (const m of d.adjust.dev?.masks || []) for (const p of m.parts || []) if (p.kind === 'ai' && p.raster?.src !== ops.docKey(d)) { p.raster = null; p.stale = true; }
   d.filter = c.filter; d.filterStrength = c.filterStrength;
   touched(); emit('doc-changed'); app.hooks.renderPanel?.();
   toast(t('settings_pasted'), 'ok');
@@ -308,6 +427,8 @@ export function developPanel(el) {
   const flat = (k, label = t(`adj_${k}`), extra = {}) => sl(label, () => A[k] || 0, (v) => { A[k] = v; }, { min: RANGES[k]?.[0] ?? -100, max: RANGES[k]?.[1] ?? 100, key: k, ...extra });
   const dv = (k, label, extra = {}) => sl(label, () => D[k], (v) => { D[k] = v; }, { key: k, ...extra });
 
+  const fb = filterBanner();
+  if (fb) el.append(fb);
   // Barra superior: antes/depois, cópia e redefinir.
   const ba = app.beforeAfter;
   el.append(h('div', { class: 'dev-bar' },
@@ -440,35 +561,96 @@ export function developPanel(el) {
 
   // Máscaras.
   const masks = D.masks;
+  masks.forEach(normMask);
   const cm = curMask();
-  const kindIcon = { linear: 'gradientLinear', radial: 'gradientRadial', brush: 'brush' };
-  el.append(fold('masks', `${t('local_masks')}${masks.length ? ` (${masks.length})` : ''}`,
-    h('div', { class: 'row gap wrap' },
-      btn(t('mask_linear'), 'gradientLinear', () => addMask('linear'), 'ghost sm'),
-      btn(t('mask_radial'), 'gradientRadial', () => addMask('radial'), 'ghost sm'),
-      btn(t('mask_brush'), 'brush', () => addMask('brush'), 'ghost sm')),
-    masks.length ? h('div', { class: 'mask-list' }, masks.map((m, i) => h('div', { class: `mask-row ${m.id === app.devMask ? 'on' : ''}` },
-      h('button', { class: 'mask-pick', onclick: () => { app.devMask = app.devMask === m.id ? null : m.id; requestRender(); app.hooks.renderPanel?.(); } },
-        iconEl(kindIcon[m.kind], 15), h('span', {}, `${t(`mask_${m.kind}`)} ${i + 1}`)),
+  const cp = curPart();
+  const ov = overlay();
+  const noAI = !ops.segModel();
+  const grid = h('div', { class: 'mask-kinds' }, MASK_KINDS.map((k) => h('button', {
+    class: `mask-kind ${k.ai && noAI ? 'noai' : ''} ${app.devPick?.type === k.id && !app.devPick.maskId ? 'on' : ''}`,
+    title: `${t(`mk_${k.id}`)} · ${t(`mk_${k.id}_hint`)}`, onclick: () => startPart(k.id, { maskId: null, mode: 'add' }),
+  }, iconEl(k.icon, 17), h('span', {}, t(`mk_${k.id}`)))));
+  const addMenu = (mode, ev) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    contextMenu(r.left, r.bottom + 4, MASK_KINDS.map((k) => ({ label: `${t(mode === 'add' ? 'mask_add_part' : 'mask_sub_part')} ${t(`mk_${k.id}`).toLowerCase()}`, icon: k.icon, disabled: k.ai && noAI, action: () => startPart(k.id, { maskId: cm.id, mode }) })));
+  };
+  const modeSeg = (p) => segmented([{ value: 'add', label: t('mask_mode_add') }, { value: 'subtract', label: t('mask_mode_sub') }, { value: 'intersect', label: t('mask_mode_int') }], p.mode || 'add', (v) => { begin('mask-mode'); p.mode = v; touched(); end(); app.hooks.renderPanel?.(); }, 'xs');
+  const partRow = (m, p, i) => h('div', { class: `part-row ${p.id === cp?.id ? 'on' : ''}` },
+    h('button', { class: 'mask-pick', onclick: () => { app.devPart = p.id; requestRender(); app.hooks.renderPanel?.(); } },
+      iconEl(kindIcon(p), 14), h('span', {}, `${t(`mk_${kindOf(p)}`)}${p.kind === 'ai' && (p.query || p.label) ? ` · ${p.query || p.label}` : ''}`),
+      p.stale || (p.kind === 'ai' && !p.raster) ? h('span', { class: 'bad small' }, ` · ${t('mask_stale')}`) : null),
+    i ? modeSeg(p) : null,
+    iconBtn('contrast', p.invert ? t('mask_inverted') : t('mask_invert'), () => { begin('mask-invert'); p.invert = !p.invert; touched(); end(); app.hooks.renderPanel?.(); }, `xs ${p.invert ? 'active' : ''}`),
+    p.kind === 'ai' ? iconBtn('refresh', t('mask_refresh'), () => refreshPart(p), 'xs') : null,
+    iconBtn('trash', t('delete'), () => { begin('part-del'); m.parts.splice(i, 1); if (!m.parts.length) { D.masks.splice(D.masks.indexOf(m), 1); app.devMask = null; } touched(); end(); app.hooks.renderPanel?.(); }, 'xs'));
+
+  const maskName = (m, i) => m.name || `${t('mask_n')} ${i + 1}`;
+  const list = masks.length ? h('div', { class: 'mask-list' }, masks.map((m, i) => h('div', { class: `mask-block ${m.id === app.devMask ? 'on' : ''}` },
+    h('div', { class: 'mask-row' },
+      h('button', { class: 'mask-pick', onclick: () => { app.devMask = app.devMask === m.id ? null : m.id; app.devPart = null; requestRender(); app.hooks.renderPanel?.(); } },
+        iconEl(kindIcon(m.parts[0] || {}), 15), h('span', {}, maskName(m, i)), h('small', { class: 'muted' }, m.parts.length > 1 ? ` · ${m.parts.length}` : '')),
       iconBtn(m.on === false ? 'eyeOff' : 'eye', t('mask_toggle'), () => { begin('mask-toggle'); m.on = m.on === false; touched(); end(); app.hooks.renderPanel?.(); }, 'xs'),
-      iconBtn('trash', t('delete'), () => { begin('mask-del'); D.masks.splice(i, 1); if (app.devMask === m.id) app.devMask = null; touched(); end(); app.hooks.renderPanel?.(); }, 'xs')))) : h('p', { class: 'hint small' }, t('masks_empty')),
-    cm ? h('div', { class: 'mask-edit' },
-      h('div', { class: 'row gap wrap' },
-        toggle(t('mask_overlay'), !!app.devMaskOverlay, (v) => { app.devMaskOverlay = v; requestRender(); }, '(O)'),
-        toggle(t('mask_invert'), !!cm.invert, (v) => { begin('mask-invert'); cm.invert = v; touched(); end(); })),
-      cm.kind === 'brush' ? h('div', {},
-        h('p', { class: 'hint small' }, t('mask_brush_hint')),
-        sl(t('brush_size'), () => Math.round((app.devBrush?.size ?? 0.06) * 1000), (v) => { (app.devBrush ||= {}).size = v / 1000; }, { min: 5, max: 300, reset: 60, key: 'brush-size' }),
-        sl(t('brush_feather'), () => app.devBrush?.feather ?? 50, (v) => { (app.devBrush ||= {}).feather = v; }, { min: 0, max: 100, reset: 50, key: 'brush-feather' }),
-        sl(t('brush_flow'), () => Math.round((app.devBrush?.flow ?? 1) * 100), (v) => { (app.devBrush ||= {}).flow = v / 100; }, { min: 5, max: 100, reset: 100, key: 'brush-flow' }),
-        toggle(t('brush_erase'), !!app.devBrush?.erase, (v) => { (app.devBrush ||= {}).erase = v; }, 'Alt')) : null,
-      cm.kind === 'radial' ? sl(t('mask_feather'), () => cm.feather, (v) => { cm.feather = v; }, { min: 0, max: 100, reset: 50, key: 'mask-feather' }) : null,
-      sl(t('amount'), () => cm.amount, (v) => { cm.amount = v; }, { min: 0, max: 200, reset: 100, key: 'mask-amount' }),
-      LOCAL_KEYS.map((k) => sl(t(k === 'dehaze' ? 'dehaze' : `adj_${k}`), () => cm.adj[k], (v) => { cm.adj[k] = v; }, { key: `m-${k}` }))) : null));
+      iconBtn('copy', t('duplicate'), () => { begin('mask-dup'); const c = structuredClone(m); c.id = newId(); c.name = `${maskName(m, i)} (2)`; c.parts.forEach((p) => { p.id = newId('p'); }); D.masks.splice(i + 1, 0, c); app.devMask = c.id; touched(); end(); app.hooks.renderPanel?.(); }, 'xs'),
+      iconBtn('pen', t('rename'), async () => { const n = await askText(t('rename'), maskName(m, i), m.name || ''); if (n !== null) { begin('mask-rename'); m.name = n; touched(); end(); app.hooks.renderPanel?.(); } }, 'xs'),
+      iconBtn('trash', t('delete'), () => { begin('mask-del'); D.masks.splice(i, 1); if (app.devMask === m.id) app.devMask = null; touched(); end(); app.hooks.renderPanel?.(); }, 'xs')),
+    m.id === app.devMask ? h('div', { class: 'mask-parts' },
+      h('div', { class: 'row gap' },
+        btn(t('mask_add'), 'plus', (ev) => addMenu('add', ev), 'ghost xs'),
+        btn(t('mask_subtract'), 'minus', (ev) => addMenu('subtract', ev), 'ghost xs')),
+      m.parts.map((p, j) => partRow(m, p, j))) : null))) : h('p', { class: 'hint small' }, t('masks_empty'));
+
+  const pick = app.devPick ? h('div', { class: 'callout' }, iconEl(app.devPick.type === 'object' ? 'scan' : 'pipette', 15),
+    h('span', { class: 'grow' }, t(app.devPick.type === 'object' ? 'mask_pick_object' : 'mask_pick_color')),
+    btn(t('cancel'), 'x', () => { app.devPick = null; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); requestRender(); }, 'ghost xs')) : null;
+
+  const ovRow = h('div', { class: 'mask-overlay' },
+    h('span', { class: 'muted small' }, t('mask_overlay')),
+    h('div', { class: 'ov-chips' }, OVERLAY_COLORS.map((c) => h('button', { class: `ov-chip ${ov.color === c ? 'on' : ''}`, style: { '--c': c }, title: c, onclick: () => { ov.color = c; app.devMaskOverlay = true; saveSettings(); requestRender(); app.hooks.renderPanel?.(); } }))),
+    toggle(t('mask_show'), !!app.devMaskOverlay, (v) => { app.devMaskOverlay = v; requestRender(); }, '(O)'),
+    toggle(t('mask_pins'), ov.pins !== false, (v) => { ov.pins = v; saveSettings(); requestRender(); }));
+  const ovOpacity = sl(t('opacity'), () => ov.opacity ?? 50, (v) => { ov.opacity = v; app.devMaskOverlay = true; }, { min: 0, max: 100, reset: 50, key: 'ov-opacity' });
+
+  // Controles da parte escolhida.
+  let partCtl = null;
+  if (cp?.kind === 'brush') partCtl = h('div', {},
+    h('p', { class: 'hint small' }, t('mask_brush_hint')),
+    sl(t('brush_size'), () => Math.round((app.devBrush?.size ?? 0.06) * 1000), (v) => { (app.devBrush ||= {}).size = v / 1000; }, { min: 5, max: 300, reset: 60, key: 'brush-size' }),
+    sl(t('brush_feather'), () => app.devBrush?.feather ?? 50, (v) => { (app.devBrush ||= {}).feather = v; }, { min: 0, max: 100, reset: 50, key: 'brush-feather' }),
+    sl(t('brush_flow'), () => Math.round((app.devBrush?.flow ?? 1) * 100), (v) => { (app.devBrush ||= {}).flow = v / 100; }, { min: 5, max: 100, reset: 100, key: 'brush-flow' }),
+    toggle(t('brush_erase'), !!app.devBrush?.erase, (v) => { (app.devBrush ||= {}).erase = v; }, 'Alt'));
+  else if (cp?.kind === 'radial') partCtl = sl(t('mask_feather'), () => cp.feather, (v) => { cp.feather = v; }, { min: 0, max: 100, reset: 50, key: 'mask-feather' });
+  else if (cp?.kind === 'luminance') partCtl = h('div', {},
+    sl(t('lum_low'), () => cp.lo, (v) => { cp.lo = Math.min(v, cp.hi); }, { min: 0, max: 100, reset: 60, key: 'lum-lo', track: 'linear-gradient(90deg,#000,#fff)' }),
+    sl(t('lum_high'), () => cp.hi, (v) => { cp.hi = Math.max(v, cp.lo); }, { min: 0, max: 100, reset: 100, key: 'lum-hi', track: 'linear-gradient(90deg,#000,#fff)' }),
+    sl(t('mask_feather'), () => cp.feather, (v) => { cp.feather = v; }, { min: 0, max: 100, reset: 30, key: 'lum-fe' }));
+  else if (cp?.kind === 'color') partCtl = h('div', {},
+    h('div', { class: 'row gap' }, h('span', { class: 'swatch-lg', style: { '--c': cp.color ? `rgb(${cp.color.map((v) => Math.round(v * 255)).join(',')})` : 'transparent' } }),
+      btn(t('mask_repick'), 'pipette', () => { app.devPick = { type: 'color', partId: cp.id, maskId: cm.id }; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); }, 'ghost xs')),
+    sl(t('tolerance'), () => cp.tol, (v) => { cp.tol = v; }, { min: 0, max: 100, reset: 30, key: 'col-tol' }),
+    sl(t('mask_feather'), () => cp.feather, (v) => { cp.feather = v; }, { min: 0, max: 100, reset: 40, key: 'col-fe' }));
+
+  const order = ['temperature', 'tint', 'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'clarity', 'dehaze', 'saturation'];
+  const effect = cm ? h('div', { class: 'mask-edit' },
+    field(t('mask_effect'), select(Object.keys(MASK_EFFECTS).map((k) => ({ value: k, label: t(`mfx_${k}`) })), 'custom', (v) => {
+      const fx = MASK_EFFECTS[v];
+      if (!fx) return;
+      begin('mask-effect');
+      for (const k of LOCAL_KEYS) cm.adj[k] = fx[k] || 0;
+      touched(); end(); refresh();
+    })),
+    sl(t('amount'), () => cm.amount, (v) => { cm.amount = v; }, { min: 0, max: 200, reset: 100, key: 'mask-amount' }),
+    order.map((k) => sl(t(k === 'dehaze' ? 'dehaze' : `adj_${k}`), () => cm.adj[k], (v) => { cm.adj[k] = v; }, { key: `m-${k}` }))) : null;
+
+  el.append(fold('masks', `${t('local_masks')}${masks.length ? ` (${masks.length})` : ''}`,
+    h('h5', { class: 'fold-sub' }, t('mask_create')), grid,
+    noAI ? h('p', { class: 'hint small' }, iconEl('cloud', 12), ' ', t('need_seg')) : null,
+    pick, list,
+    masks.length ? h('div', { class: 'mask-ov-box' }, ovRow, ovOpacity) : null,
+    partCtl, effect));
 
   el.append(h('p', { class: 'hint small' }, t('dblclick_reset')));
   // Abre a seção de máscaras quando há uma selecionada.
-  if (cm) el.querySelectorAll('details.fold').forEach((f) => { if (f.querySelector('.mask-edit')) f.open = true; });
+  if (cm || app.devPick) el.querySelectorAll('details.fold').forEach((f) => { if (f.querySelector('.mask-kinds')) f.open = true; });
 }
 
 // ---------- palco: conta-gotas, alças das máscaras, sobreposições ----------
@@ -491,6 +673,17 @@ function maskHandles(m) {
   }
   return [];
 }
+// Cor média (5×5) da foto original no ponto, em 0–1.
+function sampleColor(ix, iy) {
+  const d = doc();
+  const s = scaledCanvas(d.base, 1600);
+  const k = s.width / d.width;
+  const x0 = Math.max(0, Math.round(ix * k) - 2), y0 = Math.max(0, Math.round(iy * k) - 2);
+  const px = ctx2d(s).getImageData(x0, y0, 5, 5).data;
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; }
+  return [r / n / 255, g / n / 255, b / n / 255];
+}
 const devActive = () => app.mode === 'edit' && app.panel === 'adjust' && app.settings.editorMode === 'develop';
 
 export function devPointer(phase, ix, iy, e, sx, sy) {
@@ -509,7 +702,42 @@ export function devPointer(phase, ix, iy, e, sx, sy) {
     touched(); emit('doc-changed'); refresh(); app.hooks.updateCursor?.(); app.hooks.renderPanel?.();
     return true;
   }
-  const m = curMask();
+  // Esperando um clique na foto: objeto (caixa ou clique) ou cor.
+  if (app.devPick) {
+    if (phase === 'down') {
+      if (app.devPick.type === 'color') {
+        const color = sampleColor(ix, iy);
+        const pk = app.devPick;
+        app.devPick = null;
+        app.hooks.updateCursor?.();
+        const m0 = pk.partId ? dev().masks.find((x) => x.id === pk.maskId) : null;
+        const p0 = m0?.parts?.find((x) => x.id === pk.partId);
+        if (p0) { begin('mask-color'); p0.color = color; touched(); end(); app.hooks.renderPanel?.(); }
+        else commitPart(newPart('color', { color }), pk);
+        return true;
+      }
+      mdrag = { kind: 'pick', x0: ix, y0: iy, x1: ix, y1: iy };
+      return true;
+    }
+    if (mdrag?.kind === 'pick') {
+      mdrag.x1 = ix; mdrag.y1 = iy;
+      requestRender();
+      if (phase === 'up') {
+        const pk = app.devPick;
+        const box = { x: Math.min(mdrag.x0, ix), y: Math.min(mdrag.y0, iy), w: Math.abs(ix - mdrag.x0), h: Math.abs(iy - mdrag.y0) };
+        mdrag = null;
+        app.devPick = null;
+        app.hooks.updateCursor?.();
+        app.hooks.renderPanel?.();
+        // Arrasto curto vale como clique no objeto.
+        const small = box.w * view.zoom < 8 && box.h * view.zoom < 8;
+        runAI('object', pk, small ? { point: { x: ix, y: iy } } : { box });
+      }
+      return true;
+    }
+    return phase === 'move' ? false : true;
+  }
+  const m = curPart();
   if (!m) return false;
   if (phase === 'down') {
     if (m.kind === 'brush') {
@@ -533,7 +761,7 @@ export function devPointer(phase, ix, iy, e, sx, sy) {
     if (mdrag.kind === 'paint') {
       const pts = mdrag.stroke.points;
       const [lx, ly] = pts[pts.length - 1];
-      if (Math.hypot(ix / W - lx, iy / H - ly) * Math.max(W, H) * view.zoom > 3) pts.push([ix / W, iy / H]);
+      if (Math.hypot(ix / W - lx, iy / H - ly) * Math.max(W, H) * view.zoom > 1.5) pts.push([ix / W, iy / H]);
       touched();
       return true;
     }
@@ -555,11 +783,14 @@ export function devPointer(phase, ix, iy, e, sx, sy) {
   return false;
 }
 
+export const devStroking = () => mdrag?.kind === 'paint';
+
 export function devCursor(ix, iy, sx, sy) {
   if (!devActive()) return '';
-  if (app.wbPick) return 'crosshair';
-  const m = curMask();
+  if (app.wbPick || app.devPick) return 'crosshair';
+  const m = curPart();
   if (!m) return '';
+  if (overlay().pins === false) return m.kind === 'brush' ? 'crosshair' : '';
   if (m.kind === 'brush') return 'crosshair';
   return maskHandles(m).some((hd) => { const [hx, hy] = toScreen(hd.x, hd.y); return Math.hypot(hx - sx, hy - sy) < 12; }) ? 'move' : '';
 }
@@ -588,11 +819,18 @@ export function devImageOverlay(ctx, pv, W, H) {
   if (m) {
     const k = Math.min(1, 480 / Math.max(W, H));
     const w = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k));
-    const key = `${JSON.stringify(m)}|${w}x${hh}`;
+    const ov = overlay();
+    const d = doc();
+    const key = `${JSON.stringify(m, (kk, v) => (kk === 'raster' ? v?.id || '' : kk === 'adj' || kk === 'amount' || kk === 'name' ? undefined : v))}|${w}x${hh}|${ov.color}|${ov.opacity}|${d.baseVersion}`;
     if (ovCache.maskKey !== key) {
-      const wts = maskWeights(m, w, hh);
+      let rgba = null;
+      if (maskNeedsColor(m)) { const sm = makeCanvas(w, hh); const sx = ctx2d(sm); sx.drawImage(d.base, 0, 0, w, hh); rgba = sx.getImageData(0, 0, w, hh).data; }
+      const wts = maskWeights(m, w, hh, rgba);
       const c = makeCanvas(w, hh); const x = ctx2d(c); const id = x.createImageData(w, hh);
-      for (let i = 0; i < wts.length; i++) { id.data[i * 4] = 255; id.data[i * 4 + 1] = 45; id.data[i * 4 + 2] = 85; id.data[i * 4 + 3] = wts[i] * 150; }
+      const col = ov.color || '#ff2d55';
+      const cr = parseInt(col.slice(1, 3), 16), cg = parseInt(col.slice(3, 5), 16), cb = parseInt(col.slice(5, 7), 16);
+      const a = ((ov.opacity ?? 50) / 100) * 255;
+      for (let i = 0; i < wts.length; i++) { id.data[i * 4] = cr; id.data[i * 4 + 1] = cg; id.data[i * 4 + 2] = cb; id.data[i * 4 + 3] = wts[i] * a; }
       x.putImageData(id, 0, 0);
       ovCache.mask = c; ovCache.maskKey = key;
     }
@@ -603,9 +841,15 @@ export function devImageOverlay(ctx, pv, W, H) {
 // Em pixels de tela: alças das máscaras e o pincel.
 export function devScreenOverlay(ctx, pointer) {
   if (!devActive()) return;
-  const m = curMask();
-  if (!m) return;
   const d = doc();
+  if (mdrag?.kind === 'pick') {
+    const [x0, y0] = toScreen(Math.min(mdrag.x0, mdrag.x1), Math.min(mdrag.y0, mdrag.y1)), [x1, y1] = toScreen(Math.max(mdrag.x0, mdrag.x1), Math.max(mdrag.y0, mdrag.y1));
+    ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.lineWidth = 1.4; ctx.strokeStyle = '#fff'; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.restore();
+    return;
+  }
+  const m = curPart();
+  if (!m || (overlay().pins === false && m.kind !== 'brush')) return;
   const accent = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#8b9cff';
   ctx.save();
   ctx.lineWidth = 1.5;
@@ -652,8 +896,9 @@ export function devKey(e) {
   if (app.panel !== 'adjust') return false;
   if (k === 'w' || k === 'W') { app.wbPick = !app.wbPick; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); return true; }
   if ((k === 'o' || k === 'O') && curMask()) { app.devMaskOverlay = !app.devMaskOverlay; requestRender(); app.hooks.renderPanel?.(); return true; }
+  if (k === 'Escape' && app.devPick) { app.devPick = null; mdrag = null; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); requestRender(); return true; }
   return false;
 }
 
-Object.assign(app.hooks, { devPointer, devCursor, devImageOverlay, devScreenOverlay, devKey });
+Object.assign(app.hooks, { devPointer, devCursor, devImageOverlay, devScreenOverlay, devKey, devStroking });
 void toImage;

@@ -42,11 +42,11 @@ function argValue(name) {
   return i >= 0 ? process.argv[i + 1] : null;
 }
 
-// Perfil do usuário: preferências, chaves e modelos baixados.
+// Perfil do usuário: preferências e chaves.
 const PROFILE_DIR = path.join(app.getPath('appData'), 'GCP-Fluid-Photo');
 // Nomes anteriores do app. Na primeira execução com o nome novo, o perfil antigo
 // muda de pasta sem perder nada; se a versão antiga ainda estiver aberta, ele é
-// copiado (preferências, chaves e modelos) e o original fica com ela.
+// copiado (preferências e chaves) e o original fica com ela.
 const OLD_PROFILES = ['GCP-Prisma'].map((n) => path.join(app.getPath('appData'), n));
 function migrateProfile() {
   if (fs.existsSync(PROFILE_DIR)) return;
@@ -63,7 +63,6 @@ function migrateProfile() {
     for (const f of ['settings.json', 'keys.bin']) {
       if (fs.existsSync(path.join(old, f))) fs.copyFileSync(path.join(old, f), path.join(PROFILE_DIR, f));
     }
-    if (fs.existsSync(path.join(old, 'models'))) fs.cpSync(path.join(old, 'models'), path.join(PROFILE_DIR, 'models'), { recursive: true });
   } catch (err) { console.error('migração do perfil:', err.message); }
 }
 
@@ -375,7 +374,7 @@ function createWindow() {
   if (SCREENSHOT) win.setSize(1500, 940);
   win.loadURL('prisma://app/index.html');
   win.once('ready-to-show', () => { if (!SCREENSHOT) win.show(); });
-  win.on('closed', () => { win = null; killHost('quit'); abortAI(); });
+  win.on('closed', () => { win = null; abortAI(); });
   // Fechar sempre funciona: a página decide (pergunta se há algo não salvo), mas se
   // ela não responder em 2,5 s a janela é encerrada e a IA local para junto.
   win.on('close', () => {
@@ -386,7 +385,6 @@ function createWindow() {
     let answered = false;
     const pong = (_e, v) => { if (v === id) answered = true; };
     ipcMain.on('app:pong', pong);
-    killHost('cancelled');
     abortAI();
     win.webContents.send('app:ping', id);
     setTimeout(() => {
@@ -398,6 +396,13 @@ function createWindow() {
 
   if (SCREENSHOT) {
     // Modo de verificação: desenha a janela fora da tela, roda um roteiro e salva a imagem.
+    // Capturas no meio do roteiro (só existe neste modo de verificação).
+    ipcMain.handle('test:shot', async (_e, file) => {
+      if (typeof file !== 'string' || !file.endsWith('.png')) return false;
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(file, img.toPNG());
+      return true;
+    });
     win.webContents.once('did-finish-load', async () => {
       try {
         await new Promise((r) => setTimeout(r, 1200));
@@ -426,121 +431,17 @@ function handle(name, fn) {
   ipcMain.handle(name, async (_e, ...args) => fn(...args));
 }
 
-// ---------- IA local nativa ----------
-// O ONNX Runtime nativo roda os modelos grandes (BiRefNet, LaMa) na CPU sem o teto
-// de 4 GB do WebAssembly e bem mais rápido. Os modelos são baixados uma vez para a
-// pasta de dados do app. Sem o binário (outra plataforma), a janela usa a versão web.
-const NATIVE_MODELS = {
-  birefnet: { url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx', file: 'birefnet-lite-fp32.onnx' },
-  lama: { url: 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx', file: 'lama-fp32.onnx' },
-};
-const ORT_BINDING = path.join(__dirname, 'native', 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node');
-const nativeAvailable = () => fs.existsSync(ORT_BINDING);
-const modelsDir = () => path.join(app.getPath('userData'), 'models');
-const downloads = {};
-const downloadCtrls = new Set();
-
-async function ensureNativeModel(key, onProgress) {
-  const m = NATIVE_MODELS[key];
-  if (!m) throw new Error(`modelo desconhecido: ${key}`);
-  const file = path.join(modelsDir(), m.file);
-  if (fs.existsSync(file)) return file;
-  if (downloads[key]) return downloads[key];
-  downloads[key] = (async () => {
-    fs.mkdirSync(modelsDir(), { recursive: true });
-    const tmp = `${file}.part`;
-    const { net: enet } = require('electron');
-    const ctrl = new AbortController();
-    downloadCtrls.add(ctrl);
-    let res;
-    try { res = await enet.fetch(m.url, { signal: ctrl.signal }); } catch (err) { downloadCtrls.delete(ctrl); throw ctrl.signal.aborted ? new Error('cancelled') : err; }
-    if (!res.ok) throw new Error(`download ${res.status}`);
-    const total = Number(res.headers.get('content-length')) || 0;
-    const out = fs.createWriteStream(tmp);
-    let loaded = 0;
-    const reader = res.body.getReader();
-    for (;;) {
-      let chunk;
-      try { chunk = await reader.read(); } catch (err) { out.destroy(); fs.rmSync(tmp, { force: true }); downloadCtrls.delete(ctrl); throw ctrl.signal.aborted ? new Error('cancelled') : err; }
-      const { done, value } = chunk;
-      if (done) break;
-      loaded += value.length;
-      if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
-      onProgress?.(loaded, total);
-    }
-    await new Promise((r, j) => out.end((err) => (err ? j(err) : r())));
-    downloadCtrls.delete(ctrl);
-    if (total && loaded !== total) { fs.rmSync(tmp, { force: true }); throw new Error('download incompleto'); }
-    fs.renameSync(tmp, file);
-    return file;
-  })().finally(() => { delete downloads[key]; });
-  return downloads[key];
+// ---------- limpeza da antiga IA local ----------
+// A IA agora roda só na nuvem. Os modelos que versões anteriores baixaram para o
+// perfil (centenas de MB) são apagados uma vez; nada mais é baixado.
+function removeOldModels() {
+  const dir = path.join(app.getPath('userData'), 'models');
+  if (!fs.existsSync(dir)) return;
+  fs.rm(dir, { recursive: true, force: true }, (err) => { if (err) console.error('limpeza dos modelos:', err.message); });
 }
-
-// Processo auxiliar com o ONNX Runtime (dentro do processo principal o binário derruba o app).
-let ortHost = null;
-let ortSeq = 0;
-const ortPending = new Map();
-function host() {
-  if (ortHost) return ortHost;
-  const { fork } = require('node:child_process');
-  // Metade dos núcleos e prioridade baixa: o computador continua usável enquanto a IA trabalha.
-  const threads = Math.max(2, Math.floor(os.cpus().length / 2));
-  ortHost = fork(path.join(__dirname, 'native', 'ort-host.js'), [], {
-    execPath: process.execPath,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', FLUID_THREADS: String(threads) },
-    serialization: 'advanced',
-    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-  });
-  try { os.setPriority(ortHost.pid, 10); } catch { /* sem permissão: segue na prioridade normal */ }
-  ortHost.on('message', (m) => {
-    const p = ortPending.get(m.id);
-    if (!p) return;
-    ortPending.delete(m.id);
-    m.ok ? p.resolve(m) : p.reject(new Error(m.error));
-  });
-  const me = ortHost;
-  me.on('exit', (code) => {
-    const why = me.cancelled ? 'cancelled' : `a IA local parou (código ${code})`;
-    for (const p of ortPending.values()) p.reject(new Error(why));
-    ortPending.clear();
-    if (ortHost === me) ortHost = null;
-  });
-  return ortHost;
-}
-// Encerra o processo da IA na hora (cancelar, fechar a janela). O próximo uso abre outro.
-function killHost(reason = 'cancelled') {
-  if (!ortHost) return;
-  ortHost.cancelled = reason === 'cancelled';
-  try { ortHost.kill('SIGKILL'); } catch { /* já saiu */ }
-  ortHost = null;
-}
-function hostCall(msg) {
-  const id = ++ortSeq;
-  return new Promise((resolve, reject) => { ortPending.set(id, { resolve, reject }); host().send({ ...msg, id }); });
-}
-app.on('will-quit', () => { killHost('quit'); abortAI(); for (const c of downloadCtrls) c.abort(); });
+app.whenReady().then(removeOldModels);
+app.on('will-quit', () => abortAI());
 handle('ai:abort', () => { abortAI(); return true; });
-handle('localai:cancel', () => { killHost('cancelled'); for (const c of downloadCtrls) c.abort(); downloadCtrls.clear(); return true; });
-
-handle('localai:native-status', () => ({
-  available: nativeAvailable(),
-  birefnet: fs.existsSync(path.join(modelsDir(), NATIVE_MODELS.birefnet.file)),
-  lama: fs.existsSync(path.join(modelsDir(), NATIVE_MODELS.lama.file)),
-}));
-handle('localai:native-clear', async () => {
-  if (ortHost) await hostCall({ type: 'release' }).catch(() => {});
-  fs.rmSync(modelsDir(), { recursive: true, force: true });
-  return true;
-});
-ipcMain.handle('localai:run', async (e, { model, reqId, feeds }) => {
-  const send = (payload) => { if (!e.sender.isDestroyed()) e.sender.send('localai:progress', { reqId, ...payload }); };
-  if (!nativeAvailable()) throw new Error('native-unavailable');
-  const file = await ensureNativeModel(model, (loaded, total) => send({ loaded, total }));
-  send({ stage: 'running' });
-  const r = await hostCall({ type: 'run', file, feeds });
-  return { outputs: r.outputs };
-});
 
 handle('app:info', () => ({ version: VERSION, platform: process.platform, locale: app.getLocale(), systemLocales: app.getPreferredSystemLanguages?.() || [], omarchyLanguage: omarchyLanguage(), home: HOME, pictures: app.getPath('pictures'), screenshot: !!SCREENSHOT }));
 handle('app:pending-files', () => { const f = pendingFiles; pendingFiles = []; return f; });
@@ -598,21 +499,134 @@ handle('fs:trash', async (p) => { await shell.trashItem(p); return true; });
 handle('fs:reveal', (p) => shell.showItemInFolder(p));
 handle('fs:exists', (p) => fs.existsSync(p));
 
-handle('clip:read-image', () => {
-  const img = clipboard.readImage();
-  if (!img.isEmpty()) return new Uint8Array(img.toPNG());
-  // Gerenciadores de arquivos copiam caminhos, não pixels.
-  const txt = clipboard.readText().trim();
-  const uri = clipboard.read('text/uri-list') || txt;
-  const first = uri.split(/\r?\n/).find((l) => l.startsWith('file://') || l.startsWith('/'));
-  if (first) {
-    const p = first.startsWith('file://') ? decodeURIComponent(new URL(first).pathname) : first;
-    if (IMAGE_EXT.has(path.extname(p).toLowerCase()) && fs.existsSync(p)) return { path: p };
+// ---------- área de transferência ----------
+// O Electron 44 trocou writeImage/readImage pela API assíncrona com ClipboardItem,
+// e a leitura de imagens no Wayland volta vazia. Gravar usa o ClipboardItem (ou o
+// wl-copy do sistema); ler usa o wl-paste, com o Electron como reserva.
+function runBuf(cmd, args, input) {
+  return new Promise((resolve, reject) => {
+    const { execFile } = require('node:child_process');
+    const child = execFile(cmd, args, { encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, timeout: 5000 }, (err, out) => (err ? reject(err) : resolve(out)));
+    if (input) child.stdin.end(input); else child.stdin.end();
+  });
+}
+const wayland = () => !!process.env.WAYLAND_DISPLAY;
+const IMG_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/gif', 'image/avif', 'image/tiff'];
+
+async function clipWriteImage(bytes) {
+  const buf = Buffer.from(bytes);
+  if (typeof clipboard.writeImage === 'function') { clipboard.writeImage(nativeImage.createFromBuffer(buf)); return true; }
+  try {
+    const { ClipboardItem } = require('electron');
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([buf], { type: 'image/png' }) })]);
+    return true;
+  } catch (err) {
+    if (!wayland()) throw err;
+    await runBuf('wl-copy', ['--type', 'image/png'], buf);
+    return true;
+  }
+}
+
+function pathFromList(list) {
+  const first = String(list || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith('file://') || l.startsWith('/'));
+  if (!first) return null;
+  const p = first.startsWith('file://') ? decodeURIComponent(new URL(first).pathname) : first;
+  return IMAGE_EXT.has(path.extname(p).toLowerCase()) && fs.existsSync(p) ? p : null;
+}
+
+async function clipReadImage() {
+  if (typeof clipboard.readImage === 'function') { const img = clipboard.readImage(); if (!img.isEmpty()) return new Uint8Array(img.toPNG()); }
+  if (wayland()) {
+    const types = (await runBuf('wl-paste', ['--list-types']).catch(() => Buffer.alloc(0))).toString().split('\n').map((x) => x.trim());
+    const ty = IMG_TYPES.find((x) => types.includes(x));
+    if (ty) { const b = await runBuf('wl-paste', ['--no-newline', '--type', ty]).catch(() => null); if (b?.length) return new Uint8Array(b); }
+    // Gerenciadores de arquivos copiam caminhos, não pixels.
+    if (types.includes('text/uri-list')) { const p = pathFromList((await runBuf('wl-paste', ['--no-newline', '--type', 'text/uri-list']).catch(() => '')).toString()); if (p) return { path: p }; }
+  }
+  try {
+    for (const it of await clipboard.read()) for (const ty of it.types || []) {
+      if (IMG_TYPES.includes(ty)) return new Uint8Array(await (await it.getType(ty)).arrayBuffer());
+      if (ty === 'text/uri-list') { const p = pathFromList(await (await it.getType(ty)).text()); if (p) return { path: p }; }
+    }
+  } catch { /* sem a API nova: segue para o texto */ }
+  const p = pathFromList(String((await clipboard.readText()) || '').trim());
+  return p ? { path: p } : null;
+}
+handle('clip:read-image', () => clipReadImage());
+handle('clip:write-image', (bytes) => clipWriteImage(bytes));
+handle('clip:write-text', async (t) => { await clipboard.writeText(String(t)); return true; });
+
+// Arquivos na área de transferência (como o gerenciador de arquivos copia):
+// colar numa conversa anexa o arquivo, e a figurinha .webp vai como figurinha.
+async function clipWriteFiles(files) {
+  const list = files.filter((f) => typeof f === 'string' && path.isAbsolute(f) && fs.existsSync(f));
+  if (!list.length) return false;
+  const uris = list.map((f) => require('node:url').pathToFileURL(f).href);
+  if (wayland()) {
+    try { await runBuf('wl-copy', ['--type', 'text/uri-list'], Buffer.from(uris.join('\r\n') + '\r\n')); return true; } catch { /* segue */ }
+  }
+  await clipboard.writeText(uris.join('\n'));
+  return true;
+}
+handle('clip:write-files', (files) => clipWriteFiles(Array.isArray(files) ? files : [files]));
+
+// ---------- WhatsApp ----------
+// Abre o WhatsApp que existir: o app instalado (inclusive o web app do
+// Omarchy, que é um .desktop) ou o WhatsApp Web no navegador padrão.
+function desktopDirs() {
+  const dataHome = process.env.XDG_DATA_HOME || path.join(HOME, '.local/share');
+  const dirs = (process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':');
+  return [dataHome, ...dirs, '/var/lib/flatpak/exports/share', path.join(HOME, '.local/share/flatpak/exports/share')].map((d) => path.join(d, 'applications'));
+}
+function findWhatsAppEntry() {
+  for (const dir of desktopDirs()) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const n of names) {
+      if (!n.endsWith('.desktop')) continue;
+      let txt = '';
+      try { txt = fs.readFileSync(path.join(dir, n), 'utf8'); } catch { continue; }
+      const name = /^Name=(.*)$/m.exec(txt)?.[1] || '';
+      if (!/whats\s*app|zapzap|whatsie|whatsdesk/i.test(`${n} ${name}`)) continue;
+      if (/^NoDisplay=true/m.test(txt) || /^Hidden=true/m.test(txt)) continue;
+      const exec = /^Exec=(.*)$/m.exec(txt)?.[1];
+      if (exec) return { file: path.join(dir, n), exec };
+    }
   }
   return null;
+}
+function splitExec(exec) {
+  const out = [];
+  const re = /"((?:[^"\\]|\\.)*)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(exec))) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2]);
+  return out.filter((a) => !/^%[a-zA-Z]$/.test(a));
+}
+handle('share:whatsapp', async ({ text } = {}) => {
+  if (text) { await shell.openExternal(`https://wa.me/?text=${encodeURIComponent(String(text))}`); return { via: 'web' }; }
+  const entry = findWhatsAppEntry();
+  if (entry) {
+    const [cmd, ...args] = splitExec(entry.exec);
+    try {
+      const { spawn } = require('node:child_process');
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      child.on('error', () => shell.openExternal('https://web.whatsapp.com/'));
+      child.unref();
+      return { via: 'app', name: path.basename(entry.file, '.desktop') };
+    } catch { /* cai no navegador */ }
+  }
+  await shell.openExternal('https://web.whatsapp.com/');
+  return { via: 'web' };
 });
-handle('clip:write-image', (bytes) => { clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(bytes))); return true; });
-handle('clip:write-text', (t) => { clipboard.writeText(String(t)); return true; });
+
+// Arrastar da janela para outro app (a conversa do WhatsApp, o navegador, uma pasta).
+ipcMain.on('drag:start', (e, { files, icon }) => {
+  const list = (Array.isArray(files) ? files : [files]).filter((f) => typeof f === 'string' && path.isAbsolute(f) && fs.existsSync(f));
+  if (!list.length) return;
+  let img = icon ? nativeImage.createFromBuffer(Buffer.from(icon)) : nativeImage.createEmpty();
+  if (img.isEmpty()) img = nativeImage.createFromBuffer(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  e.sender.startDrag(list.length > 1 ? { file: list[0], files: list, icon: img } : { file: list[0], icon: img });
+});
 
 handle('shell:open', (url) => { if (/^(https?:|mailto:)/.test(url)) shell.openExternal(url); });
 

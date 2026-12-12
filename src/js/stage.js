@@ -88,7 +88,7 @@ export function requestRender() {
   raf = requestAnimationFrame(() => { raf = 0; render(); });
 }
 
-export function maskChanged() { maskDirty = true; requestRender(); }
+export function maskChanged() { maskDirty = true; maskRect = null; requestRender(); }
 
 function checkerPattern() {
   if (checker && checker.key === getComputedStyle(document.body).getPropertyValue('--checker-a')) return checker.pat;
@@ -104,20 +104,39 @@ function checkerPattern() {
 
 const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
 
+// A sobreposição da máscara é refeita só no retângulo pintado desde o último
+// quadro (pincel), não na foto inteira: em fotos grandes o traço não engasga.
+let maskRect = null, maskTint = '';
+export function maskStamp(x, y, r) {
+  const b = { x0: Math.floor(x - r - 1), y0: Math.floor(y - r - 1), x1: Math.ceil(x + r + 1), y1: Math.ceil(y + r + 1) };
+  if (!maskDirty || maskRect) maskRect = maskRect ? { x0: Math.min(maskRect.x0, b.x0), y0: Math.min(maskRect.y0, b.y0), x1: Math.max(maskRect.x1, b.x1), y1: Math.max(maskRect.y1, b.y1) } : b;
+  maskDirty = true;
+}
 function updateMaskCanvas() {
   const m = app.mask;
-  if (!m) { maskCanvas = null; return; }
+  if (!m) { maskCanvas = null; maskRect = null; return; }
+  const tint = css('--accent') || '#8bdbfa';
+  const full = !maskCanvas || maskCanvas.width !== m.w || maskCanvas.height !== m.h || !maskRect || tint !== maskTint;
   if (!maskCanvas || maskCanvas.width !== m.w || maskCanvas.height !== m.h) maskCanvas = makeCanvas(m.w, m.h);
-  const id = new ImageData(m.w, m.h);
-  const [r, g, b] = hexToRgb(css('--accent') || '#8bdbfa');
-  const d = id.data;
-  for (let p = 0, i = 0; p < m.data.length; p++, i += 4) {
-    const v = m.data[p];
-    if (!v) continue;
-    d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = v * 0.5;
-  }
-  ctx2d(maskCanvas).putImageData(id, 0, 0);
+  maskTint = tint;
+  const x0 = full ? 0 : Math.max(0, maskRect.x0), y0 = full ? 0 : Math.max(0, maskRect.y0);
+  const x1 = full ? m.w : Math.min(m.w, maskRect.x1), y1 = full ? m.h : Math.min(m.h, maskRect.y1);
+  maskRect = null;
   maskDirty = false;
+  if (x1 <= x0 || y1 <= y0) return;
+  const w = x1 - x0, hh = y1 - y0;
+  const id = new ImageData(w, hh);
+  const [r, g, b] = hexToRgb(tint);
+  const d = id.data, M = m.data;
+  for (let yy = 0; yy < hh; yy++) {
+    let p = (y0 + yy) * m.w + x0, i = yy * w * 4;
+    for (let xx = 0; xx < w; xx++, p++, i += 4) {
+      const v = M[p];
+      if (!v) continue;
+      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = v * 0.5;
+    }
+  }
+  ctx2d(maskCanvas).putImageData(id, x0, y0);
 }
 
 function hexToRgb(hex) {
@@ -539,6 +558,7 @@ function onDblClick(e) {
   if (app.tool === 'select') {
     const o = selectedObj();
     if (o?.type === 'text' || o?.type === 'balloon') editText(o);
+    else if (o?.type === 'sticker' && o.badge) app.hooks.editBadge?.(o);
   }
 }
 
@@ -589,7 +609,8 @@ function onDown(e) {
       drag = { type: 'mask-paint', last: [ix, iy] };
       ensureMask();
       paintMask(app.mask.data, app.mask.w, app.mask.h, ix, iy, app.brush.size / 2, app.brush.hardness, app.maskTool === 'erase' ? 0 : 255);
-      maskChanged();
+      maskStamp(ix, iy, app.brush.size / 2);
+      requestRender();
     } else if (app.maskTool === 'box') drag = { type: 'box-select', x0: ix, y0: iy, x1: ix, y1: iy };
     else if (app.maskTool === 'wand') {
       ensureMask();
@@ -710,6 +731,17 @@ function onMove(e) {
     }
     return;
   }
+  // Traços (pincéis, caneta, borracha): usa todos os pontos que o mouse ou a
+  // caneta mandaram desde o último quadro, não só o último. Curvas rápidas
+  // saem redondas em vez de serrilhadas.
+  const stroke = drag.type === 'mask-paint' || drag.type === 'alpha' || (drag.type === 'create' && drag.o?.points) || (drag.type === 'dev' && app.hooks.devStroking?.());
+  const evs = stroke && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  if (evs.length > 1) for (const ce of evs) { const [cx, cy] = local(ce); const [jx, jy] = toImage(cx, cy); dragMove(ce, cx, cy, jx, jy); }
+  else dragMove(e, sx, sy, ix, iy);
+  requestRender();
+}
+
+function dragMove(e, sx, sy, ix, iy) {
   const d = app.doc;
   switch (drag.type) {
     case 'dev':
@@ -799,17 +831,17 @@ function onMove(e) {
     case 'mask-paint': {
       const [lx, ly] = drag.last;
       const dist = Math.hypot(ix - lx, iy - ly);
-      const step = Math.max(1, app.brush.size / 6);
+      // Carimbos a cada 1/8 do diâmetro (no máximo 2 px): traço contínuo, sem contas.
+      const step = Math.max(1, Math.min(2, app.brush.size / 8));
       for (let s = step; s <= dist; s += step) paintMask(app.mask.data, app.mask.w, app.mask.h, lx + ((ix - lx) * s) / dist, ly + ((iy - ly) * s) / dist, app.brush.size / 2, app.brush.hardness, app.maskTool === 'erase' ? 0 : 255);
+      if (dist > 0) { maskStamp(lx, ly, app.brush.size / 2); maskStamp(ix, iy, app.brush.size / 2); }
       drag.last = [ix, iy];
-      maskDirty = true;
       break;
     }
     case 'box-select': drag.x1 = ix; drag.y1 = iy; break;
     case 'alpha': emit('alpha-stroke', { phase: 'move', x: ix, y: iy, from: drag.last }); drag.last = [ix, iy]; break;
     default: break;
   }
-  requestRender();
 }
 
 function cropDrag(ix, iy, e) {
