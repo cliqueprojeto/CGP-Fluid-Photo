@@ -3,6 +3,14 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.3.1] - 2026-12-12
+
+### Corrigido
+- Os botões dos avisos (**Atualizar agora**, **Novidades**, **Copiar detalhes**) não respondiam ao clique nem ao toque. Agora respondem, e no celular ficam maiores; tocar no aviso segura ele por mais tempo na tela.
+- **Android**: a atualização pelo app segue sozinha depois que você permite instalar apps pelo GCP-Fluid Photo (antes parava com um aviso de erro).
+- **Android 15 ou superior**: a janela de confirmação do Android agora abre ao atualizar (antes o sistema bloqueava e a atualização ficava parada).
+- **Android**: uma tentativa de atualização interrompida não deixa mais duas janelas de confirmação na tela, e o aviso explica o passo final (tocar em Atualizar e abrir o app de novo).
+
 ## [1.3.0] - 2026-12-12
 
 ### Novidades

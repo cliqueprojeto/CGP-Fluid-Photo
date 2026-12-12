@@ -204,6 +204,7 @@ O GCP-Fluid Photo ainda não usa certificados pagos de assinatura de código, po
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **1.3.1** (12/12/2026) | 💻 Desktop · 📱 Android | Botões dos avisos voltam a responder ao clique e ao toque; atualização pelo app no Android 15+ concluída do início ao fim. |
 | **1.3.0** (12/12/2026) | 💻 Desktop · 📱 Android | RAW, correções de lente, retoque de retrato, camadas, vinhetas, pincéis com pontas, mensagens de erro claras, atualização direta no app e instaladores para todos os sistemas, inclusive Android. |
 | **1.2.0** (12/12/2026) | 💻 Desktop | IA só na nuvem, catálogos, colagens novas, QR Code e WhatsApp. |
 | **1.1.0** (11/12/2026) | 💻 Desktop | Revelação, colagens e HQ, filmes e remoção por cor. |
