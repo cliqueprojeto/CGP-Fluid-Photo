@@ -1,7 +1,7 @@
-// GCP-Prisma — núcleo da interface.
+// GCP-Fluid Photo — núcleo da interface.
 import { app, on, emit, saveSettings, DEFAULT_SETTINGS } from './state.js';
 import { t, tn, setLang, lang, resolveLang, LANGS } from './i18n.js';
-import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented } from './ui.js';
+import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, isBusy, cancelBusy, isCancel } from './ui.js';
 import { resolveTheme, tokens, applyTokens, THEMES } from './themes.js';
 import { Doc, decodeBytes, makeCanvas, ctx2d, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc } from './doc.js';
 import { initStage, fit, zoomBy, zoom100, zoomTo, view, requestRender, updateCursor, insertPoint, closeTextEditor, selectionScreenBox, toImage } from './stage.js';
@@ -11,10 +11,16 @@ import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShor
 import { openPrint } from './print.js';
 import { encode, FORMATS, canvasBytes } from './export.js';
 import { autoEnhance, ADJUST_DEFAULTS, FILTERS } from './adjust.js';
+import { rankModels, editModels, segModels } from './ai.js';
 import { canvasData } from './doc.js';
-import { newId, measureText } from './objects.js';
+import { newId, measureText, loadFonts } from './objects.js';
 import { badgeSVG, svgURL, emojiURL } from './stickers.js';
 import * as ops from './ops.js';
+import { startCollage, exportProject } from './collage-ui.js';
+import { copySettings, pasteSettings } from './develop-ui.js';
+import { addBalloon, addStyledText } from './comic-ui.js';
+import { devDefaults, DEV_PRESETS, presetAdjust, BANDS, LOCAL_KEYS } from './develop.js';
+import { FAMILIES, DESIGNS, PAGE_SIZES } from './collage.js';
 
 const P = window.prisma;
 
@@ -26,10 +32,13 @@ async function init() {
   app.omarchy = omarchy;
   app.rounding = rounding ?? 0;
   app.keys = keys;
+  migrateSettings();
   setLang(resolveLang(app.settings.lang, info));
   applyTheme();
   buildShell();
   initStage();
+  // As fontes de HQ e cartaz vêm com o app; redesenha quando terminarem de carregar.
+  loadFonts(() => requestRender());
   initPanels();
   initAssistant();
   bindGlobal();
@@ -44,8 +53,33 @@ async function init() {
   else setMode(app.images.length ? 'gallery' : 'gallery');
   document.body.classList.remove('booting');
   // Gancho só para o modo de captura (verificação visual automatizada).
-  if (info.screenshot) window.__prisma = { app, setMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
+  if (info.screenshot) window.__prisma = { app, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
   if (app.settings.updates && !info.screenshot) checkUpdates();
+}
+
+// Ajustes de versões anteriores: onde a IA trabalha, modelo recomendado e ordem
+// dos modelos de edição.
+function migrateSettings() {
+  const s = app.settings, ai = s.ai;
+  if (!ai.processing) ai.processing = s.localAI === false ? 'cloud' : 'auto';
+  const changed = [];
+  for (const [pid, m] of Object.entries(ai.models || {})) {
+    if (!m?.list?.length) continue;
+    if (pid === 'gemini' && !m.seg) m.seg = segModels(m.list);
+    // A pontuação antiga lia o tamanho do modelo ("31b") como versão.
+    const best = rankModels(pid, m.list.map((id) => ({ id })), ai.pref || 'quality')[0]?.id;
+    if (best && m.best !== best && /gemma|\d+b\b/i.test(m.best || '')) {
+      for (const role of ['agent', 'vision']) if (ai[role]?.provider === pid && ai[role].model === m.best) { ai[role] = { provider: pid, model: best }; changed.push(best); }
+      m.best = best;
+    }
+    if (m.edit?.length) {
+      const sorted = editModels(pid, m.edit.map((id) => ({ id }))).map((x) => x.id);
+      if (ai.edit?.provider === pid && ai.edit.model === m.edit[0] && sorted[0] !== m.edit[0]) ai.edit = { provider: pid, model: sorted[0] };
+      m.edit = sorted;
+    }
+  }
+  if (changed.length) setTimeout(() => toast(t('model_updated', changed[0]), 'info', 7000), 1500);
+  saveSettings();
 }
 
 function deepMerge(a, b) {
@@ -100,10 +134,11 @@ function renderSidebar() {
   sb.replaceChildren(
     h('div', { class: 'brand' },
       h('img', { class: 'app-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
-      h('div', {}, h('div', { class: 'brand-name' }, 'GCP-Prisma'), h('div', { class: 'brand-sub' }, t('tagline')))),
+      h('div', {}, h('div', { class: 'brand-name' }, 'GCP-Fluid Photo'), h('div', { class: 'brand-sub' }, t('tagline')))),
     h('div', { class: 'side-actions' },
       btn(t('open_images'), 'open', () => openDialog(), 'primary full', 'Ctrl+O'),
-      btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', 'Ctrl+Shift+O')),
+      btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', 'Ctrl+Shift+O'),
+      btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full')),
     h('div', { class: 'side-scroll' },
       h('div', { class: 'side-label' }, t('library')),
       srcItem('all', 'images', t('all_images'), allCount),
@@ -153,8 +188,13 @@ function renderTopbar() {
         h('button', { class: 'zoom-val', onclick: () => (view.fitted ? zoom100() : fit()), title: t('zoom_toggle') }, `${Math.round(view.zoom * 100)}%`),
         iconBtn('zoomIn', t('zoom_in'), () => zoomBy(1.25)),
         iconBtn('fit', t('fit'), () => fit())) : null),
-    h('div', { class: 'tb-center' }, modeSeg),
+    h('div', { class: 'tb-center' }, modeSeg,
+      d && app.mode === 'edit' ? segmented([
+        { value: 'simple', label: t('editor_simple'), icon: 'sliders', title: t('editor_simple_hint') },
+        { value: 'develop', label: t('editor_develop'), icon: 'aperture', title: t('editor_develop_hint') },
+      ], app.settings.editorMode || 'simple', (v) => setEditorMode(v), 'modes editor-mode') : null),
     h('div', { class: 'tb-right' },
+      d && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: `${t('print')} (Ctrl+P)` }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
       d ? iconBtn('download', t('save_as'), () => exportDialog(), 'tb-save') : null,
       h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: 'Ctrl+J' }, iconEl('sparkles', 15), h('span', {}, t('assistant'))),
       langSeg,
@@ -209,8 +249,9 @@ function renderEmpty() {
     h('div', { class: 'row gap center wrap' },
       btn(t('open_images'), 'open', () => openDialog(), 'primary lg'),
       btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost lg'),
-      btn(t('paste_image'), 'paste', () => pasteImage(), 'ghost lg')),
-    h('div', { class: 'hero-feats' }, [['sparkles', 'feat_ai'], ['bgRemove', 'feat_remove'], ['crop', 'feat_crop'], ['pen', 'feat_draw'], ['sticker', 'feat_stickers'], ['printer', 'feat_print']].map(([ic, k]) => h('div', {}, iconEl(ic, 18), h('span', {}, t(k))))),
+      btn(t('paste_image'), 'paste', () => pasteImage(), 'ghost lg'),
+      btn(t('new_collage'), 'layout', () => newCollage([]), 'ghost lg')),
+    h('div', { class: 'hero-feats' }, [['sparkles', 'feat_ai'], ['bgRemove', 'feat_remove'], ['crop', 'feat_crop'], ['pen', 'feat_draw'], ['layout', 'feat_collage'], ['balloon', 'feat_comic'], ['curve', 'feat_develop'], ['sticker', 'feat_stickers'], ['printer', 'feat_print']].map(([ic, k]) => h('div', {}, iconEl(ic, 18), h('span', {}, t(k))))),
     h('small', { class: 'muted' }, t('hero_drop'))));
 }
 
@@ -239,6 +280,18 @@ function setMode(mode) {
   renderStatus();
   requestAnimationFrame(() => fit());
   renderFloatbar();
+}
+
+// Simples ou Revelação: muda o painel de ajustes (os valores são os mesmos).
+function setEditorMode(v) {
+  app.settings.editorMode = v;
+  saveSettings();
+  app.beforeAfter = null;
+  app.wbPick = false;
+  if (app.mode === 'edit' && v === 'develop' && app.panel !== 'adjust') openPanel('adjust');
+  renderPanel();
+  renderTopbar();
+  requestRender();
 }
 
 function toggleAssistant(force) {
@@ -404,7 +457,10 @@ function renderGallery() {
       segmented([{ value: 'date', label: t('sort_date') }, { value: 'name', label: t('sort_name') }, { value: 'size', label: t('sort_size') }], app.settings.sort, (v) => { app.settings.sort = v; saveSettings(); renderGallery(); }),
       h('input', { type: 'range', class: 'thumb-size', min: 110, max: 320, value: app.settings.thumbSize, title: t('thumb_size'), oninput: (e) => { app.settings.thumbSize = +e.target.value; g.style.setProperty('--thumb', `${e.target.value}px`); saveSettings(); } }),
       list.length ? btn(t('slideshow'), 'play', () => { openIndex(0, 'viewer').then(() => toggleSlideshow(true)); }, 'ghost') : null,
-      list.length ? btn(t('print_contact'), 'printer', () => openContactSheet(), 'ghost') : null));
+      list.length ? btn(t('print_short'), 'printer', () => printGallery(), 'ghost') : null,
+      list.length ? btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost') : null,
+      list.length ? btn(t('collage'), 'layout', () => newCollage(selItems().length ? selItems() : []), 'ghost') : null),
+    selectionBar());
   g.style.setProperty('--thumb', `${app.settings.thumbSize}px`);
   if (!list.length) {
     g.replaceChildren(head, h('div', { class: 'gal-empty' }));
@@ -425,13 +481,69 @@ function renderGallery() {
     if (key) frag.append(h('h3', { class: 'gal-group' }, key, h('small', {}, ` · ${items.length}`)));
     const grid = h('div', { class: 'gal-grid' });
     for (const [i, it] of items) {
-      grid.append(h('button', { class: `tile ${i === app.index ? 'on' : ''}`, title: it.name, ondblclick: () => openIndex(i, 'edit'), onclick: () => openIndex(i, 'viewer'),
+      grid.append(h('button', { class: `tile ${i === app.index ? 'on' : ''} ${app.gsel.has(it.path) ? 'picked' : ''}`, title: it.name, dataset: { path: it.path, i },
+        ondblclick: (e) => { if (!(e.ctrlKey || e.shiftKey) && !app.gsel.size) openIndex(i, 'edit'); },
+        onclick: (e) => tileClick(e, i),
         oncontextmenu: (e) => { e.preventDefault(); tileMenu(e, i); } },
-        thumbImg(it), h('span', { class: 'tile-name' }, it.name)));
+        thumbImg(it), h('span', { class: 'tile-name' }, it.name),
+        h('span', { class: 'tile-check', title: t('select'), onclick: (e) => { e.stopPropagation(); toggleSel(i, e.shiftKey); } }, iconEl('check', 13))));
     }
     frag.append(grid);
   }
   g.replaceChildren(head, frag);
+}
+
+// ---------------------------------------------------------------- seleção na galeria
+// Clique abre; Ctrl+clique (ou o círculo da miniatura) marca; Shift+clique marca um
+// intervalo. Com algo marcado, o clique simples também marca.
+app.gsel = new Set();
+let selAnchor = -1;
+const selItems = () => app.images.filter((x) => app.gsel.has(x.path));
+function tileClick(e, i) {
+  if (e.shiftKey) return toggleSel(i, true);
+  if (e.ctrlKey || e.metaKey || app.gsel.size) return toggleSel(i, false);
+  openIndex(i, 'viewer');
+}
+function toggleSel(i, range) {
+  const it = app.images[i];
+  if (!it) return;
+  if (range && selAnchor >= 0) {
+    const [a, b] = [Math.min(selAnchor, i), Math.max(selAnchor, i)];
+    for (let k = a; k <= b; k++) app.gsel.add(app.images[k].path);
+  } else if (app.gsel.has(it.path)) app.gsel.delete(it.path);
+  else app.gsel.add(it.path);
+  selAnchor = i;
+  syncSelection();
+}
+function setSelection(paths) { app.gsel = new Set(paths); syncSelection(); }
+function syncSelection() {
+  for (const el of $$('#gallery .tile')) el.classList.toggle('picked', app.gsel.has(el.dataset.path));
+  $('#gallery').classList.toggle('selecting', app.gsel.size > 0);
+  $('#gallery .sel-bar')?.replaceWith(selectionBar());
+}
+function selectionBar() {
+  const n = app.gsel.size;
+  if (!n) return h('div', { class: 'sel-bar', hidden: true });
+  return h('div', { class: 'sel-bar' },
+    h('b', {}, tn('n_selected', n)),
+    btn(t('select_all'), 'checkCircle', () => setSelection(app.images.map((x) => x.path)), 'ghost sm'),
+    btn(t('clear_selection'), 'x', () => setSelection([]), 'ghost sm'),
+    h('span', { class: 'grow' }),
+    btn(t('print_short'), 'printer', () => printGallery(), 'ghost sm'),
+    btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost sm'),
+    btn(t('collage'), 'layout', () => newCollage(selItems()), 'primary sm'));
+}
+
+function printCurrent() {
+  const d = app.doc;
+  if (!d) return printGallery();
+  closeTextEditor();
+  openPrint({ current: { render: () => d.render(), name: d.meta.name, path: d.meta.path }, selected: selItems(), all: app.images, source: 'current' });
+}
+function printGallery(preset = {}) {
+  const sel = selItems();
+  if (!sel.length && !app.images.length) return;
+  openPrint({ selected: sel, all: app.images, source: sel.length ? 'selected' : 'all', preset });
 }
 
 function tileMenu(e, i) {
@@ -439,6 +551,8 @@ function tileMenu(e, i) {
   contextMenu(e.clientX, e.clientY, [
     { label: t('view'), icon: 'eye', action: () => openIndex(i, 'viewer') },
     { label: t('edit'), icon: 'sliders', action: () => openIndex(i, 'edit') },
+    { label: app.gsel.has(it.path) ? t('unselect') : t('select'), icon: 'checkCircle', action: () => toggleSel(i, false) },
+    { label: t('print_short'), icon: 'printer', action: () => openPrint({ current: { name: it.name, path: it.path }, selected: selItems(), all: app.images, source: 'current' }) },
     { label: t('copy_image'), icon: 'copy', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); await P.clip.writeImage(await canvasBytes(c)); toast(t('copied'), 'ok'); } },
     { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(it.path) },
     '-',
@@ -467,11 +581,31 @@ async function confirmLeave() {
   return v === 'discard';
 }
 
+// Documentos com alterações: a foto aberta e as páginas da colagem/revista.
+function dirtyDocs() {
+  const all = [app.doc, ...(app.project?.pages || [])].filter(Boolean);
+  return all.filter((d, i) => all.indexOf(d) === i && d.dirty);
+}
+async function confirmLeaveAll() {
+  const p = app.project;
+  if (p && p.pages.some((d) => d.dirty)) {
+    const v = await choiceDialog(t('unsaved_project_title'), t('unsaved_project_text', p.pages.length), [
+      { label: t('cancel'), value: null, cls: 'ghost' },
+      { label: t('discard'), value: 'discard', cls: 'ghost danger' },
+      { label: t('export_project'), value: 'save', cls: 'primary' },
+    ]);
+    if (v === 'save') return !!(await exportProject());
+    return v === 'discard';
+  }
+  return confirmLeave();
+}
+
 async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode) {
   const it = app.images[i];
   if (!it) return;
   if (app.doc && app.doc.meta.path === it.path) { app.index = i; setMode(mode); return; }
-  if (!(await confirmLeave())) return;
+  if (!(await (app.project ? confirmLeaveAll() : confirmLeave()))) return;
+  if (app.project) { app.project = null; app.panel = app.panel === 'collage' ? 'adjust' : app.panel; }
   const b = app.mode === 'gallery' ? null : null;
   try {
     const bytes = await P.fs.read(it.path);
@@ -485,6 +619,14 @@ async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode)
   }
   void b;
 }
+
+async function newCollage(items = [], preset) {
+  if (!(await confirmLeaveAll())) return;
+  app.project = null;
+  return startCollage(items, { openDoc, preset });
+}
+// Atalho dos painéis (HQ): usa as fotos marcadas na galeria ou a foto aberta.
+app.hooks.newCollage = (preset) => newCollage(selItems(), preset);
 
 function openDoc(doc, mode = 'viewer') {
   app.doc = doc;
@@ -609,6 +751,7 @@ async function exportDialog(fmt) {
 async function quickSave() {
   const d = app.doc;
   if (!d) return null;
+  if (app.project?.pages.length > 1 || d.collage) return exportProject();
   closeTextEditor();
   if (!d.meta.path) return exportDialog();
   const fmtId = d.meta.path.toLowerCase().endsWith('.png') || hasAlpha() ? 'png' : (FORMATS.find((f) => d.meta.name.toLowerCase().endsWith(`.${f.ext}`))?.id || 'png');
@@ -656,8 +799,7 @@ async function pasteImage() {
 
 function openContactSheet() {
   if (!app.images.length) return;
-  const run = () => openPrint(() => app.doc ? app.doc.render() : makeCanvas(10, 10), { layout: 'contact' });
-  if (!app.doc) openIndex(0, 'viewer').then(run); else run();
+  printGallery({ layout: 'contact', caption: true });
 }
 
 // ---------------------------------------------------------------- desfazer
@@ -681,10 +823,38 @@ function afterHistory() {
 }
 
 // ---------------------------------------------------------------- barra flutuante do objeto
+async function removeMarkedDetections() {
+  const ids = app.detections.filter((x) => x.on).map((x) => x.id);
+  if (!ids.length) return;
+  try { await ops.removeDetections(ids); toast(t('object_removed'), 'ok'); } catch (err) { reportError(err); }
+  renderPanel(); renderFloatbar(); requestRender();
+}
+
+// Barra junto aos objetos detectados marcados.
+function detectionBar(fb) {
+  const marked = app.detections.filter((x) => x.on);
+  const last = marked[marked.length - 1];
+  const [x0, y0] = [last.px.x * view.zoom + view.ox, last.px.y * view.zoom + view.oy];
+  const w = last.px.w * view.zoom, hh = last.px.h * view.zoom;
+  fb.hidden = false;
+  fb.replaceChildren(
+    h('span', { class: 'fb-label' }, tn('n_marked', marked.length)),
+    h('button', { class: 'btn danger sm', onclick: () => removeMarkedDetections(), title: 'Delete' }, iconEl('trash', 14), h('span', {}, t('remove'))),
+    app.maskActive ? iconBtn('plus', t('add_to_selection'), () => { emit('detections-to-mask'); }, 'sm') : null,
+    iconBtn('x', t('unmark'), () => { for (const x of app.detections) x.on = false; requestRender(); renderFloatbar(); }, 'sm'));
+  const wr = $('#stage-wrap').getBoundingClientRect();
+  const fw = fb.offsetWidth || 240;
+  let x = x0 + w / 2 - fw / 2, y = y0 + hh + 12;
+  if (y > wr.height - 52) y = Math.max(8, y0 - 56);
+  x = Math.max(8, Math.min(wr.width - fw - 8, x));
+  fb.style.transform = `translate(${x}px, ${y}px)`;
+}
+
 function renderFloatbar() {
   const fb = $('#floatbar');
   const box = app.mode === 'edit' && !app.crop ? selectionScreenBox() : null;
   const o = app.doc?.objects.find((x) => x.id === app.selected);
+  if ((!box || !o) && app.mode === 'edit' && app.detections?.some((x) => x.on)) return detectionBar(fb);
   if (!box || !o) { fb.hidden = true; return; }
   fb.hidden = false;
   const cols = palette().slice(0, 6);
@@ -708,7 +878,7 @@ const frac = (v, total) => (v === undefined || v === null ? undefined : v <= 1.0
 
 async function execTool(name, a = {}) {
   const d = app.doc;
-  const needDoc = !['get_state', 'set_theme', 'set_language', 'navigate', 'open_panel'].includes(name);
+  const needDoc = !['get_state', 'set_theme', 'set_language', 'navigate', 'open_panel', 'list_filters', 'create_collage', 'set_editor_mode'].includes(name);
   if (needDoc && !d) throw new Error(t('open_first'));
   const done = (extra = {}) => { renderTopbar(); renderPanel(); requestRender(); return { ok: true, ...extra }; };
   switch (name) {
@@ -808,6 +978,81 @@ async function execTool(name, a = {}) {
       if (a.size && o) { const w = frac(a.size, d.width); const k = w / o.w; o.x += (o.w - w) / 2; o.y += (o.h - o.h * k) / 2; o.w = w; o.h *= k; }
       return done();
     }
+    case 'list_filters': {
+      const out = {};
+      for (const f of FILTERS) (out[f.cat || 'essential'] ||= []).push(f.id);
+      return { ok: true, categories: out };
+    }
+    case 'set_editor_mode': setEditorMode(a.mode === 'develop' ? 'develop' : 'simple'); return { ok: true, mode: app.settings.editorMode };
+    case 'develop': {
+      d.checkpoint('ai-develop');
+      const D = (d.adjust.dev ||= devDefaults());
+      const num = (v, lo, hi) => Math.max(lo, Math.min(hi, +v || 0));
+      if (a.texture !== undefined) D.texture = num(a.texture, -100, 100);
+      if (a.dehaze !== undefined) D.dehaze = num(a.dehaze, -100, 100);
+      if (a.black_and_white !== undefined) D.bw.on = !!a.black_and_white;
+      for (const [b, v] of Object.entries(a.hsl || {})) {
+        const i = BANDS.indexOf(b); if (i < 0) continue;
+        for (const k of ['hue', 'sat', 'lum']) if (v?.[k] !== undefined) D.hsl[k][i] = num(v[k], -100, 100);
+      }
+      for (const [b, v] of Object.entries(a.bw_mix || {})) { const i = BANDS.indexOf(b); if (i >= 0) D.bw.mix[i] = num(v, -100, 100); }
+      for (const [r, v] of Object.entries(a.grading || {})) {
+        if (!D.grade[r] || typeof v !== 'object') continue;
+        if (v.hue !== undefined) D.grade[r].h = ((+v.hue % 360) + 360) % 360;
+        if (v.sat !== undefined) D.grade[r].s = num(v.sat, 0, 100);
+        if (v.lum !== undefined) D.grade[r].l = num(v.lum, -100, 100);
+      }
+      if (a.grading_blend !== undefined) D.grade.blend = num(a.grading_blend, 0, 100);
+      if (a.grading_balance !== undefined) D.grade.balance = num(a.grading_balance, -100, 100);
+      for (const k of ['highlights', 'lights', 'darks', 'shadows']) if (a.curve?.[k] !== undefined) D.pc[k] = num(a.curve[k], -100, 100);
+      const map = { sharpen_radius: ['sharpRadius', 5, 30], sharpen_detail: ['sharpDetail', 0, 100], sharpen_masking: ['sharpMask', 0, 100], noise_luminance: ['nrLum', 0, 100], noise_color: ['nrColor', 0, 100], vignette_midpoint: ['vigMid', 0, 100], vignette_roundness: ['vigRound', -100, 100], vignette_feather: ['vigFeather', 0, 100], grain_size: ['grainSize', 0, 100], grain_roughness: ['grainRough', 0, 100] };
+      for (const [k, [key, lo, hi]] of Object.entries(map)) if (a[k] !== undefined) D[key] = num(a[k], lo, hi);
+      d.touch(); return done({ develop: { texture: D.texture, dehaze: D.dehaze, bw: D.bw.on } });
+    }
+    case 'apply_develop_preset': {
+      const pr = DEV_PRESETS.find((x) => x.id === a.id);
+      if (!pr) throw new Error(`preset ${a.id}`);
+      d.checkpoint(`preset-${pr.id}`);
+      const k = Math.max(0, Math.min(2, (a.amount ?? 100) / 100));
+      const scaled = presetAdjust(pr, k, ADJUST_DEFAULTS);
+      const out = structuredClone(d.adjust);
+      for (const key of Object.keys(pr.a || {})) out[key] = scaled[key];
+      out.dev = structuredClone(d.adjust.dev || devDefaults());
+      for (const g of Object.keys(pr.dev || {})) out.dev[g] = scaled.dev[g];
+      d.adjust = out; d.touch(); return done({ preset: pr.id });
+    }
+    case 'add_local_adjustment': {
+      d.checkpoint('ai-mask');
+      const D = (d.adjust.dev ||= devDefaults());
+      const f = (v, def) => Math.max(0, Math.min(1, v ?? def));
+      const m = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, kind: a.kind === 'radial' ? 'radial' : 'linear', on: true, invert: !!a.invert, amount: 100, adj: Object.fromEntries(LOCAL_KEYS.map((k) => [k, 0])) };
+      if (m.kind === 'linear') Object.assign(m, { x0: f(a.x0, 0.5), y0: f(a.y0, 0), x1: f(a.x1, 0.5), y1: f(a.y1, 0.5) });
+      else Object.assign(m, { cx: f(a.cx, 0.5), cy: f(a.cy, 0.5), rx: f(a.rx, 0.25), ry: f(a.ry, 0.25), rot: 0, feather: Math.max(0, Math.min(100, a.feather ?? 50)) });
+      for (const [k, v] of Object.entries(a.adjust || {})) if (k in m.adj) m.adj[k] = Math.max(-100, Math.min(100, +v || 0));
+      D.masks.push(m); d.touch(); return done({ id: m.id });
+    }
+    case 'create_collage': {
+      const items = a.source === 'all' ? app.images : a.source === 'current' ? [] : selItems().length ? selItems() : [];
+      const n = Math.max(1, Math.min(20, a.count || items.length || 4));
+      const preset = { n, family: FAMILIES.find((x) => x.id === a.layout) ? a.layout : undefined, design: DESIGNS.find((x) => x.id === a.design) ? a.design : undefined, page: PAGE_SIZES.find((x) => x.id === a.page) ? a.page : undefined };
+      const doc2 = await newCollage(items.slice(0, n), preset);
+      return { ok: !!doc2, pages: app.project?.pages.length || 0 };
+    }
+    case 'add_comic_page': {
+      if (!d.collage) throw new Error('open a collage first');
+      app.hooks.collageAddPage?.(!!a.duplicate);
+      return { ok: true, pages: app.project?.pages.length || 0 };
+    }
+    case 'add_balloon': {
+      const W = d.width, H = d.height;
+      const w = a.width ? frac(a.width, W) : undefined;
+      const o = addBalloon(a.kind || 'speech', { text: String(a.text), x: a.x !== undefined ? frac(a.x, W) : undefined, y: a.y !== undefined ? frac(a.y, H) : undefined, w, tail: a.tail_x !== undefined ? { x: frac(a.tail_x, W), y: frac(a.tail_y ?? 0.9, H) } : undefined });
+      return done({ id: o.id });
+    }
+    case 'add_styled_text': {
+      const o = addStyledText(a.style, String(a.text), a.x !== undefined ? [frac(a.x, d.width), frac(a.y ?? 0.5, d.height)] : undefined);
+      return done({ id: o.id });
+    }
     case 'clear_objects': d.checkpoint('clear'); d.objects = []; d.touch(); return done();
     case 'undo': for (let i = 0; i < (a.steps || 1); i++) d.undo(); afterHistory(); return done();
     case 'redo': d.redo(); afterHistory(); return done();
@@ -822,7 +1067,7 @@ async function execTool(name, a = {}) {
       return file ? { ok: true, file } : { ok: false, note: 'cancelled by user' };
     }
     case 'copy_to_clipboard': await copyImage(); return { ok: true };
-    case 'open_print': openPrint(() => d.render(), { ...(a.paper ? { paper: a.paper } : {}), ...(a.layout ? { layout: a.layout } : {}) }); return { ok: true, note: 'print dialog opened for the user' };
+    case 'open_print': openPrint({ current: { render: () => d.render(), name: d.meta.name, path: d.meta.path }, selected: selItems(), all: app.images, source: 'current', preset: { ...(a.paper ? { paper: a.paper } : {}), ...(a.layout ? { layout: a.layout } : {}) } }); return { ok: true, note: 'print dialog opened for the user' };
     case 'navigate': if (a.index !== undefined) await openIndex(a.index, app.mode === 'gallery' ? 'viewer' : app.mode); else await navigate(a.to === 'previous' ? -1 : 1); return { ok: true, name: app.doc?.meta.name };
     case 'open_panel': if (a.panel === 'viewer') setMode('viewer'); else { setMode('edit'); openPanel(a.panel); } return { ok: true };
     case 'set_theme': if (a.theme && THEMES.find((x) => x.id === a.theme)) app.settings.theme = a.theme; if (a.mode) app.settings.mode = a.mode; saveSettings(); emit('theme'); return { ok: true };
@@ -856,17 +1101,15 @@ function bindGlobal() {
   on('export', () => exportDialog());
   on('export-quick', ({ format }) => exportDialog(format));
   on('copy', () => copyImage());
-  on('print', () => app.doc && openPrint(() => app.doc.render()));
+  on('print', () => printCurrent());
   on('toggle-assistant', (v) => toggleAssistant(v));
   on('color-picked', (hex) => { app.draw.color = hex; toast(`${t('color')}: ${hex}`, 'info', 1600); setTool('pen'); });
   on('mask-updated', () => { if (app.panel === 'remove') renderPanel(); });
+  on('detections', () => { renderFloatbar(); if (app.panel === 'remove' && app.mode === 'edit') renderPanel(); });
   on('mask-pointer', ({ phase, x, y, box, e }) => {
-    if (phase === 'down' && app.maskTool === 'sam') {
-      if (!app.settings.localAI) { toast(t('enable_local_ai'), 'info'); return; }
-      ops.samClick(x, y, !(e.altKey || e.button === 2), e.ctrlKey || e.metaKey);
-    }
+    if (phase === 'down' && app.maskTool === 'sam') ops.samClick(x, y, !(e.altKey || e.button === 2), e.ctrlKey || e.metaKey);
     if (phase === 'box') {
-      if (app.settings.localAI) ops.samBox(box).catch((err) => toast(err.message, 'error'));
+      if (ops.isLocal()) ops.samBox(box).catch((err) => reportError(err));
       else { import('./stage.js').then((m) => { m.ensureMask(); for (let yy = Math.floor(box.y); yy < box.y + box.h; yy++) for (let xx = Math.floor(box.x); xx < box.x + box.w; xx++) if (xx >= 0 && yy >= 0 && xx < app.mask.w && yy < app.mask.h) app.mask.data[yy * app.mask.w + xx] = 255; m.maskChanged(); renderPanel(); }); }
     }
   });
@@ -876,7 +1119,12 @@ function bindGlobal() {
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', () => renderFloatbar());
   window.addEventListener('paste', (e) => { if (isTyping()) return; e.preventDefault(); pasteImage(); });
-  window.addEventListener('beforeunload', (e) => { if (app.doc?.dirty && !app.forceQuit) { e.preventDefault(); e.returnValue = ''; quit(); } });
+  // Fechar a janela no meio de um processamento: cancela e segue o fluxo normal.
+  P.onPing?.(() => { if (isBusy()) { cancelBusy(); ops.cancelAI(); } });
+  window.addEventListener('beforeunload', (e) => {
+    if (isBusy()) { cancelBusy(); ops.cancelAI(); }
+    if (dirtyDocs().length && !app.forceQuit) { e.preventDefault(); e.returnValue = ''; setTimeout(() => quit(), 0); }
+  });
 
   // Arrastar e soltar arquivos, pastas e figurinhas.
   const wrap = $('#stage-wrap');
@@ -888,6 +1136,13 @@ function bindGlobal() {
     e.preventDefault();
     dragDepth = 0;
     $('#drop-hint').hidden = true;
+    // Foto da bandeja da colagem solta sobre um quadro.
+    if (e.dataTransfer.types.includes('application/x-fluid-photo') && app.doc?.collage) {
+      const r = wrap.getBoundingClientRect();
+      const [ix, iy] = toImage(e.clientX - r.left, e.clientY - r.top);
+      app.hooks.collageDrop?.(ix, iy, [e.dataTransfer.getData('application/x-fluid-photo')]);
+      return;
+    }
     if (e.dataTransfer.types.includes('application/x-prisma-sticker') && app.dragSticker && app.doc) {
       const r = wrap.getBoundingClientRect();
       app.dragSticker(toImage(e.clientX - r.left, e.clientY - r.top));
@@ -904,6 +1159,13 @@ function bindGlobal() {
     for (const tg of targets) {
       try { const st = await P.fs.list(tg.path, false); if (tg.type === 'folder' || (st.length && !/\.[a-z0-9]+$/i.test(tg.path))) { fixed.push({ type: 'folder', path: tg.path }); continue; } } catch { /* arquivo */ }
       fixed.push(tg);
+    }
+    // Arquivos soltos sobre uma colagem entram nos quadros em vez de abrir.
+    const files = fixed.filter((x) => x.type === 'file').map((x) => x.path);
+    if (files.length && app.doc?.collage && app.mode === 'edit') {
+      const r = wrap.getBoundingClientRect();
+      const [ix, iy] = toImage(e.clientX - r.left, e.clientY - r.top);
+      if (app.hooks.collageDrop?.(ix, iy, files)) return;
     }
     if (fixed.length) openTargets(fixed);
   });
@@ -923,11 +1185,11 @@ function stageMenu(e) {
     { label: t('paste'), icon: 'paste', kbd: 'Ctrl+V', action: () => pasteImage() },
     '-',
     { label: t('rotate_right'), icon: 'rotateCw', action: () => { rotate90(d, 1); fit(); emit('doc-changed'); } },
-    { label: t('rm_bg'), icon: 'bgRemove', action: () => { setMode('edit'); openPanel('remove'); ops.removeBackground({}).then(() => toast(t('bg_removed'), 'ok')).catch((err) => toast(err.message, 'error')); } },
+    { label: t('rm_bg'), icon: 'bgRemove', action: () => { setMode('edit'); openPanel('remove'); ops.removeBackground({}).then(() => toast(t('bg_removed'), 'ok')).catch((err) => reportError(err)); } },
     { label: t('auto_enhance'), icon: 'sparkles', action: () => execTool('auto_enhance') },
     '-',
     { label: t('save_as'), icon: 'save', kbd: 'Ctrl+Shift+S', action: () => exportDialog() },
-    { label: t('print'), icon: 'printer', kbd: 'Ctrl+P', action: () => openPrint(() => d.render()) },
+    { label: t('print'), icon: 'printer', kbd: 'Ctrl+P', action: () => printCurrent() },
     d.meta.path ? { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(d.meta.path) } : null,
   ]);
 }
@@ -937,12 +1199,25 @@ const isTyping = () => { const a = document.activeElement; return a && (a.tagNam
 const TOOL_KEYS = { v: 'select', h: 'pan', p: 'pen', m: 'highlighter', l: 'line', a: 'arrow', r: 'rect', e: 'ellipse', t: 'text', n: 'counter', b: 'blur', x: 'pixelate', s: 'spotlight', i: 'pick' };
 
 async function quit() {
-  if (app.doc?.dirty && !(await confirmLeave())) return;
+  if (isBusy()) { cancelBusy(); ops.cancelAI(); }
+  if (!(await confirmLeaveAll())) return;
   app.forceQuit = true;
   window.close();
 }
 
+// Erros: cancelar não é falha.
+function reportError(err) {
+  if (isCancel(err)) toast(t('cancelled'), 'info');
+  else toast(String(err?.message || err), 'error', 7000);
+}
+
 function onKey(e) {
+  // Processando: Esc cancela, Ctrl+Q cancela e sai; o resto espera.
+  if (isBusy() && !modalOpen()) {
+    if (e.key === 'Escape') { e.preventDefault(); cancelBusy(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'q') { e.preventDefault(); quit(); }
+    return;
+  }
   if (modalOpen()) return;
   const k = e.key;
   const ctrl = e.ctrlKey || e.metaKey;
@@ -954,13 +1229,16 @@ function onKey(e) {
     else if (lk === 'o' && e.shiftKey) { e.preventDefault(); openFolderDialog(); }
     else if (lk === 's' && e.shiftKey) { e.preventDefault(); exportDialog(); }
     else if (lk === 's') { e.preventDefault(); quickSave(); }
-    else if (lk === 'p') { e.preventDefault(); if (app.doc) openPrint(() => app.doc.render()); }
+    else if (lk === 'p') { e.preventDefault(); if (app.mode === 'gallery') printGallery(); else printCurrent(); }
+    else if (lk === 'a' && app.mode === 'gallery' && !typing) { e.preventDefault(); setSelection(app.images.map((x) => x.path)); }
     else if (lk === 'j') { e.preventDefault(); toggleAssistant(); }
     else if (lk === 'q') { e.preventDefault(); quit(); }
     else if (typing) return;
     else if (lk === 'z' && e.shiftKey) { e.preventDefault(); redo(); }
     else if (lk === 'z') { e.preventDefault(); undo(); }
     else if (lk === 'y') { e.preventDefault(); redo(); }
+    else if (lk === 'c' && e.shiftKey && app.mode === 'edit') { e.preventDefault(); copySettings(); }
+    else if (lk === 'v' && e.shiftKey && app.mode === 'edit') { e.preventDefault(); pasteSettings(); }
     else if (lk === 'c') { e.preventDefault(); copyImage(); }
     else if (lk === 'd') { e.preventDefault(); duplicateSelected(); }
     else if (lk === '0') { e.preventDefault(); fit(); }
@@ -974,9 +1252,14 @@ function onKey(e) {
   if (k === 'F11' || (k.toLowerCase() === 'f' && app.mode !== 'edit')) { e.preventDefault(); if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); return; }
   if (k === 'Escape') {
     if (slideTimer) return toggleSlideshow(false);
+    if (app.mode === 'gallery' && app.gsel.size) return setSelection([]);
+    if (app.detections.some((x) => x.on)) { for (const x of app.detections) x.on = false; requestRender(); renderFloatbar(); return; }
     if (app.crop && app.mode === 'edit') { enterCrop(); renderPanel(); return; }
     if (app.maskActive) { app.maskActive = false; app.mask = null; renderPanel(); requestRender(); return; }
     if (app.selected) { app.selected = null; emit('selection'); requestRender(); return; }
+    if (app.wbPick) { app.wbPick = false; updateCursor(); renderPanel(); return; }
+    if (app.beforeAfter) { app.beforeAfter = null; requestRender(); renderPanel(); return; }
+    if (app.collageCell >= 0 && app.doc?.collage) { app.collageCell = -1; requestRender(); renderPanel(); return; }
     if (!$('#assistant').hidden) return toggleAssistant(false);
     if (app.mode === 'edit') return setMode('viewer');
     if (app.mode === 'viewer') return setMode('gallery');
@@ -987,12 +1270,19 @@ function onKey(e) {
     if (k === 'Enter' && app.images.length) openIndex(Math.max(0, app.index), 'viewer');
     return;
   }
+  // Objetos detectados pela IA: clique marca, Delete remove.
+  if ((k === 'Delete' || k === 'Backspace') && app.mode === 'edit' && app.detections.some((x) => x.on)) {
+    e.preventDefault();
+    removeMarkedDetections();
+    return;
+  }
   if (k === 'ArrowRight' && (app.mode === 'viewer' || !app.selected)) { e.preventDefault(); return navigate(1); }
   if (k === 'ArrowLeft' && (app.mode === 'viewer' || !app.selected)) { e.preventDefault(); return navigate(-1); }
   if (k === '0') return fit();
   if (k === '1') return zoom100();
   if (k === '+' || k === '=') return zoomBy(1.25);
   if (k === '-') return zoomBy(0.8);
+  if (app.hooks.devKey?.(e)) { e.preventDefault(); return; }
   if (k === '\\') { app.compare = true; requestRender(); window.addEventListener('keyup', function up(ev) { if (ev.key === '\\') { app.compare = false; requestRender(); window.removeEventListener('keyup', up); } }); return; }
   if (app.mode === 'viewer') {
     if (k === 'Enter' || k.toLowerCase() === 'e') return setMode('edit');
@@ -1036,7 +1326,7 @@ function toggleInfo() {
 
 // ---------------------------------------------------------------- atualizações (GitHub)
 async function checkUpdates() {
-  const r = await P.fetchJSON('https://api.github.com/repos/cliqueprojeto/gcp-prisma/releases/latest');
+  const r = await P.fetchJSON('https://api.github.com/repos/cliqueprojeto/gcp-fluid-photo/releases/latest');
   if (!r.ok || !r.json?.tag_name) return;
   const latest = r.json.tag_name.replace(/^v/, '');
   const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };

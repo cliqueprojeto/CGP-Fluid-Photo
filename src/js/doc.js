@@ -122,6 +122,8 @@ export class Doc {
     this.filter = 'none';
     this.filterStrength = 100;
     this.objects = [];
+    // Colagem/página de HQ: a base é desenhada a partir desta descrição.
+    this.collage = null;
     this.history = [];
     this.future = [];
     this.version = 0;
@@ -135,14 +137,20 @@ export class Doc {
   get height() { return this.base.height; }
 
   snapshot(label = '') {
-    return { label, base: this.base, objects: structuredClone(this.objects), adjust: { ...this.adjust }, filter: this.filter, filterStrength: this.filterStrength };
+    this.refresh();
+    return { label, base: this.base, objects: structuredClone(this.objects), adjust: structuredClone(this.adjust), filter: this.filter, filterStrength: this.filterStrength, collage: this.collage ? structuredClone(this.collage) : null };
   }
+
+  // A colagem atualiza a base com atraso durante arrastos; isto garante a versão final.
+  refresh() { if (this._stale && this._refresh) this._refresh(); }
 
   restore(s) {
     if (s.base !== this.base) this.baseVersion++;
     this.base = s.base;
     this.objects = structuredClone(s.objects);
-    this.adjust = { ...s.adjust };
+    this.adjust = structuredClone(s.adjust);
+    this.collage = s.collage ? structuredClone(s.collage) : null;
+    this._stale = false;
     this.filter = s.filter;
     this.filterStrength = s.filterStrength;
     this.version++;
@@ -169,8 +177,9 @@ export class Doc {
     return true;
   }
 
-  setBase(canvas, label) {
+  setBase(canvas, label, { keepCollage = false } = {}) {
     this.checkpoint(label);
+    if (!keepCollage) this.collage = null;
     this.base = canvas;
     this.baseVersion++;
     this.version++;
@@ -179,15 +188,26 @@ export class Doc {
   touch() { this.version++; }
 
   signature() {
-    return JSON.stringify([this.baseVersion, this.objects, this.adjust, this.filter, this.filterStrength]);
+    return JSON.stringify([this.baseVersion, this.objects, this.adjust, this.filter, this.filterStrength, this.collage]);
   }
 
   get dirty() { return this.signature() !== this.savedSig; }
   markSaved() { this.savedSig = this.signature(); }
 
   // Prévia reduzida com ajustes aplicados, em cache.
-  preview() {
+  // draft: lado máximo de uma prévia mais leve, usada enquanto um controle é arrastado.
+  preview(draft = 0) {
     const key = `${this.baseVersion}|${JSON.stringify(this.adjust)}|${this.filter}|${this.filterStrength}`;
+    if (draft && Math.max(this.width, this.height) > draft * 1.2 && !isIdentity(this.adjust, this.filter)) {
+      if (!this._draft || this._draftV !== this.baseVersion || this._draftSide !== draft) {
+        this._draft = scaledCanvas(this.base, draft); this._draftV = this.baseVersion; this._draftSide = draft;
+      }
+      if (this._draftPrev && this._draftKey === key) return this._draftPrev;
+      const scale = this._draft.width / this.width;
+      this._draftPrev = dataToCanvas(applyAdjustments(canvasData(this._draft), this.adjust, this.filter, this.filterStrength, scale));
+      this._draftKey = key;
+      return this._draftPrev;
+    }
     if (this._preview && this._previewKey === key) return this._preview;
     if (!this._proxy || this._proxyVersion !== this.baseVersion) {
       this._proxy = Math.max(this.width, this.height) > PREVIEW_MAX ? scaledCanvas(this.base, PREVIEW_MAX) : this.base;
@@ -205,6 +225,7 @@ export class Doc {
 
   // Imagem final em resolução total.
   render({ objects = true, adjust = true } = {}) {
+    this.refresh();
     let c = this.base;
     if (adjust && !isIdentity(this.adjust, this.filter)) c = dataToCanvas(applyAdjustments(canvasData(this.base), this.adjust, this.filter, this.filterStrength, 1));
     if (!objects || !this.objects.length) return c === this.base ? cloneCanvas(c) : c;
@@ -216,6 +237,7 @@ export class Doc {
   // Funde ajustes e objetos na base (antes de operações de IA, por exemplo).
   flatten(label) {
     const c = this.render();
+    this.collage = null;
     this.checkpoint(label);
     this.base = c;
     this.objects = [];
@@ -229,6 +251,8 @@ export class Doc {
   transform(newCanvas, matrix, rotDelta, label) {
     this.checkpoint(label);
     this.base = newCanvas;
+    // Girar ou recortar a página transforma a colagem em imagem comum.
+    this.collage = null;
     for (const o of this.objects) transformObject(o, matrix, rotDelta);
     this.baseVersion++;
     this.version++;

@@ -16,6 +16,8 @@ export const PROVIDERS = [
 ];
 
 const req = (r) => window.prisma.ai.request(r);
+// Cancelar: interrompe as chamadas em andamento (o erro volta como "cancelled").
+export const abortAll = () => window.prisma?.ai?.abort?.();
 
 function errText(r) {
   if (r.error) return r.error;
@@ -42,7 +44,9 @@ export async function listModels(pid) {
 const EXCLUDE = /embed|tts|whisper|audio|realtime|transcri|moderation|dall-e|imagen|veo|search|davinci|babbage|instruct|aqa|guard|rerank|ocr|live|native|learnlm|codestral|computer|sora|deep-research|robotics|lyria|-image|image-/i;
 
 function version(id) {
-  const m = id.match(/(\d+(?:[.-]\d+)?)/g);
+  // Tira datas e tamanhos de parâmetros ("31b", "e4b", "70b"): não são versão.
+  const clean = id.toLowerCase().replace(/\d{8}|\d{4}-\d{2}-\d{2}/g, '').replace(/(^|[-_:.])[ae]?\d+(\.\d+)?[bmk](?=$|[-_:.])/g, '$1');
+  const m = clean.match(/(\d+(?:[.-]\d+)?)/g);
   if (!m) return 0;
   // "claude-opus-4-5" → 4.5; "gpt-5.1" → 5.1; descarta datas (20250514).
   const nums = m.map((s) => s.replace('-', '.')).map(Number).filter((n) => n < 100);
@@ -77,13 +81,25 @@ export function rankModels(pid, models, pref = 'quality') {
       if (/latest$/.test(m.id)) score += 1;
       if (/\d{8}|\d{4}-\d{2}-\d{2}/.test(m.id)) score -= 0.5;
       if (/:free$/.test(m.id)) score -= 8;
+      // Na chave do Google, os modelos Gemma não têm o mesmo suporte a ferramentas e visão.
+      if (pid === 'gemini' && /gemma/i.test(m.id)) score -= 25;
       return { ...m, score };
     })
     .sort((a, b) => b.score - a.score);
 }
 
+// Máscaras de segmentação: só a família 2.5 do Gemini as devolve (a 3 não).
+export function segModels(ids) {
+  const order = [/^gemini-2\.5-flash$/, /^gemini-2\.5-flash-latest$/, /^gemini-2\.5-flash(?!-lite|-image|-preview-tts)/, /^gemini-2\.5-pro$/, /^gemini-2\.5-pro/];
+  const out = [];
+  for (const re of order) for (const id of ids) if (re.test(id) && !out.includes(id)) out.push(id);
+  return out;
+}
+
 export function editModels(pid, models) {
-  if (pid === 'gemini') return models.filter((m) => /image/i.test(m.id) && !/imagen/i.test(m.id) && /flash|pro/i.test(m.id)).sort((a, b) => version(b.id) - version(a.id) || (/pro/.test(b.id) ? 1 : -1));
+  // Qualidade primeiro (pro > flash > lite), depois a versão mais nova.
+  const tier = (id) => (/pro/i.test(id) ? 3 : /lite/i.test(id) ? 1 : 2);
+  if (pid === 'gemini') return models.filter((m) => /image/i.test(m.id) && !/imagen/i.test(m.id) && /flash|pro/i.test(m.id)).sort((a, b) => tier(b.id) - tier(a.id) || version(b.id) - version(a.id));
   if (pid === 'openai') return models.filter((m) => /^gpt-image/i.test(m.id)).sort((a, b) => version(b.id) - version(a.id));
   return [];
 }
@@ -131,7 +147,7 @@ export async function autoSetup(pid, pref, onStep) {
   }
   const ok = results.filter((r) => r.ok);
   ok.sort((a, b) => (b.score - a.score) || (pref === 'speed' ? a.ms - b.ms : b.rank - a.rank));
-  return { ok: true, models: ranked.map((m) => m.id), all: models.map((m) => m.id), tested: results, best: ok[0]?.id || ranked[0]?.id || null, edit: editModels(pid, models).map((m) => m.id) };
+  return { ok: true, models: ranked.map((m) => m.id), all: models.map((m) => m.id), tested: results, best: ok[0]?.id || ranked[0]?.id || null, edit: editModels(pid, models).map((m) => m.id), seg: pid === 'gemini' ? segModels(models.map((m) => m.id)) : [] };
 }
 
 // ---------- conversa com ferramentas, três formatos de API ----------
@@ -268,7 +284,10 @@ export async function detect({ provider, model, image, query, masks = false }) {
   const prompt = masks && provider === 'gemini'
     ? `Give the segmentation masks for ${what}. Output a JSON list where each entry contains the 2D bounding box in the key "box_2d" ([ymin, xmin, ymax, xmax] normalized to 0-1000), the segmentation mask in key "mask", and the text label in the key "label". Use descriptive labels in ${navigator.language || 'en'}. Limit to 25 items.`
     : `Detect ${what} in the image. Output ONLY a JSON array (max 25 items) of objects with keys "label" (short, in the user's language: ${navigator.language || 'en'}) and "box_2d" as [ymin, xmin, ymax, xmax] with integer coordinates normalized to 0-1000. No other text.`;
-  const res = await chat({ provider, model, system: 'You are a precise visual detector. Coordinates must tightly enclose each object.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 8192, temperature: 0.1 });
+  const seg = masks && provider === 'gemini';
+  const res = provider === 'gemini'
+    ? await chatGemini({ model, system: 'You are a precise visual detector. Coordinates must tightly enclose each object.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], tools: [], maxTokens: 8192, temperature: seg ? 0.5 : 0.1, raw: seg && /2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : undefined })
+    : await chat({ provider, model, system: 'You are a precise visual detector. Coordinates must tightly enclose each object.', messages: [{ role: 'user', content: prompt, images: [image.dataURL] }], maxTokens: 8192, temperature: 0.1 });
   const arr = extractJSON(res.text);
   if (!Array.isArray(arr)) throw new Error('no-json');
   return arr.filter((d) => Array.isArray(d.box_2d || d.box) && (d.box_2d || d.box).length === 4).map((d) => {
@@ -329,7 +348,8 @@ export const AGENT_TOOLS = [
   { name: 'get_state', description: 'Get the current app state: open image (size, name), adjustments, filter, objects on the image, open panel, library images, theme and language.', parameters: { type: 'object', properties: {} } },
   { name: 'set_adjustments', description: 'Set image adjustments. Values from -100 to 100 (hue -180..180; sharpness, blur, grain, fade 0..100). Only include keys to change.', parameters: { type: 'object', properties: { exposure: { type: 'number' }, brightness: { type: 'number' }, contrast: { type: 'number' }, highlights: { type: 'number' }, shadows: { type: 'number' }, whites: { type: 'number' }, blacks: { type: 'number' }, temperature: { type: 'number' }, tint: { type: 'number' }, saturation: { type: 'number' }, vibrance: { type: 'number' }, hue: { type: 'number' }, clarity: { type: 'number' }, sharpness: { type: 'number' }, blur: { type: 'number' }, vignette: { type: 'number' }, grain: { type: 'number' }, fade: { type: 'number' } } } },
   { name: 'auto_enhance', description: 'Automatically enhance exposure, contrast, white balance and color.', parameters: { type: 'object', properties: {} } },
-  { name: 'apply_filter', description: 'Apply a filter preset. ids: none, vivid, luminous, warm, cool, cinema, teal, golden, pastel, retro, film, drama, fade, arctic, rose, mono, noir, silver, sepia, vintage.', parameters: { type: 'object', properties: { id: { type: 'string' }, strength: { type: 'number', description: '0-100' } }, required: ['id'] } },
+  { name: 'list_filters', description: 'List every filter id grouped by category, including film emulations (color negative, slide, B&W, motion picture, instant, lomo), negatives and comic filters.', parameters: { type: 'object', properties: {} } },
+  { name: 'apply_filter', description: 'Apply a filter preset (call list_filters for film emulations and comic filters). ids: none, vivid, luminous, warm, cool, cinema, teal, golden, pastel, retro, film, drama, fade, arctic, rose, mono, noir, silver, sepia, vintage.', parameters: { type: 'object', properties: { id: { type: 'string' }, strength: { type: 'number', description: '0-100' } }, required: ['id'] } },
   { name: 'rotate', description: 'Rotate the image by 90 degrees.', parameters: { type: 'object', properties: { direction: { type: 'string', enum: ['cw', 'ccw'] } }, required: ['direction'] } },
   { name: 'flip', description: 'Mirror the image.', parameters: { type: 'object', properties: { axis: { type: 'string', enum: ['horizontal', 'vertical'] } }, required: ['axis'] } },
   { name: 'straighten', description: 'Rotate by a precise angle in degrees (-45..45) and crop to remove empty corners.', parameters: { type: 'object', properties: { angle: { type: 'number' } }, required: ['angle'] } },
@@ -345,6 +365,14 @@ export const AGENT_TOOLS = [
   { name: 'add_text', description: 'Add text on the image. x,y are the CENTER of the text as fractions (0..1); the text is kept inside the image.', parameters: { type: 'object', properties: { text: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, size: { type: 'number', description: 'font size as fraction of image height, e.g. 0.06' }, color: { type: 'string' }, background: { type: 'string' }, bold: { type: 'boolean' }, font: { type: 'string', enum: ['sans', 'mono', 'serif', 'display', 'hand'] } }, required: ['text'] } },
   { name: 'add_shape', description: 'Draw a shape: rect, ellipse, arrow, line, highlight (spotlight), blur, pixelate, counter. Coordinates are fractions 0..1.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['rect', 'ellipse', 'arrow', 'line', 'spotlight', 'blur', 'pixelate', 'counter'] }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' }, color: { type: 'string' }, width: { type: 'number' } }, required: ['type', 'x', 'y'] } },
   { name: 'add_sticker', description: 'Add an emoji sticker or a text badge. Provide emoji (a single emoji character) or badge text.', parameters: { type: 'object', properties: { emoji: { type: 'string' }, badge: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, size: { type: 'number', description: 'fraction of image width' } } } },
+  { name: 'set_editor_mode', description: 'Switch the editor between simple mode and develop mode (professional photographic controls: tone curve, color mixer, color grading, detail, local masks).', parameters: { type: 'object', properties: { mode: { type: 'string', enum: ['simple', 'develop'] } }, required: ['mode'] } },
+  { name: 'develop', description: 'Professional develop controls. Include only what changes. texture, dehaze: -100..100. black_and_white: boolean. hsl: { <band>: { hue, sat, lum } } with bands red, orange, yellow, green, aqua, blue, purple, magenta (-100..100). bw_mix: { <band>: -100..100 }. grading: { shadows|mids|highs|global: { hue 0..360, sat 0..100, lum -100..100 } }, grading_blend 0..100, grading_balance -100..100. curve: { highlights, lights, darks, shadows } -100..100. sharpen_radius 5..30, sharpen_detail 0..100, sharpen_masking 0..100, noise_luminance 0..100, noise_color 0..100, vignette_midpoint 0..100, vignette_roundness -100..100, vignette_feather 0..100, grain_size 0..100, grain_roughness 0..100.', parameters: { type: 'object', properties: { texture: { type: 'number' }, dehaze: { type: 'number' }, black_and_white: { type: 'boolean' }, hsl: { type: 'object' }, bw_mix: { type: 'object' }, grading: { type: 'object' }, grading_blend: { type: 'number' }, grading_balance: { type: 'number' }, curve: { type: 'object' }, sharpen_radius: { type: 'number' }, sharpen_detail: { type: 'number' }, sharpen_masking: { type: 'number' }, noise_luminance: { type: 'number' }, noise_color: { type: 'number' }, vignette_midpoint: { type: 'number' }, vignette_roundness: { type: 'number' }, vignette_feather: { type: 'number' }, grain_size: { type: 'number' }, grain_roughness: { type: 'number' } } } },
+  { name: 'apply_develop_preset', description: 'Apply a develop preset with an amount in percent (0..200, default 100). ids: golden_hour, teal_orange, faded_matte, crisp_landscape, soft_portrait, moody, bright_airy, cinematic, selenium, sepia_print, hc_bw, soft_bw, urban, autumn, vivid_food, night_city, pastel_dream, cross_process.', parameters: { type: 'object', properties: { id: { type: 'string' }, amount: { type: 'number' } }, required: ['id'] } },
+  { name: 'add_local_adjustment', description: 'Adjust only part of the photo. kind linear: gradient from x0,y0 (full effect) to x1,y1 (no effect), fractions 0..1 — e.g. darken a sky with x0:0.5,y0:0,x1:0.5,y1:0.5. kind radial: ellipse cx, cy, rx, ry (fractions), feather 0..100, invert to affect the outside (spotlight). adjust: { exposure, contrast, highlights, shadows, whites, blacks, temperature, tint, saturation, clarity, dehaze } -100..100.', parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['linear', 'radial'] }, x0: { type: 'number' }, y0: { type: 'number' }, x1: { type: 'number' }, y1: { type: 'number' }, cx: { type: 'number' }, cy: { type: 'number' }, rx: { type: 'number' }, ry: { type: 'number' }, feather: { type: 'number' }, invert: { type: 'boolean' }, adjust: { type: 'object' } }, required: ['kind', 'adjust'] } },
+  { name: 'create_collage', description: 'Create a photo collage, magazine page or comic page from library photos. source: selected (marked in the gallery), all, or current (the open photo). count 1..20. layout: grid, hero, columns, mosaic, magazine, comic, diagonal, scatter, circles, honeycomb. design: minimal, gallery, rounded, noir, polaroid, scrapbook, magazine, comic, comiccover, popart, manga, vintage, film, neon, pastel, kraft. page: p45, sq, p34, p23, story, wide, l43, l32, a4p, a4l, comic, gibi.', parameters: { type: 'object', properties: { source: { type: 'string', enum: ['selected', 'all', 'current'] }, count: { type: 'number' }, layout: { type: 'string' }, design: { type: 'string' }, page: { type: 'string' } } } },
+  { name: 'add_comic_page', description: 'Add a page to the open collage/comic project, optionally duplicating the current page.', parameters: { type: 'object', properties: { duplicate: { type: 'boolean' } } } },
+  { name: 'add_balloon', description: 'Add a comic balloon with text. kind: speech, thought, shout, whisper, caption (narration box), electric (radio/robot), round, scream. x,y: balloon center; tail_x, tail_y: the speaker it points to; width: fraction of the image width. All fractions 0..1.', parameters: { type: 'object', properties: { kind: { type: 'string' }, text: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, tail_x: { type: 'number' }, tail_y: { type: 'number' }, width: { type: 'number' } }, required: ['text'] } },
+  { name: 'add_styled_text', description: 'Add lettering with a ready-made style: hq_title, sfx (onomatopoeia such as POW!, BAM!, CABUM!), meme, cover, headline, invite, neon, tag, caption, watermark, retro, stamp, manga_sfx, elegant. x,y: center, fractions 0..1.', parameters: { type: 'object', properties: { style: { type: 'string' }, text: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } }, required: ['style', 'text'] } },
   { name: 'clear_objects', description: 'Remove all drawings, texts and stickers.', parameters: { type: 'object', properties: {} } },
   { name: 'undo', description: 'Undo the last change.', parameters: { type: 'object', properties: { steps: { type: 'number' } } } },
   { name: 'redo', description: 'Redo.', parameters: { type: 'object', properties: {} } },
@@ -353,14 +381,14 @@ export const AGENT_TOOLS = [
   { name: 'copy_to_clipboard', description: 'Copy the edited image to the clipboard.', parameters: { type: 'object', properties: {} } },
   { name: 'open_print', description: 'Open the print dialog with a paper/layout preset.', parameters: { type: 'object', properties: { paper: { type: 'string' }, layout: { type: 'string' } } } },
   { name: 'navigate', description: 'Open next/previous image of the library, or one by index.', parameters: { type: 'object', properties: { to: { type: 'string', enum: ['next', 'previous'] }, index: { type: 'number' } } } },
-  { name: 'open_panel', description: 'Show a tool panel: adjust, filters, crop, draw, stickers, remove, export, or viewer mode.', parameters: { type: 'object', properties: { panel: { type: 'string', enum: ['adjust', 'filters', 'crop', 'draw', 'stickers', 'remove', 'export', 'viewer'] } }, required: ['panel'] } },
+  { name: 'open_panel', description: 'Show a tool panel: adjust, filters, crop, draw, stickers, comic (balloons, lettering, comic filters), collage (only when a collage is open), remove, export, or viewer mode.', parameters: { type: 'object', properties: { panel: { type: 'string', enum: ['adjust', 'filters', 'crop', 'draw', 'stickers', 'comic', 'collage', 'remove', 'export', 'viewer'] } }, required: ['panel'] } },
   { name: 'set_theme', description: 'Change the app theme and/or mode.', parameters: { type: 'object', properties: { theme: { type: 'string', enum: ['omarchy', 'prisma', 'obsidian', 'ocean', 'emerald', 'amethyst', 'amber', 'ruby', 'arctic', 'sakura', 'coffee', 'neon', 'forest', 'graphite'] }, mode: { type: 'string', enum: ['dark', 'light', 'auto'] } } } },
   { name: 'set_language', description: 'Change the interface language.', parameters: { type: 'object', properties: { language: { type: 'string', enum: ['pt', 'en', 'es'] } }, required: ['language'] } },
 ];
 
 export function agentSystem(lang) {
   const names = { pt: 'Portuguese (Brazil)', en: 'English', es: 'Spanish' };
-  return `You are the built-in assistant of GCP-Prisma, a premium image editor and viewer. You have full control over the app through tools: adjustments, filters, crop/straighten, drawing, text, stickers, precise object/people/background removal, export, print, clipboard, navigation, theme and language.
+  return `You are the built-in assistant of GCP-Fluid Photo, a premium image editor and viewer. You have full control over the app through tools: adjustments, filters, crop/straighten, drawing, text, stickers, precise object/people/background removal, export, print, clipboard, navigation, theme and language.
 Rules:
 - Act, don't just describe: call tools to carry out the request, then confirm briefly.
 - Look at the attached image before editing. Prefer subtle, professional results.

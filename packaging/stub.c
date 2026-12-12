@@ -1,5 +1,5 @@
 /*
- * Instalador de dois cliques do GCP-Prisma.
+ * Instalador de dois cliques do GCP-Fluid Photo.
  *
  * Este executável leva o aplicativo anexado ao próprio final:
  *   [este programa][pacote tar.gz][8 bytes: início do pacote][8 bytes: "GCPPRSM1"]
@@ -21,14 +21,14 @@ static const char MAGIC[8] = {'G', 'C', 'P', 'P', 'R', 'S', 'M', '1'};
 static void notify(const char *msg) {
   pid_t p = fork();
   if (p == 0) {
-    execlp("notify-send", "notify-send", "-a", "GCP-Prisma", "GCP-Prisma", msg, (char *)NULL);
+    execlp("notify-send", "notify-send", "-a", "GCP-Fluid Photo", "GCP-Fluid Photo", msg, (char *)NULL);
     _exit(127);
   }
   if (p > 0) waitpid(p, NULL, 0);
 }
 
 static int fail(const char *msg) {
-  fprintf(stderr, "GCP-Prisma: %s\n", msg);
+  fprintf(stderr, "GCP-Fluid Photo: %s\n", msg);
   notify(msg);
   return 1;
 }
@@ -51,7 +51,7 @@ int main(int argc, char **argv) {
   off_t end = ftello(f) - 16;
   if ((off_t)start <= 0 || (off_t)start >= end) { fclose(f); return fail("instalador corrompido"); }
 
-  char dir[] = "/tmp/gcp-prisma-install-XXXXXX";
+  char dir[] = "/tmp/gcp-fluid-photo-install-XXXXXX";
   if (!mkdtemp(dir)) { fclose(f); return fail("sem espaço temporário para extrair"); }
 
   /* Extrai com o tar do sistema, lendo o pacote pela entrada padrão. */
@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
   if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || left != 0) return fail("falha ao extrair o aplicativo");
 
   char script[4200];
-  snprintf(script, sizeof script, "%s/gcp-prisma/install.sh", dir);
+  snprintf(script, sizeof script, "%s/gcp-fluid-photo/install.sh", dir);
   notify("Instalando… o app abre sozinho ao terminar.");
   char *args[8] = {"bash", script, NULL};
   int k = 2;

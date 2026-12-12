@@ -22,7 +22,11 @@ export const ADJUST_RANGES = {
 };
 
 // Filtros: um conjunto de ajustes mais um tom (mono, sépia, divisão de tons).
-export const FILTERS = [
+import { FILM_FILTERS, BASE_CATS, FILTER_CATS } from './films.js';
+import { isDevNeutral, prepareDev, devPixel, dehaze, detailPass, finishPass } from './develop.js';
+export { FILTER_CATS };
+
+const BASE_FILTERS = [
   { id: 'none', a: {} },
   { id: 'vivid', a: { saturation: 28, vibrance: 22, contrast: 14 } },
   { id: 'luminous', a: { exposure: 10, shadows: 30, highlights: -18, vibrance: 14 } },
@@ -44,6 +48,39 @@ export const FILTERS = [
   { id: 'sepia', a: { contrast: 6, fade: 10 }, sepia: true },
   { id: 'vintage', a: { contrast: -10, fade: 24, grain: 24, vignette: 30 }, sepia: true },
 ];
+export const FILTERS = [...BASE_FILTERS.map((f) => ({ ...f, cat: BASE_CATS[f.id] || 'essential' })), ...FILM_FILTERS.map((f) => ({ a: {}, ...f }))];
+
+// Curva monotônica (Fritsch–Carlson) por pontos [x, y]: tabela de 256 valores.
+const curveCache = new Map();
+export function curveLUT(points) {
+  const key = JSON.stringify(points);
+  if (curveCache.has(key)) return curveCache.get(key);
+  const P = [...points].sort((a, b) => a[0] - b[0]);
+  const n = P.length;
+  const lut = new Float32Array(256);
+  if (n < 2) { for (let i = 0; i < 256; i++) lut[i] = i / 255; curveCache.set(key, lut); return lut; }
+  const dx = [], m = [], sl = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = P[i + 1][0] - P[i][0] || 1e-6; sl[i] = (P[i + 1][1] - P[i][1]) / dx[i]; }
+  m[0] = sl[0]; m[n - 1] = sl[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = sl[i - 1] * sl[i] <= 0 ? 0 : (sl[i - 1] + sl[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (!sl[i]) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / sl[i], b = m[i + 1] / sl[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * sl[i]; m[i + 1] = t * b * sl[i]; }
+  }
+  for (let i = 0; i < 256; i++) {
+    const x = i / 255;
+    let k = 0;
+    while (k < n - 2 && x > P[k + 1][0]) k++;
+    if (x <= P[0][0]) { lut[i] = P[0][1]; continue; }
+    if (x >= P[n - 1][0]) { lut[i] = P[n - 1][1]; continue; }
+    const t = (x - P[k][0]) / dx[k], t2 = t * t, t3 = t2 * t;
+    lut[i] = (2 * t3 - 3 * t2 + 1) * P[k][1] + (t3 - 2 * t2 + t) * dx[k] * m[k] + (-2 * t3 + 3 * t2) * P[k + 1][1] + (t3 - t2) * dx[k] * m[k + 1];
+  }
+  curveCache.set(key, lut);
+  return lut;
+}
+export const curveAt = (lut, v) => { const x = (v <= 0 ? 0 : v >= 1 ? 1 : v) * 255; const i = x | 0; const f = x - i; return i >= 255 ? lut[255] : lut[i] + (lut[i + 1] - lut[i]) * f; };
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -58,12 +95,18 @@ export function effectiveParams(adjust, filterId, strength = 100) {
   const k = strength / 100;
   const p = { ...ADJUST_DEFAULTS, ...adjust };
   for (const [key, v] of Object.entries(f.a)) p[key] = (p[key] || 0) + v * k;
-  return { p, mono: f.mono ? k : 0, sepia: f.sepia ? k : 0, split: f.split ? [hexRgb(f.split[0]), hexRgb(f.split[1]), f.split[2] * k] : null };
+  const c = f.curves;
+  const film = (c || f.matrix || f.bw || f.invert || f.halation || f.leak || f.fx) && k > 0 ? {
+    k,
+    rgb: c?.rgb ? curveLUT(c.rgb) : null, r: c?.r ? curveLUT(c.r) : null, g: c?.g ? curveLUT(c.g) : null, b: c?.b ? curveLUT(c.b) : null,
+    matrix: f.matrix || null, bw: f.bw || null, invert: f.invert || null, halation: f.halation || 0, leak: f.leak || null, fx: f.fx || null,
+  } : null;
+  return { p, mono: f.mono ? k : 0, sepia: f.sepia ? k : 0, split: f.split ? [hexRgb(f.split[0]), hexRgb(f.split[1]), f.split[2] * k] : null, film };
 }
 
 export function isIdentity(adjust, filterId) {
   if (filterId && filterId !== 'none') return false;
-  return Object.entries(adjust || {}).every(([, v]) => !v);
+  return Object.entries(adjust || {}).every(([k, v]) => (k === 'dev' ? isDevNeutral(v) : !v));
 }
 
 // Tabelas por canal: exposição, brilho, contraste, brancos/pretos, desbotar.
@@ -130,20 +173,30 @@ export function gaussianRGBA(img, radius) {
 // Aplica tudo. scale = razão entre a imagem processada e a original (a prévia é
 // reduzida), para que raios de desfoque e nitidez pareçam iguais na exportação.
 export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 1) {
-  const { p, mono, sepia, split } = effectiveParams(adjust, filterId, strength);
+  const { p, mono, sepia, split, film } = effectiveParams(adjust, filterId, strength);
   const { width: w, height: h } = img;
-  const src = img.data;
+  const dev = adjust?.dev || null;
+  let src = img.data;
+  // Revelação: remover névoa trabalha sobre a imagem de entrada.
+  if (dev?.dehaze) { src = Uint8ClampedArray.from(src); dehaze(src, w, h, dev.dehaze / 100, scale); }
+  const D = dev ? prepareDev(dev, w, h) : null;
+  const px = [0, 0, 0];
   const out = new Uint8ClampedArray(src.length);
   const lut = toneLUT(p);
 
   // Nitidez, clareza e desfoque precisam da vizinhança: luminância desfocada.
   let blurL = null, blurLarge = null;
-  const sharp = p.sharpness / 100, clar = p.clarity / 100;
-  if (sharp > 0 || clar) {
+  // Na Revelação a nitidez tem raio, detalhe e máscara: vai para a passada final.
+  const sharp = dev ? 0 : p.sharpness / 100, clar = p.clarity / 100;
+  const tex = (dev?.texture || 0) / 100;
+  let blurTex = null;
+  if (sharp > 0 || clar || tex || D?.localClarity) {
     const L = new Float32Array(w * h);
     for (let i = 0, j = 0; i < w * h; i++, j += 4) L[i] = 0.299 * src[j] + 0.587 * src[j + 1] + 0.114 * src[j + 2];
     if (sharp > 0) { blurL = new Float32Array(w * h); boxBlurChannel(L, blurL, w, h, Math.max(1, Math.round(1.2 * scale))); }
-    if (clar) { blurLarge = new Float32Array(w * h); const t = new Float32Array(w * h); boxBlurChannel(L, t, w, h, Math.max(2, Math.round(14 * scale))); boxBlurChannel(t, blurLarge, w, h, Math.max(2, Math.round(14 * scale))); }
+    if (clar || D?.localClarity) { blurLarge = new Float32Array(w * h); const t = new Float32Array(w * h); boxBlurChannel(L, t, w, h, Math.max(2, Math.round(14 * scale))); boxBlurChannel(t, blurLarge, w, h, Math.max(2, Math.round(14 * scale))); }
+    // Textura: realça o detalhe fino (banda de frequência média-alta).
+    if (tex) { blurTex = new Float32Array(w * h); const t = new Float32Array(w * h); boxBlurChannel(L, t, w, h, Math.max(1, Math.round(3 * scale))); boxBlurChannel(t, blurTex, w, h, Math.max(1, Math.round(3 * scale))); }
   }
 
   const hl = p.highlights / 100, sh = p.shadows / 100;
@@ -162,11 +215,12 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
       let r = lut[src[i]], g = lut[src[i + 1]], b = lut[src[i + 2]];
       const pi = y * w + x;
 
-      if (blurL || blurLarge) {
+      if (blurL || (blurLarge && clar) || blurTex) {
         const l0 = (0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]);
         let d = 0;
         if (blurL) d += (l0 - blurL[pi]) * sharp * 2.2;
-        if (blurLarge) d += (l0 - blurLarge[pi]) * clar * 0.9;
+        if (blurLarge && clar) d += (l0 - blurLarge[pi]) * clar * 0.9;
+        if (blurTex) d += (l0 - blurTex[pi]) * tex * 1.4;
         d /= 255;
         r += d; g += d; b += d;
       }
@@ -199,6 +253,26 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
         r = l + (r - l) * k; g = l + (g - l) * k; b = l + (b - l) * k;
       }
 
+      if (D) {
+        px[0] = r; px[1] = g; px[2] = b;
+        devPixel(D, px, x, y, blurLarge ? blurLarge[pi] : 0, 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2], curveLUT, curveAt);
+        r = px[0]; g = px[1]; b = px[2];
+      }
+
+      if (film) {
+        // Emulação de filme: mistura de canais, curvas, P&B pancromático, negativo.
+        const r0 = r, g0 = g, b0 = b, fk = film.k;
+        if (film.matrix) { const M = film.matrix; const nr = M[0][0] * r + M[0][1] * g + M[0][2] * b, ng = M[1][0] * r + M[1][1] * g + M[1][2] * b, nb = M[2][0] * r + M[2][1] * g + M[2][2] * b; r = nr; g = ng; b = nb; }
+        if (film.bw) { const l = film.bw[0] * r + film.bw[1] * g + film.bw[2] * b; r = g = b = l; }
+        if (film.rgb) { r = curveAt(film.rgb, r); g = curveAt(film.rgb, g); b = curveAt(film.rgb, b); }
+        if (film.r) r = curveAt(film.r, r);
+        if (film.g) g = curveAt(film.g, g);
+        if (film.b) b = curveAt(film.b, b);
+        if (film.invert === 'color') { r = 0.08 + 0.9 * (1 - clamp01(r)); g = 0.05 + 0.62 * (1 - clamp01(g)); b = 0.03 + 0.42 * (1 - clamp01(b)); }
+        else if (film.invert === 'bw') { const l = 1 - clamp01(0.299 * r + 0.587 * g + 0.114 * b); r = g = b = 0.04 + l * 0.9; }
+        if (fk < 1) { r = r0 + (r - r0) * fk; g = g0 + (g - g0) * fk; b = b0 + (b - b0) * fk; }
+      }
+
       if (split) {
         const l = clamp01(0.299 * r + 0.587 * g + 0.114 * b);
         const [sc, hc, amt] = split;
@@ -220,14 +294,14 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
         r = r + (sr - r) * sepia; g = g + (sg - g) * sepia; b = b + (sb - b) * sepia;
       }
 
-      if (vig) {
+      if (vig && !dev) {
         const dx = x - cx, dy = y - cy;
         const d = Math.sqrt(dx * dx + dy * dy) / maxD;
         const f = clamp01((d - 0.35) / 0.65);
         const k = 1 - vig * f * f * 0.85;
         if (vig > 0) { r *= k; g *= k; b *= k; } else { const m = -vig * f * f * 0.85; r += (1 - r) * m; g += (1 - g) * m; b += (1 - b) * m; }
       }
-      if (grain) { const n = (rnd() - 0.5) * grain * 0.22; r += n; g += n; b += n; }
+      if (grain && !dev) { const n = (rnd() - 0.5) * grain * 0.22; r += n; g += n; b += n; }
 
       // Uint8ClampedArray já arredonda para o inteiro mais próximo.
       out[i] = clamp01(r) * 255;
@@ -237,6 +311,13 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
     }
   }
   let result = { width: w, height: h, data: out };
+  if (dev) {
+    detailPass(result, dev, p.sharpness / 100, scale);
+    finishPass(result, dev, p.vignette, p.grain, scale);
+  }
+  if (film?.halation) halation(result, film.halation * film.k);
+  if (film?.leak) lightLeak(result, film.leak, film.k);
+  if (film?.fx) result = comicFX(result, film.fx, film.k);
   if (p.blur > 0) result = gaussianRGBA(result, (p.blur / 100) * 24 * scale);
   return result;
 }
@@ -272,4 +353,163 @@ export function autoEnhance(img) {
   a.vibrance = Math.round(Math.max(0, Math.min(35, (0.32 - meanSat) * 90)));
   a.sharpness = 18;
   return a;
+}
+
+// ---------- efeitos de filme que precisam da vizinhança ----------
+// Halação: o brilho das luzes fortes vaza em vermelho-alaranjado (filmes sem a
+// camada anti-halo, como o CineStill).
+function halation(img, amount) {
+  const { width: w, height: h, data } = img;
+  const N = w * h;
+  const hi = new Float32Array(N), tmp = new Float32Array(N);
+  for (let p = 0; p < N; p++) {
+    const l = (0.299 * data[p * 4] + 0.587 * data[p * 4 + 1] + 0.114 * data[p * 4 + 2]) / 255;
+    const v = clamp01((l - 0.72) / 0.28);
+    hi[p] = v * v;
+  }
+  const r = Math.max(2, Math.round(Math.max(w, h) / 110));
+  boxBlurChannel(hi, tmp, w, h, r);
+  boxBlurChannel(tmp, hi, w, h, r);
+  for (let p = 0; p < N; p++) {
+    const g = hi[p] * amount;
+    if (g < 0.002) continue;
+    const i = p * 4;
+    data[i] = data[i] + (255 - data[i]) * Math.min(1, g * 1.6);
+    data[i + 1] = data[i + 1] + (255 - data[i + 1]) * Math.min(1, g * 0.45);
+    data[i + 2] = data[i + 2] + (255 - data[i + 2]) * Math.min(1, g * 0.12);
+  }
+}
+
+// Vazamento de luz: faixa quente entrando por uma borda (modo "tela").
+function lightLeak(img, leak, k) {
+  const { width: w, height: h, data } = img;
+  const [cr, cg, cb] = leak.color;
+  const amt = (leak.amount ?? 0.7) * k;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const u = leak.side === 'right' ? 1 - x / w : x / w;
+      const v = y / h;
+      const wv = Math.exp(-((u * 3.2) ** 2)) * (0.65 + 0.35 * Math.sin(v * 5 + 1.3)) * amt;
+      if (wv < 0.004) continue;
+      const i = (y * w + x) * 4;
+      data[i] = 255 - (255 - data[i]) * (1 - (cr / 255) * wv);
+      data[i + 1] = 255 - (255 - data[i + 1]) * (1 - (cg / 255) * wv);
+      data[i + 2] = 255 - (255 - data[i + 2]) * (1 - (cb / 255) * wv);
+    }
+  }
+}
+
+// ---------- quadrinhos ----------
+function lumaOf(d, N) { const L = new Float32Array(N); for (let p = 0; p < N; p++) L[p] = (0.299 * d[p * 4] + 0.587 * d[p * 4 + 1] + 0.114 * d[p * 4 + 2]) / 255; return L; }
+
+// Contornos de tinta: Sobel na luminância suavizada, engrossados pela escala da imagem.
+function inkLines(L, w, h, thr, D) {
+  const N = w * h;
+  const sm = new Float32Array(N), tmp = new Float32Array(N);
+  const r = Math.max(1, Math.round(D / 700));
+  boxBlurChannel(L, tmp, w, h, r);
+  boxBlurChannel(tmp, sm, w, h, r);
+  const e = new Float32Array(N);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x;
+      const gx = -sm[p - w - 1] - 2 * sm[p - 1] - sm[p + w - 1] + sm[p - w + 1] + 2 * sm[p + 1] + sm[p + w + 1];
+      const gy = -sm[p - w - 1] - 2 * sm[p - w] - sm[p - w + 1] + sm[p + w - 1] + 2 * sm[p + w] + sm[p + w + 1];
+      e[p] = clamp01((Math.hypot(gx, gy) - thr) / (thr * 0.8));
+    }
+  }
+  // Engrossa o traço (máximo numa janela pequena).
+  const t = Math.max(0, Math.round(D / 1100));
+  if (!t) return e;
+  const out = new Float32Array(N);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let m = 0;
+    for (let dy = -t; dy <= t; dy++) { const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let dx = -t; dx <= t; dx++) { const xx = x + dx; if (xx < 0 || xx >= w) continue; const v = e[yy * w + xx]; if (v > m) m = v; } }
+    out[y * w + x] = m;
+  }
+  return out;
+}
+
+// Retícula: cobertura de tinta (0..1) num ponto, para uma tela girada.
+function dot(x, y, cov, cell, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const u = x * c + y * s, v = -x * s + y * c;
+  const cu = (Math.floor(u / cell) + 0.5) * cell, cv = (Math.floor(v / cell) + 0.5) * cell;
+  const d = Math.hypot(u - cu, v - cv);
+  const R = cell * 0.62 * Math.sqrt(clamp01(cov));
+  return clamp01(R - d + 0.5);
+}
+
+export function comicFX(img, fx, k = 1) {
+  const { width: w, height: h, data } = img;
+  const N = w * h;
+  const D = Math.max(w, h);
+  const out = new Uint8ClampedArray(data);
+  const L = lumaOf(data, N);
+  const cell = Math.max(3, Math.round(D / 150));
+  if (fx === 'comic' || fx === 'popart' || fx === 'noirred') {
+    const lines = inkLines(L, w, h, fx === 'popart' ? 0.22 : 0.3, D);
+    const lv = fx === 'popart' ? 3 : 5;
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      let r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+      if (fx === 'noirred') {
+        // Preto e branco duro, só o vermelho fica.
+        const red = clamp01((r - Math.max(g, b) - 0.18) * 3);
+        const l = L[p] > 0.5 ? 1 : L[p] > 0.22 ? 0.55 : 0;
+        r = l + (r - l) * red; g = l * (1 - red); b = l * (1 - red);
+      } else {
+        r = Math.round(r * (lv - 1)) / (lv - 1); g = Math.round(g * (lv - 1)) / (lv - 1); b = Math.round(b * (lv - 1)) / (lv - 1);
+        if (fx === 'popart') {
+          // Pontos Ben-Day nos tons médios.
+          const cov = clamp01((0.75 - L[p]) * 1.3);
+          const ink = dot(x, y, cov, cell, Math.PI / 12) * 0.55;
+          r *= 1 - ink; g *= 1 - ink; b *= 1 - ink;
+        } else if (L[p] < 0.4) {
+          const ink = dot(x, y, (0.4 - L[p]) * 1.6, cell * 0.8, Math.PI / 4) * 0.35;
+          r *= 1 - ink; g *= 1 - ink; b *= 1 - ink;
+        }
+      }
+      const ln = 1 - lines[p];
+      out[i] = data[i] + (r * ln * 255 - data[i]) * k;
+      out[i + 1] = data[i + 1] + (g * ln * 255 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + (b * ln * 255 - data[i + 2]) * k;
+    }
+  } else if (fx === 'manga') {
+    const lines = inkLines(L, w, h, 0.26, D);
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      const l = L[p];
+      let v = l > 0.7 ? 1 : l > 0.3 ? 1 - dot(x, y, (0.7 - l) * 1.7, cell * 0.75, Math.PI / 4) : 0.06;
+      v *= 1 - lines[p];
+      for (let c = 0; c < 3; c++) out[i + c] = data[i + c] + (v * 255 - data[i + c]) * k;
+    }
+  } else if (fx === 'halftone') {
+    // Quadricromia: ciano, magenta, amarelo e preto em telas giradas.
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+      const K = 1 - Math.max(r, g, b);
+      const C = K < 1 ? (1 - r - K) / (1 - K) : 0, M = K < 1 ? (1 - g - K) / (1 - K) : 0, Y = K < 1 ? (1 - b - K) / (1 - K) : 0;
+      const dc = dot(x, y, C, cell, 0.2618), dm = dot(x, y, M, cell, 1.309), dy = dot(x, y, Y, cell, 0), dk = dot(x, y, K, cell, 0.7854);
+      const R = (1 - dc) * (1 - dk), G = (1 - dm) * (1 - dk), B = (1 - dy) * (1 - dk);
+      out[i] = data[i] + (R * 255 - data[i]) * k;
+      out[i + 1] = data[i + 1] + (G * 250 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + (B * 238 - data[i + 2]) * k;
+    }
+  } else if (fx === 'ink') {
+    const lines = inkLines(L, w, h, 0.2, D);
+    const sp = Math.max(3, Math.round(D / 220));
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      // Hachura diagonal nas sombras.
+      const hatch = L[p] < 0.45 && ((x + y) % sp) < Math.max(1, sp * (0.45 - L[p]) * 1.4) ? 0.7 : 0;
+      const hatch2 = L[p] < 0.22 && ((x - y + 4096 * sp) % sp) < Math.max(1, sp * 0.5) ? 0.7 : 0;
+      const v = (1 - Math.max(lines[p], hatch, hatch2)) * 0.97 + 0.03;
+      out[i] = data[i] + (v * 250 - data[i]) * k;
+      out[i + 1] = data[i + 1] + (v * 246 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + (v * 236 - data[i + 2]) * k;
+    }
+  }
+  return { width: w, height: h, data: out };
 }

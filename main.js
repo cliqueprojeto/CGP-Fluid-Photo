@@ -1,4 +1,4 @@
-// GCP-Prisma — processo principal.
+// GCP-Fluid Photo — processo principal.
 // Mantém tudo o que toca o sistema aqui (arquivos, chaves, rede, impressão, tema do
 // Omarchy) e expõe ao renderizador só o necessário, pelo preload.
 'use strict';
@@ -11,11 +11,11 @@ const os = require('node:os');
 const net = require('node:net');
 const { execFile } = require('node:child_process');
 
-const APP_ID = 'gcp-prisma';
+const APP_ID = 'gcp-fluid-photo';
 const VERSION = require('./package.json').version;
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.svg', '.ico', '.tif', '.tiff', '.jfif', '.pjpeg', '.apng', '.heic', '.heif']);
 
-app.setName('GCP-Prisma');
+app.setName('GCP-Fluid Photo');
 // Um esquema próprio dá à página um contexto seguro (Cache API, WebGPU, WASM com
 // threads) e permite carregar os modelos locais com fetch.
 protocol.registerSchemesAsPrivileged([{ scheme: 'prisma', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
@@ -42,8 +42,34 @@ function argValue(name) {
   return i >= 0 ? process.argv[i + 1] : null;
 }
 
+// Perfil do usuário: preferências, chaves e modelos baixados.
+const PROFILE_DIR = path.join(app.getPath('appData'), 'GCP-Fluid-Photo');
+// Nomes anteriores do app. Na primeira execução com o nome novo, o perfil antigo
+// muda de pasta sem perder nada; se a versão antiga ainda estiver aberta, ele é
+// copiado (preferências, chaves e modelos) e o original fica com ela.
+const OLD_PROFILES = ['GCP-Prisma'].map((n) => path.join(app.getPath('appData'), n));
+function migrateProfile() {
+  if (fs.existsSync(PROFILE_DIR)) return;
+  const old = OLD_PROFILES.find((p) => fs.existsSync(p));
+  if (!old) return;
+  let running = false;
+  try {
+    const pid = Number(fs.readlinkSync(path.join(old, 'SingletonLock')).split('-').pop());
+    running = pid > 0 && process.kill(pid, 0);
+  } catch { running = false; }
+  try {
+    if (!running) { fs.renameSync(old, PROFILE_DIR); return; }
+    fs.mkdirSync(PROFILE_DIR, { recursive: true, mode: 0o700 });
+    for (const f of ['settings.json', 'keys.bin']) {
+      if (fs.existsSync(path.join(old, f))) fs.copyFileSync(path.join(old, f), path.join(PROFILE_DIR, f));
+    }
+    if (fs.existsSync(path.join(old, 'models'))) fs.cpSync(path.join(old, 'models'), path.join(PROFILE_DIR, 'models'), { recursive: true });
+  } catch (err) { console.error('migração do perfil:', err.message); }
+}
+
 // A captura de verificação usa um perfil descartável: nunca toca nas preferências do usuário.
-if (SCREENSHOT) app.setPath('userData', process.env.GCP_PRISMA_TEST_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'gcp-prisma-shot-')));
+if (SCREENSHOT) app.setPath('userData', process.env.GCP_FLUID_TEST_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'gcp-fluid-shot-')));
+else { migrateProfile(); app.setPath('userData', PROFILE_DIR); }
 
 // ---------- instância única: "Abrir com" envia arquivos à janela aberta ----------
 if (!SCREENSHOT && !app.requestSingleInstanceLock()) {
@@ -51,6 +77,7 @@ if (!SCREENSHOT && !app.requestSingleInstanceLock()) {
 }
 
 let win = null;
+let closeAsked = false;
 let pendingFiles = collectFiles(process.argv.slice(1), process.cwd());
 
 function collectFiles(argv, cwd) {
@@ -116,7 +143,7 @@ const PROVIDERS = {
   openai: { base: 'https://api.openai.com/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
   anthropic: { base: 'https://api.anthropic.com/v1', auth: (k) => ({ 'x-api-key': k, 'anthropic-version': '2023-06-01' }) },
   gemini: { base: 'https://generativelanguage.googleapis.com/v1beta', auth: (k) => ({ 'x-goog-api-key': k }) },
-  openrouter: { base: 'https://openrouter.ai/api/v1', auth: (k) => ({ Authorization: `Bearer ${k}`, 'HTTP-Referer': 'https://gestaoculturalpro.com.br', 'X-Title': 'GCP-Prisma' }) },
+  openrouter: { base: 'https://openrouter.ai/api/v1', auth: (k) => ({ Authorization: `Bearer ${k}`, 'HTTP-Referer': 'https://gestaoculturalpro.com.br', 'X-Title': 'GCP-Fluid Photo' }) },
   groq: { base: 'https://api.groq.com/openai/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
   mistral: { base: 'https://api.mistral.ai/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
   xai: { base: 'https://api.x.ai/v1', auth: (k) => ({ Authorization: `Bearer ${k}` }) },
@@ -147,7 +174,8 @@ async function aiRequest(req) {
     body = JSON.stringify(req.body);
   }
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), req.timeout || 180000);
+  aiControllers.add(ctrl);
+  const timer = setTimeout(() => ctrl.abort('timeout'), req.timeout || 180000);
   try {
     const res = await fetch(url, { method: req.method || (body ? 'POST' : 'GET'), headers, body, signal: ctrl.signal });
     const type = res.headers.get('content-type') || '';
@@ -160,11 +188,16 @@ async function aiRequest(req) {
     try { json = JSON.parse(text); } catch { /* resposta não JSON */ }
     return { ok: res.ok, status: res.status, type, json, text: json ? '' : text.slice(0, 4000) };
   } catch (err) {
-    return { ok: false, status: 0, error: err.name === 'AbortError' ? 'timeout' : String(err.message || err) };
+    const why = ctrl.signal.reason === 'cancelled' ? 'cancelled' : 'timeout';
+    return { ok: false, status: 0, error: err.name === 'AbortError' || ctrl.signal.aborted ? why : String(err.message || err) };
   } finally {
     clearTimeout(timer);
+    aiControllers.delete(ctrl);
   }
 }
+// Cancelar: interrompe todas as chamadas em andamento (o botão Cancelar da janela).
+const aiControllers = new Set();
+function abortAI() { for (const c of aiControllers) c.abort('cancelled'); aiControllers.clear(); }
 
 // ---------- tema do Omarchy (cores, modo, arredondamento) ----------
 function readOmarchyTheme() {
@@ -319,7 +352,7 @@ function createWindow() {
     minHeight: 600,
     show: false,
     backgroundColor: readOmarchyTheme()?.colors.background || '#0f1117',
-    title: 'GCP-Prisma',
+    title: 'GCP-Fluid Photo',
     icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -342,7 +375,26 @@ function createWindow() {
   if (SCREENSHOT) win.setSize(1500, 940);
   win.loadURL('prisma://app/index.html');
   win.once('ready-to-show', () => { if (!SCREENSHOT) win.show(); });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; killHost('quit'); abortAI(); });
+  // Fechar sempre funciona: a página decide (pergunta se há algo não salvo), mas se
+  // ela não responder em 2,5 s a janela é encerrada e a IA local para junto.
+  win.on('close', () => {
+    if (SCREENSHOT || !win) return;
+    closeAsked = true;
+    setTimeout(() => { closeAsked = false; }, 8000);
+    const id = Date.now();
+    let answered = false;
+    const pong = (_e, v) => { if (v === id) answered = true; };
+    ipcMain.on('app:pong', pong);
+    killHost('cancelled');
+    abortAI();
+    win.webContents.send('app:ping', id);
+    setTimeout(() => {
+      ipcMain.removeListener('app:pong', pong);
+      if (!answered && win && !win.isDestroyed()) win.destroy();
+    }, 2500);
+  });
+  win.on('unresponsive', () => { if (win && !win.isDestroyed() && closeAsked) win.destroy(); });
 
   if (SCREENSHOT) {
     // Modo de verificação: desenha a janela fora da tela, roda um roteiro e salva a imagem.
@@ -358,6 +410,8 @@ function createWindow() {
         console.error('screenshot failed', err);
         process.exitCode = 1;
       }
+      // Sem perguntar sobre trabalho não salvo: o perfil de teste é descartável.
+      if (win && !win.isDestroyed()) win.destroy();
       app.quit();
     });
     win.webContents.on('console-message', (e) => {
@@ -384,6 +438,7 @@ const ORT_BINDING = path.join(__dirname, 'native', 'node_modules', 'onnxruntime-
 const nativeAvailable = () => fs.existsSync(ORT_BINDING);
 const modelsDir = () => path.join(app.getPath('userData'), 'models');
 const downloads = {};
+const downloadCtrls = new Set();
 
 async function ensureNativeModel(key, onProgress) {
   const m = NATIVE_MODELS[key];
@@ -395,20 +450,26 @@ async function ensureNativeModel(key, onProgress) {
     fs.mkdirSync(modelsDir(), { recursive: true });
     const tmp = `${file}.part`;
     const { net: enet } = require('electron');
-    const res = await enet.fetch(m.url);
+    const ctrl = new AbortController();
+    downloadCtrls.add(ctrl);
+    let res;
+    try { res = await enet.fetch(m.url, { signal: ctrl.signal }); } catch (err) { downloadCtrls.delete(ctrl); throw ctrl.signal.aborted ? new Error('cancelled') : err; }
     if (!res.ok) throw new Error(`download ${res.status}`);
     const total = Number(res.headers.get('content-length')) || 0;
     const out = fs.createWriteStream(tmp);
     let loaded = 0;
     const reader = res.body.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
+      let chunk;
+      try { chunk = await reader.read(); } catch (err) { out.destroy(); fs.rmSync(tmp, { force: true }); downloadCtrls.delete(ctrl); throw ctrl.signal.aborted ? new Error('cancelled') : err; }
+      const { done, value } = chunk;
       if (done) break;
       loaded += value.length;
       if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
       onProgress?.(loaded, total);
     }
     await new Promise((r, j) => out.end((err) => (err ? j(err) : r())));
+    downloadCtrls.delete(ctrl);
     if (total && loaded !== total) { fs.rmSync(tmp, { force: true }); throw new Error('download incompleto'); }
     fs.renameSync(tmp, file);
     return file;
@@ -423,30 +484,44 @@ const ortPending = new Map();
 function host() {
   if (ortHost) return ortHost;
   const { fork } = require('node:child_process');
+  // Metade dos núcleos e prioridade baixa: o computador continua usável enquanto a IA trabalha.
+  const threads = Math.max(2, Math.floor(os.cpus().length / 2));
   ortHost = fork(path.join(__dirname, 'native', 'ort-host.js'), [], {
     execPath: process.execPath,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', FLUID_THREADS: String(threads) },
     serialization: 'advanced',
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
+  try { os.setPriority(ortHost.pid, 10); } catch { /* sem permissão: segue na prioridade normal */ }
   ortHost.on('message', (m) => {
     const p = ortPending.get(m.id);
     if (!p) return;
     ortPending.delete(m.id);
     m.ok ? p.resolve(m) : p.reject(new Error(m.error));
   });
-  ortHost.on('exit', (code) => {
-    for (const p of ortPending.values()) p.reject(new Error(`a IA local parou (código ${code})`));
+  const me = ortHost;
+  me.on('exit', (code) => {
+    const why = me.cancelled ? 'cancelled' : `a IA local parou (código ${code})`;
+    for (const p of ortPending.values()) p.reject(new Error(why));
     ortPending.clear();
-    ortHost = null;
+    if (ortHost === me) ortHost = null;
   });
   return ortHost;
+}
+// Encerra o processo da IA na hora (cancelar, fechar a janela). O próximo uso abre outro.
+function killHost(reason = 'cancelled') {
+  if (!ortHost) return;
+  ortHost.cancelled = reason === 'cancelled';
+  try { ortHost.kill('SIGKILL'); } catch { /* já saiu */ }
+  ortHost = null;
 }
 function hostCall(msg) {
   const id = ++ortSeq;
   return new Promise((resolve, reject) => { ortPending.set(id, { resolve, reject }); host().send({ ...msg, id }); });
 }
-app.on('will-quit', () => { ortHost?.kill(); });
+app.on('will-quit', () => { killHost('quit'); abortAI(); for (const c of downloadCtrls) c.abort(); });
+handle('ai:abort', () => { abortAI(); return true; });
+handle('localai:cancel', () => { killHost('cancelled'); for (const c of downloadCtrls) c.abort(); downloadCtrls.clear(); return true; });
 
 handle('localai:native-status', () => ({
   available: nativeAvailable(),
@@ -486,7 +561,7 @@ handle('keys:set', async (name, value) => {
 });
 handle('ai:request', (req) => aiRequest(req));
 handle('net:fetch-json', async (url) => {
-  try { const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Prisma' } }); return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null }; }
+  try { const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Photo' } }); return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null }; }
   catch (e) { return { ok: false, error: String(e) }; }
 });
 
@@ -544,7 +619,7 @@ handle('shell:open', (url) => { if (/^(https?:|mailto:)/.test(url)) shell.openEx
 // Impressão e PDF: uma janela oculta recebe a página pronta e imprime ou gera o PDF.
 async function withPrintWindow(html, fn) {
   const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
-  const tmp = path.join(os.tmpdir(), `gcp-prisma-print-${process.pid}-${Date.now()}.html`);
+  const tmp = path.join(os.tmpdir(), `gcp-fluid-print-${process.pid}-${Date.now()}.html`);
   await fsp.writeFile(tmp, html);
   try {
     await pw.loadFile(tmp);
@@ -583,7 +658,7 @@ handle('system:set-default-viewer', () => new Promise((resolve) => {
 }));
 
 // ---------- ciclo de vida ----------
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
 function serveApp() {
   const root = path.join(__dirname, 'src');
   protocol.handle('prisma', async (req) => {

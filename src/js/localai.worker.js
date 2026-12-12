@@ -8,7 +8,8 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 const VENDOR = new URL('../vendor/', import.meta.url).href;
 env.backends.onnx.wasm.wasmPaths = VENDOR;
-env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(8, (self.navigator.hardwareConcurrency || 4) - 1));
+// Metade dos núcleos (no máximo 6): a janela e o sistema continuam respondendo.
+env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(6, Math.floor((self.navigator.hardwareConcurrency || 4) / 2)));
 ort.env.wasm.wasmPaths = VENDOR;
 ort.env.wasm.numThreads = env.backends.onnx.wasm.numThreads;
 

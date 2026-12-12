@@ -4,14 +4,29 @@
 let nextId = 1;
 export const newId = () => `o${Date.now().toString(36)}${(nextId++).toString(36)}`;
 
-export const BOX_TYPES = new Set(['rect', 'ellipse', 'text', 'counter', 'pixelate', 'blur', 'sticker', 'spotlight']);
+export const BOX_TYPES = new Set(['rect', 'ellipse', 'text', 'counter', 'pixelate', 'blur', 'sticker', 'spotlight', 'balloon']);
+// As fontes com arquivo (assets/fonts) vêm com o app: funcionam em qualquer sistema.
 export const FONTS = [
   { id: 'sans', css: 'Inter, "Noto Sans", system-ui, sans-serif' },
   { id: 'mono', css: '"JetBrainsMono Nerd Font", "JetBrains Mono", monospace' },
   { id: 'serif', css: '"Noto Serif", Georgia, serif' },
   { id: 'display', css: '"Noto Sans", Impact, "Arial Black", sans-serif' },
-  { id: 'hand', css: '"Comic Neue", "Comic Sans MS", cursive' },
+  { id: 'hand', css: '"Fluid Comic Neue", "Comic Neue", "Comic Sans MS", cursive' },
+  { id: 'comic', css: '"Fluid Bangers", Impact, sans-serif', file: true },
+  { id: 'comicbold', css: '"Fluid Luckiest Guy", "Fluid Bangers", Impact, sans-serif', file: true },
+  { id: 'letter', css: '"Fluid Comic Neue", "Comic Neue", cursive', file: true },
+  { id: 'impact', css: '"Fluid Anton", Impact, "Arial Black", sans-serif', file: true },
+  { id: 'poster', css: '"Fluid Bebas Neue", "Arial Narrow", sans-serif', file: true },
+  { id: 'marker', css: '"Fluid Permanent Marker", "Comic Sans MS", cursive', file: true },
+  { id: 'script', css: '"Fluid Pacifico", cursive', file: true },
+  { id: 'elegant', css: '"Fluid Playfair Display", "Noto Serif", Georgia, serif', file: true },
 ];
+// Fontes desenhadas no canvas precisam estar carregadas antes do primeiro desenho.
+export function loadFonts(onReady) {
+  if (!document.fonts?.load) return;
+  const fams = ['Fluid Bangers', 'Fluid Luckiest Guy', 'Fluid Comic Neue', 'Fluid Anton', 'Fluid Bebas Neue', 'Fluid Permanent Marker', 'Fluid Pacifico', 'Fluid Playfair Display'];
+  Promise.allSettled(fams.flatMap((f) => [document.fonts.load(`400 32px "${f}"`), document.fonts.load(`800 32px "${f}"`)])).then(() => onReady?.());
+}
 
 const imgCache = new Map();
 export function stickerImage(src, onload) {
@@ -85,6 +100,7 @@ export function translate(o, dx, dy) {
   if (o.points) o.points = o.points.map(([x, y]) => [x + dx, y + dy]);
   else if (o.type === 'line' || o.type === 'arrow') { o.x1 += dx; o.y1 += dy; o.x2 += dx; o.y2 += dy; }
   else { o.x += dx; o.y += dy; }
+  if (o.tail) { o.tail.x += dx; o.tail.y += dy; }
 }
 
 // Redimensiona de uma caixa antiga para uma nova.
@@ -96,6 +112,7 @@ export function resizeTo(o, from, to) {
   else if (o.type === 'counter') { o.x = to.x + to.w / 2; o.y = to.y + to.h / 2; o.r = Math.max(6, Math.min(to.w, to.h) / 2); }
   else {
     if (o.type === 'text') o.size = Math.max(6, o.size * Math.abs(sy));
+    if (o.tail) { o.tail.x = mapX(o.tail.x); o.tail.y = mapY(o.tail.y); }
     o.x = Math.min(to.x, to.x + to.w); o.y = Math.min(to.y, to.y + to.h); o.w = Math.abs(to.w); o.h = Math.abs(to.h);
   }
 }
@@ -107,6 +124,7 @@ export function transformObject(o, m, rotDelta = 0) {
   else if (o.type === 'line' || o.type === 'arrow') { [o.x1, o.y1] = T(o.x1, o.y1); [o.x2, o.y2] = T(o.x2, o.y2); }
   else if (o.type === 'counter') [o.x, o.y] = T(o.x, o.y);
   else {
+    if (o.tail) [o.tail.x, o.tail.y] = T(o.tail.x, o.tail.y);
     const [cx, cy] = T(o.x + o.w / 2, o.y + o.h / 2);
     const flip = m[0] * m[3] - m[1] * m[2] < 0;
     // Uma rotação de 90° troca largura e altura de quem não gira sozinho.
@@ -130,17 +148,186 @@ function roundRect(ctx, x, y, w, h, r) {
 
 export function fontCSS(o) {
   const f = FONTS.find((x) => x.id === o.font) || FONTS[0];
-  return `${o.italic ? 'italic ' : ''}${o.bold ? 800 : 500} ${o.size}px ${f.css}`;
+  // Fontes de título só têm um peso: negrito sintético as deixaria borradas.
+  const weight = f.file && !['letter', 'elegant'].includes(f.id) ? 400 : o.bold ? 800 : 500;
+  return `${o.italic ? 'italic ' : ''}${weight} ${o.size}px ${f.css}`;
 }
+const textOf = (o) => (o.upper ? String(o.text || '').toLocaleUpperCase() : String(o.text || ''));
 
 export function measureText(ctx, o) {
   ctx.save();
   ctx.font = fontCSS(o);
-  const lines = String(o.text || ' ').split('\n');
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(o.spacing || 0) * o.size}px`;
+  const lines = (textOf(o) || ' ').split('\n');
   const w = Math.max(...lines.map((l) => ctx.measureText(l || ' ').width));
   ctx.restore();
-  const pad = o.bg ? o.size * 0.4 : 0;
-  return { w: w + pad * 2, h: lines.length * o.size * 1.25 + pad * 2, lines, pad };
+  const pad = o.bg || o.frame ? o.size * 0.4 : o.burst ? o.size * 0.15 : 0;
+  const ext = (o.extrude || 0) * o.size;
+  return { w: w + pad * 2 + ext, h: lines.length * o.size * (o.lineHeight || 1.25) + pad * 2 + ext, lines, pad, ext };
+}
+
+// ---------- balões de HQ ----------
+export const BALLOON_KINDS = ['speech', 'thought', 'shout', 'whisper', 'caption', 'electric', 'round', 'scream'];
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const seedOf = (id) => [...String(id)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7);
+
+// Contorno do balão (sem a ponta), em coordenadas locais do objeto.
+function balloonPath(ctx, o) {
+  const { x, y, w, h } = o;
+  const cx = x + w / 2, cy = y + h / 2, rx = w / 2, ry = h / 2;
+  ctx.beginPath();
+  switch (o.kind) {
+    case 'caption': ctx.rect(x, y, w, h); break;
+    case 'round': roundRect(ctx, x, y, w, h, Math.min(w, h) * 0.28); break;
+    case 'thought': {
+      // Nuvem: arcos em volta da elipse.
+      const n = Math.max(9, Math.round((w + h) / Math.max(30, Math.min(w, h) * 0.32)));
+      const r = rng(seedOf(o.id));
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const px = cx + Math.cos(a) * rx * 0.86, py = cy + Math.sin(a) * ry * 0.86;
+        if (!i) { ctx.moveTo(px, py); continue; }
+        const am = ((i - 0.5) / n) * Math.PI * 2;
+        const bump = 1.12 + r() * 0.1;
+        ctx.quadraticCurveTo(cx + Math.cos(am) * rx * bump, cy + Math.sin(am) * ry * bump, px, py);
+      }
+      ctx.closePath();
+      break;
+    }
+    case 'shout':
+    case 'scream': {
+      // Grito: estrela irregular.
+      const n = o.kind === 'scream' ? 22 : 16;
+      const r = rng(seedOf(o.id));
+      for (let i = 0; i < n * 2; i++) {
+        const a = (i / (n * 2)) * Math.PI * 2;
+        const k = i % 2 ? 0.78 + r() * 0.05 : 1.06 + r() * 0.18;
+        const px = cx + Math.cos(a) * rx * k, py = cy + Math.sin(a) * ry * k;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      break;
+    }
+    case 'electric': {
+      // Rádio/robô: borda em zigue-zague.
+      const n = Math.max(18, Math.round((w + h) / 14));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const k = i % 2 ? 0.93 : 1.04;
+        const px = cx + Math.cos(a) * rx * k, py = cy + Math.sin(a) * ry * k;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      break;
+    }
+    default: ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+  }
+}
+
+// Ponta apontando para quem fala (o.tail, em coordenadas da imagem).
+function tailPath(ctx, o, tip) {
+  const cx = o.x + o.w / 2, cy = o.y + o.h / 2, rx = o.w / 2, ry = o.h / 2;
+  const a = Math.atan2((tip.y - cy) / Math.max(1, ry), (tip.x - cx) / Math.max(1, rx));
+  // Ponta dentro do balão: não desenha.
+  if (((tip.x - cx) / rx) ** 2 + ((tip.y - cy) / ry) ** 2 < 1.1) return false;
+  const spread = o.kind === 'caption' ? 0.12 : 0.2;
+  const inset = o.kind === 'caption' || o.kind === 'round' ? 0.92 : 0.8;
+  const p1 = [cx + Math.cos(a - spread) * rx * inset, cy + Math.sin(a - spread) * ry * inset];
+  const p2 = [cx + Math.cos(a + spread) * rx * inset, cy + Math.sin(a + spread) * ry * inset];
+  ctx.beginPath();
+  if (o.kind === 'shout' || o.kind === 'scream' || o.kind === 'electric') {
+    const m = [(p1[0] + tip.x) / 2, (p1[1] + tip.y) / 2];
+    const nx = -(tip.y - cy) * 0.08, ny = (tip.x - cx) * 0.08;
+    ctx.moveTo(...p1); ctx.lineTo(m[0] + nx, m[1] + ny); ctx.lineTo(m[0] - nx * 0.4, m[1] - ny * 0.4); ctx.lineTo(tip.x, tip.y); ctx.lineTo(...p2);
+  } else {
+    // Ligeiramente curva, como no traço à mão.
+    const bend = o.tailBend ?? 0.25;
+    const mx = (cx + tip.x) / 2 + (tip.y - cy) * bend * 0.3, my = (cy + tip.y) / 2 - (tip.x - cx) * bend * 0.3;
+    ctx.moveTo(...p1); ctx.quadraticCurveTo(mx, my, tip.x, tip.y); ctx.quadraticCurveTo(mx, my, ...p2);
+  }
+  ctx.closePath();
+  return true;
+}
+
+// Quebra o texto em linhas que cabem na largura.
+export function wrapLines(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text).split('\n')) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) { out.push(''); continue; }
+    let line = words[0];
+    for (const wd of words.slice(1)) {
+      const test = `${line} ${wd}`;
+      if (ctx.measureText(test).width <= maxW) line = test; else { out.push(line); line = wd; }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function drawBalloon(ctx, o) {
+  const sw = o.strokeW ?? Math.max(2, Math.min(o.w, o.h) * 0.025);
+  const fill = o.fill || '#ffffff', stroke = o.stroke || '#111111';
+  // A ponta fica em coordenadas da imagem; com o balão girado, desfaz a rotação.
+  let tip = o.tail;
+  if (tip && o.rot) {
+    const cx = o.x + o.w / 2, cy = o.y + o.h / 2, c = Math.cos(-o.rot), s = Math.sin(-o.rot);
+    tip = { x: cx + (tip.x - cx) * c - (tip.y - cy) * s, y: cy + (tip.x - cx) * s + (tip.y - cy) * c };
+  }
+  ctx.lineJoin = 'round';
+  // Thought: bolinhas em vez de ponta.
+  const bubbles = [];
+  if (tip && o.kind === 'thought') {
+    const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+    const a = Math.atan2(tip.y - cy, tip.x - cx);
+    const ex = cx + Math.cos(a) * o.w * 0.48, ey = cy + Math.sin(a) * o.h * 0.48;
+    const base = Math.min(o.w, o.h) * 0.11;
+    for (let i = 0; i < 3; i++) { const t2 = (i + 1) / 3.2; bubbles.push([ex + (tip.x - ex) * t2, ey + (tip.y - ey) * t2, base * (1 - i * 0.28)]); }
+  }
+  const hasTail = tip && o.kind !== 'thought' && o.tailOn !== false;
+  // Contorno primeiro (traço duplo), depois o preenchimento: a ponta e o balão viram uma forma só.
+  if (o.kind === 'whisper') ctx.setLineDash([sw * 3, sw * 2.2]);
+  ctx.strokeStyle = stroke; ctx.lineWidth = sw * 2; ctx.fillStyle = fill;
+  if (sw > 0) {
+    balloonPath(ctx, o); ctx.stroke();
+    if (hasTail && tailPath(ctx, o, tip)) ctx.stroke();
+    for (const [bx, by, br] of bubbles) { ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  ctx.setLineDash([]);
+  ctx.shadowColor = 'transparent';
+  balloonPath(ctx, o); ctx.fill();
+  if (hasTail && tailPath(ctx, o, tip)) ctx.fill();
+  for (const [bx, by, br] of bubbles) { ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill(); }
+  // Texto centralizado e quebrado dentro da área útil.
+  const padX = o.w * (o.kind === 'caption' || o.kind === 'round' ? 0.08 : 0.17), padY = o.h * (o.kind === 'caption' || o.kind === 'round' ? 0.1 : 0.2);
+  ctx.font = fontCSS(o);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(o.spacing || 0) * o.size}px`;
+  const lines = wrapLines(ctx, textOf(o), Math.max(10, o.w - padX * 2));
+  const lh = o.size * (o.lineHeight || 1.15);
+  const total = lines.length * lh;
+  ctx.fillStyle = o.color || '#111111';
+  ctx.textAlign = o.kind === 'caption' && o.align !== 'center' ? 'left' : 'center';
+  ctx.textBaseline = 'middle';
+  const tx = ctx.textAlign === 'left' ? o.x + padX : o.x + o.w / 2;
+  let ty = o.y + o.h / 2 - total / 2 + lh / 2;
+  if (!o.hideText) for (const line of lines) { ctx.fillText(line, tx, ty); ty += lh; }
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  // Cresce para caber o texto (como o balão desenhado à mão).
+  const need = total + padY * 2;
+  if (need > o.h + 1 && !o.fixed) { const grow = need - o.h; o.y -= grow / 2; o.h = need; }
+}
+
+// Explosão atrás de onomatopeias.
+function burstPath(ctx, cx, cy, rx, ry, seed, n = 14) {
+  const r = rng(seed);
+  ctx.beginPath();
+  for (let i = 0; i < n * 2; i++) {
+    const a = (i / (n * 2)) * Math.PI * 2 - Math.PI / 2;
+    const k = i % 2 ? 0.62 + r() * 0.08 : 1 + r() * 0.16;
+    const px = cx + Math.cos(a) * rx * k, py = cy + Math.sin(a) * ry * k;
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.closePath();
 }
 
 function arrowHead(ctx, x1, y1, x2, y2, size, style) {
@@ -224,19 +411,59 @@ export function drawObject(ctx, o, source, redraw, k = 1) {
     case 'text': {
       const m = measureText(ctx, o);
       o.w = m.w; o.h = m.h;
-      if (o.bg) { ctx.shadowColor = 'transparent'; ctx.fillStyle = o.bg; roundRect(ctx, o.x, o.y, m.w, m.h, o.size * 0.25); ctx.fill(); if (o.shadow) { ctx.shadowColor = 'rgba(0,0,0,.45)'; } }
+      const cxT = o.x + m.w / 2, cyT = o.y + m.h / 2;
+      if (o.burst) {
+        ctx.save(); ctx.shadowColor = 'transparent';
+        burstPath(ctx, cxT, cyT, m.w * 0.72, m.h * 0.95, seedOf(o.id));
+        ctx.lineWidth = Math.max(3, o.size * 0.08); ctx.strokeStyle = o.burst.stroke || '#111'; ctx.lineJoin = 'miter';
+        ctx.fillStyle = o.burst.fill || '#ffd60a'; ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+      if (o.bg) { ctx.shadowColor = 'transparent'; ctx.fillStyle = o.bg; roundRect(ctx, o.x, o.y, m.w, m.h, o.size * (o.bgRadius ?? 0.25)); ctx.fill(); if (o.shadow) { ctx.shadowColor = 'rgba(0,0,0,.45)'; } }
+      if (o.frame) { ctx.save(); ctx.shadowColor = 'transparent'; ctx.strokeStyle = o.frame; ctx.lineWidth = Math.max(2, o.size * 0.09); roundRect(ctx, o.x + ctx.lineWidth / 2, o.y + ctx.lineWidth / 2, m.w - ctx.lineWidth, m.h - ctx.lineWidth, o.size * 0.12); ctx.stroke(); ctx.restore(); }
       ctx.font = fontCSS(o);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = `${(o.spacing || 0) * o.size}px`;
       ctx.textBaseline = 'top';
       ctx.textAlign = o.align || 'left';
-      const tx = o.align === 'center' ? o.x + m.w / 2 : o.align === 'right' ? o.x + m.w - m.pad : o.x + m.pad;
+      // Inclinação itálica de cartaz (skew), em torno do centro do texto.
+      if (o.skew) { ctx.translate(cxT, cyT); ctx.transform(1, 0, Math.tan(o.skew), 1, 0, 0); ctx.translate(-cxT, -cyT); }
+      const tx = o.align === 'center' ? o.x + (m.w - m.ext) / 2 : o.align === 'right' ? o.x + m.w - m.ext - m.pad : o.x + m.pad;
+      const lh = o.size * (o.lineHeight || 1.25);
+      let fillStyle = o.color;
+      if (o.gradient) {
+        const g = ctx.createLinearGradient(0, o.y + m.pad, 0, o.y + m.pad + m.lines.length * lh);
+        g.addColorStop(0, o.gradient[0]); g.addColorStop(1, o.gradient[1]);
+        fillStyle = g;
+      }
+      const ow = o.outline ? Math.max(2, o.size * (o.outlineW ?? 0.125)) : 0;
       m.lines.forEach((line, i) => {
-        const ty = o.y + m.pad + i * o.size * 1.25 + o.size * 0.1;
-        if (o.outline) { ctx.lineWidth = Math.max(2, o.size / 8); ctx.strokeStyle = o.outline; ctx.strokeText(line, tx, ty); }
-        ctx.fillStyle = o.color;
+        const ty = o.y + m.pad + i * lh + o.size * 0.1;
+        // Profundidade 3D: camadas deslocadas atrás do texto.
+        if (o.extrude) {
+          const steps = Math.max(2, Math.round(m.ext / Math.max(1, o.size * 0.012)));
+          ctx.save(); ctx.shadowColor = 'transparent';
+          for (let k = steps; k >= 1; k--) {
+            const dd = (m.ext * k) / steps;
+            if (ow) { ctx.lineWidth = ow; ctx.strokeStyle = o.outline; ctx.strokeText(line, tx + dd, ty + dd); }
+            ctx.fillStyle = o.extrudeColor || '#111'; ctx.fillText(line, tx + dd, ty + dd);
+          }
+          ctx.restore();
+        }
+        if (o.glow) {
+          ctx.save(); ctx.shadowColor = o.glow; ctx.shadowBlur = o.size * 0.45; ctx.fillStyle = o.glow;
+          ctx.fillText(line, tx, ty); ctx.fillText(line, tx, ty);
+          ctx.restore();
+        }
+        if (ow) { ctx.lineWidth = ow; ctx.strokeStyle = o.outline; ctx.lineJoin = 'round'; ctx.strokeText(line, tx, ty); }
+        ctx.fillStyle = fillStyle;
         ctx.fillText(line, tx, ty);
       });
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
       break;
     }
+    case 'balloon':
+      drawBalloon(ctx, o);
+      break;
     case 'counter': {
       ctx.beginPath();
       ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);

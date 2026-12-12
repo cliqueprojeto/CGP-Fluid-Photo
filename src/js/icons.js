@@ -2,6 +2,16 @@
 // e também à coleção de figurinhas de ícones.
 
 export const ICONS = {
+  layout: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h9M12 3v18M12 15.5h9"/>',
+  splitView: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="m8 10-2 2 2 2M16 10l2 2-2 2"/>',
+  curve: '<path d="M3 21C9 21 9 3 21 3"/><circle cx="8.5" cy="14" r="1.6"/><circle cx="15.5" cy="8" r="1.6"/><path d="M3 3v18h18" opacity=".45"/>',
+  histogram: '<path d="M3 20h18"/><path d="M5 20v-5M8 20V9M11 20v-7M14 20V6M17 20v-9M20 20v-4"/>',
+  balloon: '<path d="M12 3c5 0 9 3.1 9 7s-4 7-9 7c-.9 0-1.8-.1-2.6-.3L5 19l1-3.4C4.2 14.3 3 12.3 3 10c0-3.9 4-7 9-7Z"/>',
+  burst: '<path d="m12 2 2.2 4.6 4.9-1.7-1.6 4.9L22 12l-4.5 2.2 1.6 4.9-4.9-1.7L12 22l-2.2-4.6-4.9 1.7 1.6-4.9L2 12l4.5-2.2-1.6-4.9 4.9 1.7Z"/>',
+  wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>',
+  gradientLinear: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18" stroke-dasharray="2 2"/><path d="M12 7v10"/>',
+  gradientRadial: '<rect x="3" y="3" width="18" height="18" rx="2"/><ellipse cx="12" cy="12" rx="5.5" ry="4"/><ellipse cx="12" cy="12" rx="8" ry="6.5" stroke-dasharray="2 2"/>',
+  pages: '<rect x="7" y="3" width="13" height="16" rx="1.5"/><path d="M4 6v13.5A1.5 1.5 0 0 0 5.5 21H16"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
   images: '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/><circle cx="12" cy="8" r="2"/><rect x="6" y="2" width="16" height="16" rx="2"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',

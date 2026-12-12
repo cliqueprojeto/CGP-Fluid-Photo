@@ -132,9 +132,16 @@ function render() {
   const d = app.doc;
   if (!d) return;
   const W = d.width, H = d.height;
-  let pv = d.preview();
+  let pv = d.preview(app.sliding ? 1100 : 0);
+  // Colagem: prévia rápida enquanto a página final é redesenhada.
+  if (d._stale && app.collagePreview) pv = app.collagePreview;
+  // Revelação: antes, dividido ou lado a lado.
+  const ba = app.mode === 'edit' && app.settings.editorMode === 'develop' ? app.beforeAfter : null;
+  if (ba === 'side' && !app.crop) { renderSide(dpr, pv, d._proxy || d.base); return; }
   // Comparar: mostra o original (sem ajustes) enquanto o botão está pressionado.
-  if (app.compare) pv = d._proxy || d.base;
+  if (app.compare || ba === 'before') pv = d._proxy || d.base;
+  // Remover por cor: prévia ao vivo da transparência.
+  else if (app.colorKey && app.ckPreview) pv = app.ckPreview;
   const k = pv.width / W;
 
   if (app.crop) { renderCrop(dpr, pv); return; }
@@ -154,7 +161,13 @@ function render() {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(pv, 0, 0, W, H);
   ctx.imageSmoothingEnabled = true;
+  if (ba === 'split') {
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W / 2, H); ctx.clip();
+    ctx.drawImage(d._proxy || d.base, 0, 0, W, H);
+    ctx.restore();
+  }
   if (app.mode === 'edit' || app.showObjectsInViewer !== false) drawAll(ctx, d.objects, pv, W, H, requestRender, k);
+  app.hooks.devImageOverlay?.(ctx, pv, W, H);
 
   if (app.mask && app.mode === 'edit') {
     if (maskDirty) updateMaskCanvas();
@@ -165,6 +178,10 @@ function render() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (app.mode === 'edit') {
     drawDetections();
+    app.hooks.collageOverlay?.(ctx);
+    app.hooks.devScreenOverlay?.(ctx, pointer);
+    if (ba === 'split') splitLabels(W, H);
+    if (ba === 'before') baLabel(t('ba_before'), view.ox + 12, view.oy + 12);
     drawSelection();
     if (drag?.type === 'box-select') {
       const [x0, y0] = toScreen(drag.x0, drag.y0), [x1, y1] = toScreen(drag.x1, drag.y1);
@@ -180,6 +197,7 @@ function render() {
         ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
       }
     }
+    if (pointer.inside && app.colorKey) drawLoupe();
     if (pointer.inside && brushTool()) {
       const r = (app.brush.size / 2) * view.zoom;
       ctx.beginPath(); ctx.arc(pointer.x, pointer.y, Math.max(2, r), 0, Math.PI * 2);
@@ -189,6 +207,95 @@ function render() {
     }
   }
   emit('rendered');
+}
+
+// Antes e depois lado a lado (só para ver; a edição continua no modo normal).
+function renderSide(dpr, after, before) {
+  const d = app.doc;
+  const { w, h } = stageSize();
+  const W = d.width, H = d.height;
+  const gap = 16, half = (w - gap * 3) / 2;
+  const z = Math.min(half / W, (h - 64) / H);
+  const dw = W * z, dh = H * z, y = (h - dh) / 2;
+  const xs = [gap + (half - dw) / 2, gap * 2 + half + (half - dw) / 2];
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  [before, after].forEach((img, i) => {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(xs[i], y, dw, dh); ctx.clip();
+    ctx.fillStyle = checkerPattern(); ctx.fillRect(xs[i], y, dw, dh);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, xs[i], y, dw, dh);
+    if (i === 1 && d.objects.length) { ctx.translate(xs[i], y); ctx.scale(z, z); drawAll(ctx, d.objects, after, W, H, requestRender, after.width / W); }
+    ctx.restore();
+    baLabel(i ? t('ba_after') : t('ba_before'), xs[i] + 10, y + 10);
+  });
+}
+function baLabel(text, x, y) {
+  ctx.save();
+  ctx.font = '600 12px Inter, system-ui, sans-serif';
+  const tw = ctx.measureText(text).width + 16;
+  ctx.fillStyle = 'rgba(0,0,0,.62)';
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, tw, 22, 6) : ctx.rect(x, y, tw, 22); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + 8, y + 11.5);
+  ctx.restore();
+}
+function splitLabels(W, H) {
+  const [x0, y0] = toScreen(0, 0), [xm] = toScreen(W / 2, 0), [, y1] = toScreen(0, H);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(xm, y0); ctx.lineTo(xm, y1); ctx.stroke();
+  ctx.restore();
+  baLabel(t('ba_before'), x0 + 10, y0 + 10);
+  baLabel(t('ba_after'), xm + 10, y0 + 10);
+}
+
+// Lupa do conta-gotas: pixels ampliados sob o ponteiro e a cor exata.
+let hoverRGB = null;
+function sampleBase(ix, iy, r = 1) {
+  const d = app.doc;
+  const x = Math.max(0, Math.min(d.width - 1, Math.round(ix))), y = Math.max(0, Math.min(d.height - 1, Math.round(iy)));
+  const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(d.width - 1, x + r), y1 = Math.min(d.height - 1, y + r);
+  const px = ctx2d(d.base).getImageData(x0, y0, x1 - x0 + 1, y1 - y0 + 1).data;
+  const acc = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < px.length; i += 4) { if (px[i + 3] < 8) continue; acc[0] += px[i]; acc[1] += px[i + 1]; acc[2] += px[i + 2]; n++; }
+  return n ? acc.map((v) => v / n) : [px[0], px[1], px[2]];
+}
+function drawLoupe() {
+  const d = app.doc;
+  const [ix, iy] = toImage(pointer.x, pointer.y);
+  if (ix < 0 || iy < 0 || ix >= d.width || iy >= d.height) return;
+  const R = 60, cells = 13;
+  const { w, h } = stageSize();
+  let lx = pointer.x + 84, ly = pointer.y - 84;
+  if (lx + R > w - 8) lx = pointer.x - 84;
+  if (ly - R < 8) ly = pointer.y + 84;
+  const half = Math.floor(cells / 2);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(lx, ly, R, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = checkerPattern(); ctx.fillRect(lx - R, ly - R, R * 2, R * 2);
+  ctx.imageSmoothingEnabled = false;
+  const cx = Math.floor(ix), cy = Math.floor(iy);
+  const cell = (R * 2) / cells;
+  ctx.drawImage(d.base, cx - half, cy - half, cells, cells, lx - R, ly - R, R * 2, R * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1.5;
+  ctx.strokeRect(lx - cell / 2, ly - cell / 2, cell, cell);
+  ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1;
+  ctx.strokeRect(lx - cell / 2 - 1.5, ly - cell / 2 - 1.5, cell + 3, cell + 3);
+  ctx.restore();
+  const rgb = hoverRGB || [0, 0, 0];
+  const hx = `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+  ctx.beginPath(); ctx.arc(lx, ly, R, 0, Math.PI * 2);
+  ctx.lineWidth = 6; ctx.strokeStyle = hx; ctx.stroke();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.stroke();
+  ctx.font = '600 12px "JetBrains Mono", monospace';
+  const tw = ctx.measureText(hx).width + 16;
+  ctx.fillStyle = 'rgba(0,0,0,.72)';
+  ctx.fillRect(lx - tw / 2, ly + R + 8, tw, 20);
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(hx, lx, ly + R + 18);
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
 }
 
 function drawDetections() {
@@ -211,6 +318,21 @@ function drawDetections() {
     ctx.fillStyle = det.on ? '#fff' : css('--accent-fg');
     ctx.fillText(label, x + 6, Math.max(0, y - 20) + 14);
   });
+}
+
+// Caixa detectada sob o ponteiro: a etiqueta sempre vale; o interior, se inside.
+function detectionAt(sx, sy, ix, iy, inside) {
+  let best = null;
+  ctx.font = '600 12px Inter, system-ui, sans-serif';
+  app.detections.forEach((det, i) => {
+    const b = det.px;
+    const [x, y] = toScreen(b.x, b.y);
+    const tw = ctx.measureText(`${i + 1}. ${det.label}`).width + 12;
+    const onTag = sx >= x && sx <= x + tw && sy >= Math.max(0, y - 20) && sy <= Math.max(0, y - 20) + 20;
+    const onBox = inside && ix >= b.x && ix <= b.x + b.w && iy >= b.y && iy <= b.y + b.h;
+    if ((onTag || onBox) && (!best || b.w * b.h < best.px.w * best.px.h || onTag)) best = det;
+  });
+  return best;
 }
 
 // ---------- seleção de objetos ----------
@@ -236,6 +358,8 @@ function handlesFor(o) {
     const cx = s.x + s.w / 2, cy = s.y + s.h / 2, c = Math.cos(o.rot), si = Math.sin(o.rot);
     for (const k of Object.keys(pts)) { const [px, py] = pts[k]; pts[k] = [cx + (px - cx) * c - (py - cy) * si, cy + (px - cx) * si + (py - cy) * c]; }
   }
+  // Ponta do balão: em coordenadas da imagem, não gira com a caixa.
+  if (o.type === 'balloon' && o.tail && o.kind !== 'caption') pts.tail = toScreen(o.tail.x, o.tail.y);
   return pts;
 }
 
@@ -257,6 +381,10 @@ function drawSelection() {
       const [sx, sy] = hs.n || [x, y + 26];
       ctx.moveTo(sx, sy); ctx.lineTo(x, y); ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+    } else if (k === 'tail') {
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = acc; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      continue;
     } else ctx.rect(x - 5, y - 5, 10, 10);
     ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.stroke();
   }
@@ -378,7 +506,7 @@ export function updateCursor() {
   let c = 'default';
   if (spaceDown) c = 'grab';
   else if (app.mode === 'viewer') c = view.fitted ? 'zoom-in' : 'grab';
-  else if (app.crop) c = 'crosshair';
+  else if (app.crop || app.colorKey || (app.wbPick && app.panel === 'adjust')) c = 'crosshair';
   else if (brushTool()) c = 'none';
   else if (isMaskTool()) c = 'crosshair';
   else if (app.tool === 'pick') c = 'copy';
@@ -398,6 +526,8 @@ function onWheel(e) {
   e.preventDefault();
   const [x, y] = local(e);
   if (app.mode === 'viewer' && !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 2) return;
+  // Alt + rolagem: zoom da foto dentro do quadro da colagem.
+  if (e.altKey && app.mode === 'edit') { const [ix, iy] = toImage(x, y); if (app.hooks.collageWheel?.(ix, iy, e.deltaY)) return; }
   const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018));
   zoomBy(f, x, y);
 }
@@ -408,7 +538,7 @@ function onDblClick(e) {
   if (app.mode === 'viewer') { if (view.fitted) zoomTo(Math.max(1, view.zoom * 2.5), x, y); else fit(); return; }
   if (app.tool === 'select') {
     const o = selectedObj();
-    if (o?.type === 'text') editText(o);
+    if (o?.type === 'text' || o?.type === 'balloon') editText(o);
   }
 }
 
@@ -425,6 +555,11 @@ function onDown(e) {
     return;
   }
   if (app.mode !== 'edit') return;
+  if (app.colorKey && e.button === 0) {
+    if (ix >= 0 && iy >= 0 && ix < d.width && iy < d.height) emit('colorkey-pick', { x: ix, y: iy, rgb: sampleBase(ix, iy, 1), add: e.shiftKey, remove: e.altKey });
+    return;
+  }
+  if (e.button === 0 && app.hooks.devPointer?.('down', ix, iy, e, sx, sy)) { drag = { type: 'dev' }; requestRender(); return; }
   if (e.button === 2 && !(isMaskTool() && app.maskTool === 'sam')) return;
 
   if (app.crop) {
@@ -433,6 +568,19 @@ function onDown(e) {
     else drag = { type: 'crop-new', ix, iy };
     app.crop.dragging = true;
     return;
+  }
+
+  // Objetos detectados: clique dentro da caixa marca/desmarca (Delete remove).
+  // Pincel e borracha só marcam pela etiqueta, para não atrapalhar a pintura.
+  if (app.detections?.length && e.button === 0) {
+    const det = detectionAt(sx, sy, ix, iy, !(isMaskTool() && (app.maskTool === 'brush' || app.maskTool === 'erase')));
+    if (det) {
+      if (!e.shiftKey && !e.ctrlKey && !det.on) for (const x of app.detections) x.on = false;
+      det.on = !det.on;
+      emit('detections');
+      requestRender();
+      return;
+    }
   }
 
   if (isMaskTool()) {
@@ -474,7 +622,7 @@ function onDown(e) {
       const hnd = hitHandle(sel, sx, sy);
       if (hnd) {
         d.checkpoint('transform');
-        drag = { type: hnd === 'rot' ? 'rotate' : hnd === 'p1' || hnd === 'p2' ? 'endpoint' : 'resize', hnd, o: sel, b0: bbox(sel), ix, iy, snap: structuredClone(sel) };
+        drag = { type: hnd === 'rot' ? 'rotate' : hnd === 'tail' ? 'tail' : hnd === 'p1' || hnd === 'p2' ? 'endpoint' : 'resize', hnd, o: sel, b0: bbox(sel), ix, iy, snap: structuredClone(sel) };
         return;
       }
     }
@@ -482,6 +630,7 @@ function onDown(e) {
     const hit = [...d.objects].reverse().find((o) => hitTest(o, ix, iy, tol));
     app.selected = hit?.id || null;
     emit('selection');
+    if (!hit && e.button === 0 && app.hooks.collagePointer?.('down', ix, iy, e, sx, sy)) { drag = { type: 'collage' }; requestRender(); return; }
     if (hit) {
       d.checkpoint('move');
       drag = { type: 'move', o: hit, ix, iy, moved: false };
@@ -518,7 +667,7 @@ function onDown(e) {
       return;
     }
     case 'text': {
-      const hit = d.objects.slice().reverse().find((x) => x.type === 'text' && hitTest(x, ix, iy, 4 / view.zoom));
+      const hit = d.objects.slice().reverse().find((x) => (x.type === 'text' || x.type === 'balloon') && hitTest(x, ix, iy, 4 / view.zoom));
       if (hit) { app.selected = hit.id; emit('selection'); editText(hit); return; }
       d.checkpoint('text');
       o = { ...base, type: 'text', x: ix, y: iy, w: 10, h: 10, text: '', font: s.font, size: Math.max(10, Math.round(s.size / view.zoom)), bold: s.bold, italic: s.italic, bg: s.bg, outline: s.outline, align: 'left', rot: 0, shadow: s.shadow };
@@ -542,12 +691,19 @@ function onMove(e) {
   pointer = { x: sx, y: sy, inside: true };
   const [ix, iy] = toImage(sx, sy);
   emit('pointer', { x: ix, y: iy });
+  if (app.colorKey && app.doc && ix >= 0 && iy >= 0 && ix < app.doc.width && iy < app.doc.height) {
+    hoverRGB = sampleBase(ix, iy, 0);
+    emit('colorkey-hover', { rgb: hoverRGB });
+    requestRender();
+  }
   if (!drag) {
-    if (brushTool()) requestRender();
+    if (brushTool() || app.devMask) requestRender();
+    const dc = app.mode === 'edit' && !app.crop ? app.hooks.devCursor?.(ix, iy, sx, sy) : '';
+    if (dc) { canvas.style.cursor = dc; return; }
     if (app.mode === 'edit' && app.tool === 'select' && !app.crop) {
       const o = selectedObj();
       const hnd = o && hitHandle(o, sx, sy);
-      canvas.style.cursor = hnd === 'rot' ? 'grab' : hnd ? (/^(n|s)$/.test(hnd) ? 'ns-resize' : /^(e|w)$/.test(hnd) ? 'ew-resize' : hnd === 'ne' || hnd === 'sw' ? 'nesw-resize' : hnd.startsWith('p') ? 'move' : 'nwse-resize') : app.doc?.objects.some((x) => hitTest(x, ix, iy, 6 / view.zoom)) ? 'move' : 'default';
+      canvas.style.cursor = hnd === 'rot' ? 'grab' : hnd ? (/^(n|s)$/.test(hnd) ? 'ns-resize' : /^(e|w)$/.test(hnd) ? 'ew-resize' : hnd === 'ne' || hnd === 'sw' ? 'nesw-resize' : hnd.startsWith('p') ? 'move' : 'nwse-resize') : app.doc?.objects.some((x) => hitTest(x, ix, iy, 6 / view.zoom)) ? 'move' : app.hooks.collageCursor?.(ix, iy, sx, sy) || 'default';
     } else if (app.crop) {
       const hnd = cropHandle(sx, sy);
       canvas.style.cursor = !hnd ? 'crosshair' : hnd === 'move' ? 'move' : /^(n|s)$/.test(hnd) ? 'ns-resize' : /^(e|w)$/.test(hnd) ? 'ew-resize' : hnd === 'ne' || hnd === 'sw' ? 'nesw-resize' : 'nwse-resize';
@@ -556,6 +712,13 @@ function onMove(e) {
   }
   const d = app.doc;
   switch (drag.type) {
+    case 'dev':
+      app.hooks.devPointer?.('move', ix, iy, e, sx, sy);
+      break;
+    case 'collage':
+      app.hooks.collagePointer?.('move', ix, iy, e, sx, sy);
+      canvas.style.cursor = app.hooks.collageCursor?.(ix, iy, sx, sy) || 'grabbing';
+      break;
     case 'pan':
       view.ox = drag.ox + (sx - drag.sx);
       view.oy = drag.oy + (sy - drag.sy);
@@ -596,6 +759,10 @@ function onMove(e) {
       d.touch();
       break;
     }
+    case 'tail':
+      drag.o.tail = { x: ix, y: iy };
+      d.touch();
+      break;
     case 'endpoint': {
       let nx = ix, ny = iy;
       const o = drag.o;
@@ -682,6 +849,8 @@ function onUp(e) {
   if (app.crop) app.crop.dragging = false;
   try { canvas.releasePointerCapture(e.pointerId); } catch { /* já solto */ }
   updateCursor();
+  if (dr.type === 'dev') { const [sx, sy] = local(e); const [ix, iy] = toImage(sx, sy); app.hooks.devPointer?.('up', ix, iy, e, sx, sy); }
+  if (dr.type === 'collage') { const [sx, sy] = local(e); const [ix, iy] = toImage(sx, sy); app.hooks.collagePointer?.('up', ix, iy, e, sx, sy); }
   if (dr.type === 'pan' && !dr.moved && app.mode === 'edit' && app.tool === 'select') { app.selected = null; emit('selection'); }
   if (dr.type === 'move' && !dr.moved) d.history.pop();
   if (dr.type === 'create') {
@@ -697,7 +866,7 @@ function onUp(e) {
   }
   if (dr.type === 'mask-paint') { maskChanged(); emit('mask-updated'); }
   if (dr.type === 'alpha') emit('alpha-stroke', { phase: 'up' });
-  if (['move', 'resize', 'rotate', 'endpoint', 'create'].includes(dr.type)) { d.touch(); emit('doc-changed'); }
+  if (['move', 'resize', 'rotate', 'endpoint', 'create', 'tail'].includes(dr.type)) { d.touch(); emit('doc-changed'); }
   requestRender();
 }
 
@@ -715,8 +884,26 @@ export function editText(o, isNew = false) {
   ta.className = 'text-editor';
   ta.value = o.text;
   ta.placeholder = t('type_here');
+  const balloon = o.type === 'balloon';
   const place = () => {
     const [x, y] = toScreen(o.x, o.y);
+    if (balloon) {
+      const padX = o.w * 0.15, padY = o.h * 0.18;
+      ta.style.left = `${x + padX * view.zoom}px`;
+      ta.style.top = `${y + padY * view.zoom}px`;
+      ta.style.width = `${Math.max(60, (o.w - padX * 2) * view.zoom)}px`;
+      ta.style.height = `${Math.max(28, (o.h - padY * 2) * view.zoom)}px`;
+      ta.style.font = fontCSS({ ...o, size: o.size * view.zoom });
+      ta.style.lineHeight = '1.15';
+      ta.style.textAlign = 'center';
+      ta.style.textTransform = o.upper ? 'uppercase' : 'none';
+      ta.style.color = o.color || '#111';
+      ta.style.padding = '0';
+      ta.style.whiteSpace = 'pre-wrap';
+      ta.style.background = 'rgba(255,255,255,.92)';
+      ta.style.transform = o.rot ? `rotate(${o.rot}rad)` : '';
+      return;
+    }
     const m = measureText(ctx, { ...o, text: ta.value || ta.placeholder });
     ta.style.left = `${x}px`;
     ta.style.top = `${y}px`;
@@ -730,7 +917,8 @@ export function editText(o, isNew = false) {
     ta.style.transform = o.rot ? `rotate(${o.rot}rad)` : '';
   };
   const hidden = { ...o };
-  o.hidden = true;
+  // O balão continua visível enquanto se digita; só o texto some.
+  if (balloon) o.hideText = true; else o.hidden = true;
   requestRender();
   place();
   wrap.append(ta);
@@ -742,8 +930,11 @@ export function editText(o, isNew = false) {
     textEditor = null;
     ta.remove();
     o.hidden = false;
+    delete o.hideText;
     const v = ta.value.replace(/\s+$/, '');
-    if (!v) {
+    if (balloon) {
+      if (v !== hidden.text) { if (!isNew) d.checkpoint('text'); o.text = v; }
+    } else if (!v) {
       const i = d.objects.indexOf(o);
       if (i >= 0) d.objects.splice(i, 1);
       if (isNew) d.history.pop();
@@ -781,5 +972,14 @@ export function insertPoint() {
 
 export function selectionScreenBox() {
   const o = selectedObj();
-  return o ? screenBox(o) : null;
+  if (!o) return null;
+  const b = screenBox(o);
+  // A barra flutuante não pode cobrir a alça do rabicho do balão.
+  if (o.type === 'balloon' && o.tail && o.kind !== 'caption') {
+    const [tx, ty] = toScreen(o.tail.x, o.tail.y);
+    const x0 = Math.min(b.x, tx - 8), y0 = Math.min(b.y, ty - 8), x1 = Math.max(b.x + b.w, tx + 8), y1 = Math.max(b.y + b.h, ty + 8);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  return b;
 }
+app.hooks.updateCursor = () => updateCursor();

@@ -315,3 +315,166 @@ export function trimTransparent(img, pad = 0) {
   const x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad);
   return { x, y, w: Math.min(w - x, b.w + pad * 2), h: Math.min(h - y, b.h + pad * 2) };
 }
+
+// ---------- refinamento guiado (filtro guiado colorido, He et al.) ----------
+// Ajusta uma máscara grosseira às bordas reais da foto: onde a cor muda, a
+// máscara muda junto. r = raio (px), eps = regularização (0,001 a 0,01).
+function boxSum(src, w, h, r, out, tmp) {
+  // Média numa janela (2r+1)², separável, com soma acumulada e bordas reduzidas.
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let acc = 0;
+    for (let x = 0; x <= Math.min(r, w - 1); x++) acc += src[row + x];
+    for (let x = 0; x < w; x++) {
+      const x0 = x - r - 1, x1 = x + r;
+      if (x1 < w && x > 0) acc += src[row + x1];
+      if (x0 >= 0) acc -= src[row + x0];
+      tmp[row + x] = acc / (Math.min(w - 1, x1) - Math.max(0, x - r) + 1);
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let y = 0; y <= Math.min(r, h - 1); y++) acc += tmp[y * w + x];
+    for (let y = 0; y < h; y++) {
+      const y0 = y - r - 1, y1 = y + r;
+      if (y1 < h && y > 0) acc += tmp[y1 * w + x];
+      if (y0 >= 0) acc -= tmp[y0 * w + x];
+      out[y * w + x] = acc / (Math.min(h - 1, y1) - Math.max(0, y - r) + 1);
+    }
+  }
+  return out;
+}
+
+export function guidedRefine(img, mask, r = 8, eps = 0.004) {
+  const { width: w, height: h, data } = img;
+  const N = w * h;
+  const F = () => new Float32Array(N);
+  const R = F(), G = F(), B = F(), P = F(), tmp = F();
+  for (let p = 0; p < N; p++) { R[p] = data[p * 4] / 255; G[p] = data[p * 4 + 1] / 255; B[p] = data[p * 4 + 2] / 255; P[p] = mask[p] / 255; }
+  const mul = (a, b) => { const o = F(); for (let i = 0; i < N; i++) o[i] = a[i] * b[i]; return o; };
+  const box = (a) => boxSum(a, w, h, r, F(), tmp);
+  const mR = box(R), mG = box(G), mB = box(B), mP = box(P);
+  const mRP = box(mul(R, P)), mGP = box(mul(G, P)), mBP = box(mul(B, P));
+  const vRR = box(mul(R, R)), vRG = box(mul(R, G)), vRB = box(mul(R, B)), vGG = box(mul(G, G)), vGB = box(mul(G, B)), vBB = box(mul(B, B));
+  const aR = F(), aG = F(), aB = F(), bb = F();
+  for (let i = 0; i < N; i++) {
+    const cR = mRP[i] - mR[i] * mP[i], cG = mGP[i] - mG[i] * mP[i], cB = mBP[i] - mB[i] * mP[i];
+    const rr = vRR[i] - mR[i] * mR[i] + eps, rg = vRG[i] - mR[i] * mG[i], rb = vRB[i] - mR[i] * mB[i];
+    const gg = vGG[i] - mG[i] * mG[i] + eps, gb = vGB[i] - mG[i] * mB[i], b2 = vBB[i] - mB[i] * mB[i] + eps;
+    // Inversa da covariância 3×3 (simétrica).
+    const i00 = gg * b2 - gb * gb, i01 = gb * rb - rg * b2, i02 = rg * gb - gg * rb;
+    const i11 = rr * b2 - rb * rb, i12 = rb * rg - rr * gb, i22 = rr * gg - rg * rg;
+    const det = rr * i00 + rg * i01 + rb * i02 || 1e-9;
+    const ar = (cR * i00 + cG * i01 + cB * i02) / det;
+    const ag = (cR * i01 + cG * i11 + cB * i12) / det;
+    const ab = (cR * i02 + cG * i12 + cB * i22) / det;
+    aR[i] = ar; aG[i] = ag; aB[i] = ab;
+    bb[i] = mP[i] - ar * mR[i] - ag * mG[i] - ab * mB[i];
+  }
+  const maR = box(aR), maG = box(aG), maB = box(aB), mb = box(bb);
+  const out = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    let q = maR[i] * R[i] + maG[i] * G[i] + maB[i] * B[i] + mb[i];
+    // Curva leve: miolo sólido, transição só na borda.
+    q = (q - 0.06) / 0.88;
+    out[i] = q <= 0 ? 0 : q >= 1 ? 255 : Math.round(q * 255);
+  }
+  return out;
+}
+
+// ---------- remoção por cor (conta-gotas) ----------
+// Distância perceptual (ΔE em Lab) até a cor amostrada mais próxima, numa tabela
+// de 64³ cores: o mesmo cálculo serve para a prévia ao vivo e para o resultado.
+const LIN = new Float32Array(64);
+for (let i = 0; i < 64; i++) { const c = (i * 4 + 2) / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }
+function labOf(lr, lg, lb) {
+  let x = (0.4124 * lr + 0.3576 * lg + 0.1805 * lb) / 0.95047, y = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb, z = (0.0193 * lr + 0.1192 * lg + 0.9505 * lb) / 1.08883;
+  const f = (v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
+  x = f(x); y = f(y); z = f(z);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+const srgbLin = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+export function sampleLab(rgb) { return labOf(srgbLin(rgb[0]), srgbLin(rgb[1]), srgbLin(rgb[2])); }
+
+let lutKey = '';
+let lut = null;
+export function colorDistanceLUT(samples) {
+  const key = JSON.stringify(samples);
+  if (key === lutKey && lut) return lut;
+  const labs = samples.map(sampleLab);
+  lut = new Float32Array(64 * 64 * 64);
+  for (let r = 0; r < 64; r++) for (let g = 0; g < 64; g++) for (let b = 0; b < 64; b++) {
+    const [L, A, B] = labOf(LIN[r], LIN[g], LIN[b]);
+    let best = Infinity;
+    for (const s of labs) { const d = (L - s[0]) ** 2 + (A - s[1]) ** 2 + (B - s[2]) ** 2; if (d < best) best = d; }
+    lut[(r << 12) | (g << 6) | b] = Math.sqrt(best);
+  }
+  lutKey = key;
+  return lut;
+}
+
+// tolerance e softness em ΔE. seeds = pontos [x, y] (em pixels desta imagem) de onde
+// a região conectada parte; sem contiguous, a cor sai da imagem toda.
+export function colorKey(img, { samples, tolerance = 14, softness = 8, contiguous = true, seeds = [], despill = true, invert = false }) {
+  const { width: w, height: h, data } = img;
+  const N = w * h;
+  const out = new Uint8ClampedArray(data);
+  if (!samples?.length) return mkImage(out, w, h);
+  const L = colorDistanceLUT(samples);
+  const soft = Math.max(0.5, softness);
+  const band = tolerance + soft;
+  const dist = new Float32Array(N);
+  for (let p = 0; p < N; p++) { const i = p * 4; dist[p] = L[((data[i] >> 2) << 12) | ((data[i + 1] >> 2) << 6) | (data[i + 2] >> 2)]; }
+  let reach = null;
+  if (contiguous && seeds.length) {
+    reach = new Uint8Array(N);
+    const stack = new Int32Array(N);
+    let sp = 0;
+    for (const [sx, sy] of seeds) {
+      const x = Math.round(sx), y = Math.round(sy);
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const p = y * w + x;
+      if (!reach[p] && dist[p] < band) { reach[p] = 1; stack[sp++] = p; }
+    }
+    while (sp) {
+      const p = stack[--sp];
+      const x = p % w;
+      if (x > 0 && !reach[p - 1] && dist[p - 1] < band) { reach[p - 1] = 1; stack[sp++] = p - 1; }
+      if (x < w - 1 && !reach[p + 1] && dist[p + 1] < band) { reach[p + 1] = 1; stack[sp++] = p + 1; }
+      if (p >= w && !reach[p - w] && dist[p - w] < band) { reach[p - w] = 1; stack[sp++] = p - w; }
+      if (p < N - w && !reach[p + w] && dist[p + w] < band) { reach[p + w] = 1; stack[sp++] = p + w; }
+    }
+  }
+  // Cor de fundo média (para desfazer a mistura nas bordas).
+  const key = samples.reduce((a, s) => [a[0] + s[0] / samples.length, a[1] + s[1] / samples.length, a[2] + s[2] / samples.length], [0, 0, 0]);
+  const kCb = -0.1687 * key[0] - 0.3313 * key[1] + 0.5 * key[2], kCr = 0.5 * key[0] - 0.4187 * key[1] - 0.0813 * key[2];
+  const kLen = Math.hypot(kCb, kCr);
+  const spill = despill && kLen > 10;
+  const ux = spill ? kCb / kLen : 0, uy = spill ? kCr / kLen : 0;
+  for (let p = 0; p < N; p++) {
+    const i = p * 4;
+    const d = dist[p];
+    let a = reach && !reach[p] ? 1 : d <= tolerance ? 0 : d >= band ? 1 : (d - tolerance) / soft;
+    if (invert) a = 1 - a;
+    if (a < 1 && a > 0.02 && despill && !invert) {
+      // C = a·F + (1−a)·K  →  F = (C − (1−a)·K) / a
+      for (let c = 0; c < 3; c++) out[i + c] = (data[i + c] - (1 - a) * key[c]) / a;
+    }
+    if (spill && a > 0 && !invert && d < band + soft * 2 + 12) {
+      // Tira o reflexo da cor de fundo que sobra nas bordas do que fica.
+      const r = out[i], g = out[i + 1], b = out[i + 2];
+      const y = 0.299 * r + 0.587 * g + 0.114 * b;
+      let cb = -0.1687 * r - 0.3313 * g + 0.5 * b, cr = 0.5 * r - 0.4187 * g - 0.0813 * b;
+      const proj = cb * ux + cr * uy;
+      if (proj > 0) {
+        const wgt = Math.max(0, Math.min(1, 1 - (d - tolerance) / (soft * 3 + 12)));
+        cb -= proj * ux * wgt; cr -= proj * uy * wgt;
+        out[i] = y + 1.402 * cr; out[i + 1] = y - 0.344136 * cb - 0.714136 * cr; out[i + 2] = y + 1.772 * cb;
+      }
+    }
+    out[i + 3] = data[i + 3] * a;
+  }
+  return mkImage(out, w, h);
+}
+// Fora do navegador (testes) não existe ImageData.
+const mkImage = (data, w, h) => (typeof ImageData !== 'undefined' ? new ImageData(data, w, h) : { width: w, height: h, data });

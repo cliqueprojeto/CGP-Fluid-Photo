@@ -48,7 +48,9 @@ async function hasNative() {
 async function runNative(model, feeds, onProgress) {
   const reqId = ++reqSeq;
   nativeProgress.set(reqId, (d) => onProgress?.(d));
-  try { return await N.run({ model, reqId, feeds }); } finally { nativeProgress.delete(reqId); }
+  try { return await N.run({ model, reqId, feeds }); }
+  catch (err) { throw /cancelled/.test(err.message) ? new Error('cancelled') : err; }
+  finally { nativeProgress.delete(reqId); }
 }
 
 function resizeRGBA(img, w, h) {
@@ -103,7 +105,20 @@ async function lamaNative(crop, mask, onProgress) {
   return out;
 }
 
+// Cancelar: encerra o worker web e o processo nativo na hora, liberando a CPU.
+// Quem esperava recebe o erro "cancelled"; o próximo uso recria tudo.
+function cancelAll() {
+  if (worker) {
+    worker.terminate();
+    worker = null;
+    for (const p of pending.values()) p.reject(new Error('cancelled'));
+    pending.clear();
+  }
+  N?.cancel?.();
+}
+
 export const LocalAI = {
+  cancel: cancelAll,
   async status() {
     const web = await call({ type: 'status' });
     if (!(await hasNative())) return web;

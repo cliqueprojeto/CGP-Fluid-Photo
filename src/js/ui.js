@@ -19,7 +19,8 @@ export function h(tag, attrs = {}, ...children) {
     if (v === undefined || v === null || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k === 'html') el.innerHTML = v;
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    // Variáveis CSS (--c) só entram com setProperty; Object.assign as ignora.
+    else if (k === 'style' && typeof v === 'object') for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith('--')) el.style.setProperty(sk, sv); else el.style[sk] = sv; }
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (v === true) el.setAttribute(k, '');
@@ -132,7 +133,10 @@ export function contextMenu(x, y, items) {
 
 // ---------- trabalho em andamento ----------
 let busyDepth = 0;
-export function busy(msg, sub = '') {
+const cancelStack = [];
+// Tela de espera. Com opts.onCancel mostra "Cancelar" (e Esc cancela): o trabalho
+// para na hora e a CPU é liberada.
+export function busy(msg, sub = '', opts = {}) {
   busyDepth++;
   const el = $('#busy');
   el.hidden = false;
@@ -140,6 +144,9 @@ export function busy(msg, sub = '') {
   $('#busy-sub').textContent = sub;
   $('#busy-bar').style.width = '0%';
   $('#busy-bar').parentElement.classList.add('indeterminate');
+  const entry = opts.onCancel ? { fn: opts.onCancel } : null;
+  if (entry) cancelStack.push(entry);
+  syncCancel();
   return {
     update(m, s) { if (m) $('#busy-msg').textContent = m; if (s !== undefined) $('#busy-sub').textContent = s; },
     progress(frac, s) {
@@ -148,9 +155,33 @@ export function busy(msg, sub = '') {
       if (frac !== null) bar.style.width = `${Math.round(frac * 100)}%`;
       if (s !== undefined) $('#busy-sub').textContent = s;
     },
-    done() { busyDepth = Math.max(0, busyDepth - 1); if (!busyDepth) el.hidden = true; },
+    done() {
+      if (entry) { const i = cancelStack.indexOf(entry); if (i >= 0) cancelStack.splice(i, 1); }
+      busyDepth = Math.max(0, busyDepth - 1);
+      if (!busyDepth) el.hidden = true;
+      syncCancel();
+    },
   };
 }
+function syncCancel() {
+  const b = $('#busy-cancel');
+  if (!b) return;
+  b.hidden = !cancelStack.length;
+  b.disabled = false;
+  b.replaceChildren(iconEl('x', 14), h('span', {}, `${t('cancel')} (Esc)`));
+  b.onclick = () => cancelBusy();
+}
+export function isBusy() { return busyDepth > 0; }
+// Cancela o trabalho em andamento (botão, Esc ou fechar a janela).
+export function cancelBusy() {
+  if (!cancelStack.length) return false;
+  const b = $('#busy-cancel');
+  if (b) b.disabled = true;
+  $('#busy-sub').textContent = t('cancelling');
+  for (const e of [...cancelStack].reverse()) { try { e.fn(); } catch { /* segue */ } }
+  return true;
+}
+export const isCancel = (err) => /cancelled/.test(String(err?.message || err));
 
 export function fmtBytes(n) {
   if (!n) return '0 B';

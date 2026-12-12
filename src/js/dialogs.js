@@ -61,8 +61,9 @@ export function openSettings() {
     h('section', {}, h('h4', {}, t('viewer')),
       toggle(t('show_filmstrip'), s.filmstrip, (v) => { s.filmstrip = v; saveSettings(); emit('layout'); }),
       btn(t('set_default_viewer'), 'image', async () => { const ok = await window.prisma.setDefaultViewer(); toast(ok ? t('default_viewer_ok') : t('default_viewer_fail'), ok ? 'ok' : 'error'); }, 'ghost')),
-    h('section', {}, h('h4', {}, t('local_ai')),
-      toggle(t('local_ai_enable'), s.localAI, (v) => { s.localAI = v; saveSettings(); emit('settings'); }, t('local_ai_hint')),
+    h('section', {}, h('h4', {}, t('ai_processing')),
+      segmented([{ value: 'auto', label: t('proc_auto') }, { value: 'cloud', label: t('proc_cloud') }, { value: 'local', label: t('proc_local') }], s.ai.processing || 'auto', (v) => { s.ai.processing = v; saveSettings(); emit('ai-changed'); emit('settings'); }),
+      h('p', { class: 'hint' }, t('proc_hint')),
       localBox,
       btn(t('local_ai_clear'), 'trash', async () => { await LocalAI.clear(); toast(t('local_ai_cleared'), 'ok'); }, 'ghost')),
     h('section', {}, h('h4', {}, t('ai_cloud')),
@@ -71,7 +72,7 @@ export function openSettings() {
     h('section', {}, h('h4', {}, t('updates')),
       toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint'))),
   );
-  modal({ title: t('settings'), kicker: 'GCP-Prisma', body });
+  modal({ title: t('settings'), kicker: 'GCP-Fluid Photo', body });
   LocalAI.status().then((st) => { localBox.textContent = `${st.webgpu ? t('gpu_on') : t('gpu_off')} · ${['birefnet', 'modnet', 'sam', 'lama'].filter((k) => st[k]).map((k) => t(`engine_${k}`)).join(', ') || t('no_models_yet')}`; }).catch(() => { localBox.textContent = t('local_ai_unavailable'); });
 }
 
@@ -127,7 +128,7 @@ export function openAISetup() {
           const res = await autoSetup(p.id, ai.pref || 'quality', (step, model) => { results[p.id] = { running: true, msg: step === 'list' ? t('listing_models') : t('testing_model', model) }; renderList(); });
           results[p.id] = { done: true, ...res };
           if (!p.special) {
-            ai.models = { ...(ai.models || {}), [p.id]: { list: res.models, best: res.best, edit: res.edit, tested: Date.now() } };
+            ai.models = { ...(ai.models || {}), [p.id]: { list: res.models, best: res.best, edit: res.edit, seg: res.seg, tested: Date.now() } };
             // Primeiro provedor testado com sucesso vira o padrão do agente.
             if (res.best && !ai.agent) ai.agent = { provider: p.id, model: res.best };
             if (res.edit?.length && !ai.edit) ai.edit = { provider: p.id, model: res.edit[0] };
@@ -165,6 +166,7 @@ export function openAISetup() {
       h('p', { class: 'muted' }, t('ai_setup_intro')),
       h('div', { class: 'row gap wrap' },
         field(t('ai_pref'), segmented([{ value: 'quality', label: t('pref_quality') }, { value: 'balanced', label: t('pref_balanced') }, { value: 'speed', label: t('pref_speed') }], ai.pref || 'quality', (v) => { ai.pref = v; saveSettings(); })),
+        field(t('ai_processing'), segmented([{ value: 'auto', label: t('proc_auto') }, { value: 'cloud', label: t('proc_cloud') }, { value: 'local', label: t('proc_local') }], ai.processing || 'auto', (v) => { ai.processing = v; saveSettings(); emit('ai-changed'); }), t('proc_hint')),
         btn(t('test_all'), 'refresh', testAll, 'ghost')),
       h('div', { class: 'ai-cols' }, list, h('div', {}, h('h4', {}, t('roles')), roles, h('div', { class: 'callout' }, iconEl('shield', 15), h('span', {}, t('keys_private'))), h('div', { class: 'callout' }, iconEl('cpu', 15), h('span', {}, t('local_ai_note')))))),
   });
@@ -206,7 +208,7 @@ export function openSupport() {
 // ---------- sobre ----------
 export function openAbout() {
   modal({
-    kicker: t('about'), title: 'GCP-Prisma', cls: 'about-modal',
+    kicker: t('about'), title: 'GCP-Fluid Photo', cls: 'about-modal',
     body: h('div', { class: 'about' },
       h('img', { class: 'about-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
       h('p', { class: 'lead' }, t('about_lead')),
@@ -223,6 +225,9 @@ export const SHORTCUTS = [
   ['general', [['Ctrl+O', 'sc_open'], ['Ctrl+Shift+O', 'sc_open_folder'], ['Ctrl+S', 'sc_save'], ['Ctrl+Shift+S', 'sc_save_as'], ['Ctrl+P', 'sc_print'], ['Ctrl+C', 'sc_copy'], ['Ctrl+V', 'sc_paste'], ['Ctrl+Z', 'sc_undo'], ['Ctrl+Shift+Z / Ctrl+Y', 'sc_redo'], ['Ctrl+J', 'sc_assistant'], ['F1 / ?', 'sc_help'], ['Ctrl+Q', 'sc_quit']]],
   ['view', [['G', 'sc_gallery'], ['Enter', 'sc_view'], ['E', 'sc_edit'], ['← →', 'sc_nav'], ['F / F11', 'sc_full'], ['0', 'sc_fit'], ['1', 'sc_100'], ['+ / −', 'sc_zoom'], ['Space+drag', 'sc_pan'], ['\\', 'sc_compare'], ['Delete', 'sc_trash']]],
   ['edit', [['V', 'tool_select'], ['H', 'tool_pan'], ['P', 'tool_pen'], ['M', 'tool_highlighter'], ['L', 'tool_line'], ['A', 'tool_arrow'], ['R', 'tool_rect'], ['E', 'tool_ellipse'], ['T', 'tool_text'], ['N', 'tool_counter'], ['B', 'tool_blur'], ['X', 'tool_pixelate'], ['S', 'tool_spotlight'], ['I', 'tool_pick'], ['C', 'sc_crop'], ['Ctrl+D', 'duplicate'], ['Delete', 'delete'], ['Shift', 'sc_shift'], ['Alt+drag', 'sc_alt'], ['Enter', 'sc_apply'], ['Esc', 'sc_cancel']]],
+  ['develop', [['Y', 'ba_side'], ['Shift+Y', 'ba_split'], ['J', 'clip_view'], ['W', 'wb_picker'], ['O', 'mask_overlay'], ['Ctrl+Shift+C', 'copy_settings'], ['Ctrl+Shift+V', 'paste_settings']]],
+  ['gallery', [['Ctrl+A', 'sc_select_all'], ['Shift+click', 'sc_select_range'], ['Ctrl+click', 'sc_select_toggle'], ['Esc', 'clear_selection'], ['Delete', 'sc_detection_delete']]],
+  ['collage', [['Alt+wheel', 'sc_cell_zoom'], ['drag', 'sc_cell_pan'], ['Ctrl+S', 'export_project']]],
 ];
 
 export function openShortcuts() {

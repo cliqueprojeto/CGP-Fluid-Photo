@@ -12,7 +12,9 @@ async function session(file) {
     sessions.set(file, ort.InferenceSession.create(file, {
       executionProviders: ['cpu'],
       graphOptimizationLevel: 'all',
-      intraOpNumThreads: Math.max(1, os.cpus().length - 1),
+      // Metade dos núcleos (o processo principal diz quantos): o resto do sistema segue fluido.
+      intraOpNumThreads: Number(process.env.FLUID_THREADS) || Math.max(2, Math.floor(os.cpus().length / 2)),
+      interOpNumThreads: 1,
     }));
   }
   try { return await sessions.get(file); } catch (err) { sessions.delete(file); throw err; }
@@ -44,4 +46,7 @@ process.on('message', async (msg) => {
     process.send({ id: msg.id, ok: false, error: err.message });
   }
 });
+// Se o app fechar (ou for encerrado à força), este processo sai junto: nunca fica
+// sozinho consumindo a CPU.
+process.on('disconnect', () => process.exit(0));
 process.send({ type: 'ready' });

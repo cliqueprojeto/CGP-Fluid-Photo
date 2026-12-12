@@ -15,13 +15,16 @@ contextBridge.exposeInMainWorld('prisma', {
   onOpenFiles: on('open-files'),
   settings: { get: call('settings:get'), set: call('settings:set') },
   keys: { status: call('keys:status'), set: call('keys:set') },
-  ai: { request: call('ai:request') },
+  ai: { request: call('ai:request'), abort: call('ai:abort') },
   native: {
     status: call('localai:native-status'),
     clear: call('localai:native-clear'),
     run: call('localai:run'),
     onProgress: on('localai:progress'),
+    cancel: call('localai:cancel'),
   },
+  // Responde ao processo principal que a página está viva (fechar a janela).
+  onPing: (cb) => ipcRenderer.on('app:ping', (_e, id) => { ipcRenderer.send('app:pong', id); cb?.(id); }),
   fetchJSON: call('net:fetch-json'),
   theme: {
     omarchy: call('theme:omarchy'),

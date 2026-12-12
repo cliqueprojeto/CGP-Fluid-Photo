@@ -1,24 +1,30 @@
 // Painel lateral do modo de edição: uma aba por grupo de ferramentas.
 import { app, emit, on, saveSettings } from './state.js';
 import { t, tn } from './i18n.js';
-import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog } from './ui.js';
-import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, applyAdjustments, autoEnhance } from './adjust.js';
+import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog, isCancel } from './ui.js';
+import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, FILTER_CATS, applyAdjustments, autoEnhance, isIdentity } from './adjust.js';
 import { canvasData, dataToCanvas, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, fit, ensureMask, maskChanged, insertPoint, shrinkToFit, cropInside, updateCursor, view } from './stage.js';
 import { FONTS, newId, bbox } from './objects.js';
 import { EMOJI_GROUPS, STICKER_CATS, vectorStickers, vectorSVG, badgeVariants, badgeSVG, iconStickerSVG, ICON_STICKERS, svgURL, emojiURL } from './stickers.js';
 import { icon } from './icons.js';
 import * as ops from './ops.js';
-import { growMask, featherMask, invertMask, maskArea } from './removal.js';
+import { growMask, featherMask, invertMask, maskArea, colorKey } from './removal.js';
+import { pixelJob } from './pixel.js';
 import { FORMATS } from './export.js';
 import { LocalAI, MODEL_SIZES } from './localai.js';
+import { collagePanel } from './collage-ui.js';
+import { comicPanel } from './comic-ui.js';
+import { developPanel } from './develop-ui.js';
 
 const TABS = [
+  { id: 'collage', icon: 'layout', when: () => !!app.doc?.collage },
   { id: 'adjust', icon: 'sliders' },
   { id: 'filters', icon: 'aperture' },
   { id: 'crop', icon: 'crop' },
   { id: 'draw', icon: 'pen' },
   { id: 'stickers', icon: 'sticker' },
+  { id: 'comic', icon: 'balloon' },
   { id: 'remove', icon: 'wand' },
   { id: 'export', icon: 'download' },
 ];
@@ -26,20 +32,34 @@ const TABS = [
 let body = null;
 
 export function initPanels() {
-  const rail = $('#panel-rail');
-  rail.innerHTML = '';
-  for (const tab of TABS) {
-    rail.append(h('button', { class: `rail-btn ${app.panel === tab.id ? 'on' : ''}`, dataset: { tab: tab.id }, title: t(`tab_${tab.id}`), onclick: () => openPanel(tab.id) },
-      iconEl(tab.icon, 19), h('span', {}, t(`tab_${tab.id}`))));
-  }
+  syncRail();
   body = $('#panel-body');
   renderPanel();
 }
+
+// As abas dependem do documento (a da colagem só aparece numa colagem).
+let railKey = '';
+export function syncRail() {
+  const tabs = TABS.filter((tb) => !tb.when || tb.when());
+  if (!tabs.some((tb) => tb.id === app.panel)) app.panel = 'adjust';
+  const key = `${tabs.map((tb) => tb.id).join()}|${app.panel}|${document.documentElement.lang}`;
+  if (key === railKey) return;
+  railKey = key;
+  const rail = $('#panel-rail');
+  rail.innerHTML = '';
+  for (const tab of tabs) {
+    rail.append(h('button', { class: `rail-btn ${app.panel === tab.id ? 'on' : ''}`, dataset: { tab: tab.id }, title: t(`tab_${tab.id}`), onclick: () => openPanel(tab.id) },
+      iconEl(tab.icon, 19), h('span', {}, t(`tab_${tab.id}`))));
+  }
+}
+app.hooks.renderPanel = () => renderPanel();
+app.hooks.openPanel = (id) => openPanel(id);
 
 export function openPanel(id) {
   if (app.panel === id) return renderPanel();
   leavePanel(app.panel, id);
   app.panel = id;
+  if (body) body.scrollTop = 0;
   for (const b of document.querySelectorAll('.rail-btn')) b.classList.toggle('on', b.dataset.tab === id);
   if (id === 'crop') enterCrop();
   if (id !== 'draw' && !['select', 'pan'].includes(app.tool)) app.tool = 'select';
@@ -51,17 +71,23 @@ export function openPanel(id) {
 
 function leavePanel(from) {
   if (from === 'crop' && app.crop) { app.crop = null; fit(); }
-  if (from === 'remove') { exitMask(); app.signatureMode = false; if (app.tool.startsWith('alpha')) app.tool = 'select'; app.detections = []; }
+  if (from === 'remove') { exitMask(); app.signatureMode = false; app.colorKey = null; app.ckPreview = null; if (app.tool.startsWith('alpha')) app.tool = 'select'; app.detections = []; }
   if (from === 'draw' && app.tool === 'pick') app.tool = 'select';
 }
 
 export function renderPanel() {
   if (!body) return;
+  syncRail();
+  const keep = body.scrollTop;
   body.innerHTML = '';
   if (!app.doc) { body.append(h('div', { class: 'panel-empty' }, iconEl('image', 32), h('p', {}, t('open_to_edit')))); return; }
-  const fn = { adjust: adjustPanel, filters: filtersPanel, crop: cropPanel, draw: drawPanel, stickers: stickersPanel, remove: removePanel, export: exportPanel }[app.panel];
-  body.append(h('div', { class: 'panel-head' }, h('h3', {}, t(`tab_${app.panel}`)), h('p', {}, t(`tab_${app.panel}_desc`))));
+  const develop = app.settings.editorMode === 'develop';
+  const fn = { collage: collagePanel, adjust: develop ? developPanel : adjustPanel, filters: filtersPanel, crop: cropPanel, draw: drawPanel, stickers: stickersPanel, comic: comicPanel, remove: removePanel, export: exportPanel }[app.panel];
+  const headKey = app.panel === 'adjust' && develop ? 'develop' : app.panel;
+  body.append(h('div', { class: 'panel-head' }, h('h3', {}, t(`tab_${headKey}`)), h('p', {}, t(`tab_${headKey}_desc`))));
   fn?.(body);
+  // Redesenhar o painel não pode jogar a rolagem para o topo.
+  if (app.panelKeepScroll !== false) body.scrollTop = keep;
 }
 
 const section = (title, ...children) => h('section', { class: 'psec' }, title ? h('h4', {}, title) : null, ...children);
@@ -113,26 +139,64 @@ function compareButton() {
 }
 
 // ---------- filtros ----------
+// Categorias ativas (vazio = todas) e miniaturas em cache por estado da imagem.
+const filterCats = new Set();
+const fthumbs = { key: '', map: new Map(), src: null };
+let thumbJob = 0;
+
 function filtersPanel(el) {
   const d = app.doc;
-  const small = scaledCanvas(d.preview(), 150);
-  const data = canvasData(small);
-  const grid = h('div', { class: 'filter-grid' });
-  for (const f of FILTERS) {
-    const c = f.id === 'none' ? small : dataToCanvas(applyAdjustments(data, {}, f.id, 100, small.width / d.width));
-    const thumb = h('canvas', { width: c.width, height: c.height });
-    thumb.getContext('2d').drawImage(c, 0, 0);
-    grid.append(h('button', { class: `filter ${d.filter === f.id ? 'on' : ''}`, onclick: () => {
-      d.checkpoint('filter'); d.filter = f.id; d.touch(); requestRender(); emit('doc-changed'); renderPanel();
-    } }, thumb, h('span', {}, t(`flt_${f.id}`))));
+  const key = `${d.baseVersion}|${d.width}x${d.height}|${JSON.stringify(d.adjust)}`;
+  if (fthumbs.key !== key) {
+    const proxy = d._proxy && d._proxyVersion === d.baseVersion ? d._proxy : d.base;
+    fthumbs.key = key; fthumbs.map = new Map(); fthumbs.src = canvasData(scaledCanvas(proxy, 150));
   }
-  el.append(grid);
+  const toggleCat = (c) => { if (c === 'all') filterCats.clear(); else if (filterCats.has(c)) filterCats.delete(c); else filterCats.add(c); renderPanel(); };
+  el.append(h('div', { class: 'chips cat-chips' },
+    h('button', { class: `chip ${filterCats.size ? '' : 'on'}`, onclick: () => toggleCat('all') }, t('fcat_all')),
+    FILTER_CATS.map((c) => h('button', { class: `chip ${filterCats.has(c) ? 'on' : ''}`, onclick: () => toggleCat(c) }, t(`fcat_${c}`), h('small', {}, ` ${FILTERS.filter((f) => f.cat === c).length}`))),
+    filterCats.size ? h('button', { class: 'chip clear', onclick: () => toggleCat('all'), title: t('clear_filter_cats') }, iconEl('x', 12), t('clear')) : null));
+  const cats = filterCats.size ? FILTER_CATS.filter((c) => filterCats.has(c)) : FILTER_CATS;
+  const pending = [];
+  for (const c of cats) {
+    const list = FILTERS.filter((f) => f.cat === c);
+    if (!list.length) continue;
+    const grid = h('div', { class: 'filter-grid' });
+    for (const f of list) {
+      const thumb = h('canvas', { width: fthumbs.src.width, height: fthumbs.src.height });
+      const cached = fthumbs.map.get(f.id);
+      if (cached) thumb.getContext('2d').drawImage(cached, 0, 0); else pending.push([f, thumb]);
+      grid.append(h('button', { class: `filter ${d.filter === f.id ? 'on' : ''}`, title: f.name || t(`flt_${f.id}`), onclick: () => {
+        d.checkpoint('filter'); d.filter = f.id; d.touch(); requestRender(); emit('doc-changed'); renderPanel();
+      } }, thumb, h('span', {}, f.name || t(`flt_${f.id}`))));
+    }
+    el.append(h('h4', { class: 'filter-cat' }, t(`fcat_${c}`)));
+    if (/^film_|instant/.test(c)) el.append(h('p', { class: 'hint small' }, t(`fcat_${c}_hint`)));
+    el.append(grid);
+  }
+  if (cats.some((c) => /^film_|instant|lomo/.test(c))) el.append(h('p', { class: 'hint small' }, iconEl('info', 12), ' ', t('film_note')));
+  // Miniaturas em lotes: a lista aparece na hora e vai sendo preenchida.
+  const job = ++thumbJob;
+  const src = fthumbs.src, sc = src.width / d.width;
+  const step = () => {
+    if (job !== thumbJob) return;
+    const t0 = performance.now();
+    while (pending.length && performance.now() - t0 < 24) {
+      const [f, cv] = pending.shift();
+      let c = fthumbs.map.get(f.id);
+      if (!c) { c = dataToCanvas(f.id === 'none' && isIdentity(d.adjust, 'none') ? src : applyAdjustments(src, d.adjust, f.id, 100, sc)); fthumbs.map.set(f.id, c); }
+      cv.getContext('2d').drawImage(c, 0, 0);
+    }
+    if (pending.length) setTimeout(step, 0);
+  };
+  step();
   if (d.filter !== 'none') {
-    el.append(section(t('intensity'), slider({ label: t(`flt_${d.filter}`), min: 0, max: 100, value: d.filterStrength, reset: 100,
+    const cur = FILTERS.find((f) => f.id === d.filter);
+    el.append(h('div', { class: 'sticky-actions col' }, slider({ label: `${t('intensity')} · ${cur?.name || t(`flt_${d.filter}`)}`, min: 0, max: 100, value: d.filterStrength, reset: 100,
       onInput: (v) => { if (!sliding) { d.checkpoint('filter-strength'); sliding = true; } d.filterStrength = v; d.touch(); requestRender(); },
-      onChange: () => { sliding = false; emit('doc-changed'); } })));
-  }
-  el.append(h('div', { class: 'row gap' }, compareButton()));
+      onChange: () => { sliding = false; emit('doc-changed'); } }),
+    h('div', { class: 'row gap' }, compareButton(), btn(t('remove_filter'), 'x', () => { d.checkpoint('filter'); d.filter = 'none'; d.touch(); requestRender(); emit('doc-changed'); renderPanel(); }, 'ghost grow'))));
+  } else el.append(h('div', { class: 'row gap' }, compareButton()));
 }
 
 // ---------- corte ----------
@@ -532,8 +596,8 @@ async function run(fn, okMsg) {
     renderPanel();
     return r;
   } catch (err) {
-    console.error(err);
-    toast(String(err.message || err), 'error', 7000);
+    if (isCancel(err)) toast(t('cancelled'), 'info');
+    else { console.error(err); toast(String(err.message || err), 'error', 7000); }
     renderPanel();
     return null;
   }
@@ -542,16 +606,18 @@ async function run(fn, okMsg) {
 function removePanel(el) {
   const d = app.doc;
   if (app.signatureMode) return signaturePanel(el);
+  if (app.colorKey) return colorKeyPanel(el);
   if (app.maskActive) return maskPanel(el);
+  const selTool = () => (ops.isLocal() ? 'sam' : 'brush');
 
   const card = (ic, title, desc, onClick, cls = '') => h('button', { class: `rcard ${cls}`, onclick: onClick }, h('span', { class: 'rcard-ic' }, iconEl(ic, 20)), h('span', { class: 'rcard-txt' }, h('b', {}, title), h('small', {}, desc)));
   el.append(h('div', { class: 'rcards' },
     card('bgRemove', t('rm_bg'), t('rm_bg_desc'), () => run(() => ops.removeBackground({ subject: app.bgSubject || 'auto', replace: app.bgReplace || null, feather: app.bgFeather ?? 1 }), t('bg_removed')), 'hero'),
     card('users', t('rm_people'), t('rm_people_desc'), () => run(() => ops.removePeople(), t('people_removed'))),
-    card('objectRemove', t('rm_object'), t('rm_object_desc'), () => { app.maskActive = true; app.maskTool = app.settings.localAI ? 'sam' : 'brush'; ensureMask(); updateCursor(); renderPanel(); requestRender(); }),
+    card('objectRemove', t('rm_object'), t('rm_object_desc'), () => { app.maskActive = true; app.maskTool = selTool(); ensureMask(); updateCursor(); renderPanel(); requestRender(); }),
     card('signature', t('rm_signature'), t('rm_signature_desc'), () => { app.signatureMode = true; app.signatureSource = d.base; d.checkpoint('signature'); app.sigOpts = { threshold: 50, smooth: 35, boost: 30, ink: 'original', inkColor: '#1a1a1a' }; applySignature(); renderPanel(); }),
-    card('scissors', t('rm_keep'), t('rm_keep_desc'), () => { app.maskActive = true; app.maskKeep = true; app.maskTool = app.settings.localAI ? 'sam' : 'brush'; ensureMask(); updateCursor(); renderPanel(); }),
-    card('droplet', t('rm_color'), t('rm_color_desc'), () => { app.maskActive = true; app.maskTool = 'wand'; ensureMask(); updateCursor(); renderPanel(); }),
+    card('scissors', t('rm_keep'), t('rm_keep_desc'), () => { app.maskActive = true; app.maskKeep = true; app.maskTool = selTool(); ensureMask(); updateCursor(); renderPanel(); }),
+    card('droplet', t('rm_color'), t('rm_color_desc'), () => enterColorKey()),
   ));
 
   // Opções do recorte de fundo.
@@ -581,7 +647,7 @@ function removePanel(el) {
     h('div', { class: 'row gap' }, prompt, btn(t('remove'), 'wand', () => { const q = prompt.value.trim(); if (q) run(() => ops.removeByQuery(q), t('object_removed')); }, 'primary')),
     h('p', { class: 'hint' }, ops.aiRole('vision') ? t('ai_using', ops.aiRole('vision').model) : t('need_ai_vision'))));
 
-  localStatus(el);
+  aiWhere(el);
 }
 
 function brushSliders() {
@@ -590,24 +656,126 @@ function brushSliders() {
     slider({ label: t('hardness'), min: 0, max: 100, value: Math.round(app.brush.hardness * 100), format: (v) => `${v}%`, onInput: (v) => { app.brush.hardness = v / 100; } }));
 }
 
-async function localStatus(el) {
-  const box = h('div', { class: 'local-status' }, iconEl('cpu', 15), h('span', {}, t('local_ai_checking')));
-  el.append(section(t('local_ai'), box,
-    toggle(t('local_ai_enable'), app.settings.localAI, (v) => { app.settings.localAI = v; saveSettings(); renderPanel(); }, t('local_ai_hint'))));
-  if (!app.settings.localAI) { box.lastChild.textContent = t('local_ai_off'); return; }
+// Onde a IA trabalha: nuvem primeiro quando há chave; local só se escolhido.
+async function aiWhere(el) {
+  const ai = app.settings.ai;
+  const eff = ops.processing();
+  const box = h('div', { class: 'local-status' }, iconEl(eff === 'cloud' ? 'cloud' : 'cpu', 15), h('span', {}, ''));
+  el.append(section(t('ai_processing'),
+    segmented([{ value: 'auto', label: t('proc_auto') }, { value: 'cloud', label: t('proc_cloud') }, { value: 'local', label: t('proc_local') }], ai.processing || 'auto', (v) => { ai.processing = v; saveSettings(); emit('ai-changed'); renderPanel(); }),
+    box));
+  const txt = box.lastChild;
+  if (eff === 'cloud') {
+    const bg = ops.bgEngine(app.bgSubject), fill = ops.fillEngine();
+    txt.append(h('b', {}, t('proc_cloud_on')), h('br'),
+      `${t('rm_bg')}: ${bg === 'ask' ? t('proc_ask') : bg === 'gemini' ? ops.segModel() : t(`engine_${bg}`)}`, h('br'),
+      `${t('remove_fill')}: ${fill === 'ask' ? t('proc_ask') : fill === 'cloud' ? ops.aiRole('edit')?.model : t(`engine_${fill}`)}`);
+    if (!ops.cloudConfigured()) txt.append(h('br'), h('span', { class: 'bad' }, t('need_cloud_key')));
+    return;
+  }
+  txt.textContent = t('local_ai_checking');
   try {
-    const s = await LocalAI.status();
-    const parts = ['birefnet', 'modnet', 'sam', 'lama'].map((k) => `${s[k] ? '✓' : '↓'} ${t(`engine_${k}`)}${s[k] ? '' : ` (${MODEL_SIZES[k]} MB)`}`);
-    box.lastChild.innerHTML = '';
-    box.lastChild.append(h('b', {}, s.webgpu ? t('gpu_on') : t('gpu_off')), h('br'), parts.join(' · '));
-  } catch { box.lastChild.textContent = t('local_ai_unavailable'); }
+    const st = await LocalAI.status();
+    const parts = ['birefnet', 'modnet', 'sam', 'lama'].map((k) => `${st[k] ? '✓' : '↓'} ${t(`engine_${k}`)}${st[k] ? '' : ` (${MODEL_SIZES[k]} MB)`}`);
+    txt.replaceChildren(h('b', {}, st.native ? t('cpu_native') : st.webgpu ? t('gpu_on') : t('gpu_off')), h('br'), parts.join(' · '));
+  } catch { txt.textContent = t('local_ai_unavailable'); }
 }
+
+// ---------- remover por cor (conta-gotas ao vivo) ----------
+const ckState = { proxy: null, key: '', timer: 0 };
+export function enterColorKey() {
+  const d = app.doc;
+  app.colorKey = { samples: [], seeds: [], tolerance: 22, softness: 12, contiguous: true, despill: true, invert: false };
+  app.ckPreview = null;
+  app.selected = null;
+  ckState.key = '';
+  d.checkpoint('color-key-start'); d.history.pop();
+  updateCursor(); renderPanel(); requestRender();
+}
+function exitColorKey() { app.colorKey = null; app.ckPreview = null; updateCursor(); renderPanel(); requestRender(); }
+const ckOpts = (k, scale = 1) => ({ samples: k.samples.map((s) => s.rgb), seeds: k.seeds.map(([x, y]) => [x * scale, y * scale]), tolerance: k.tolerance * 0.6, softness: k.softness * 0.3, contiguous: k.contiguous, despill: k.despill, invert: k.invert });
+export function colorKeyPreview() {
+  const d = app.doc, k = app.colorKey;
+  if (!d || !k) return;
+  clearTimeout(ckState.timer);
+  ckState.timer = setTimeout(() => {
+    if (!app.colorKey) return;
+    const key = `${d.baseVersion}|${d.width}`;
+    if (ckState.key !== key) { ckState.key = key; ckState.proxy = canvasData(scaledCanvas(d.base, 1100)); }
+    if (!k.samples.length) { app.ckPreview = null; requestRender(); return; }
+    const sc = ckState.proxy.width / d.width;
+    app.ckPreview = dataToCanvas(colorKey(ckState.proxy, ckOpts(k, sc)));
+    requestRender();
+  }, 16);
+}
+function colorKeyPanel(el) {
+  const k = app.colorKey;
+  const hex = (rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+  const live = h('div', { class: 'ck-live' }, h('i', { class: 'ck-sw', id: 'ck-hover-sw' }), h('span', { id: 'ck-hover-hex', class: 'mono' }, t('ck_hover')));
+  el.append(h('div', { class: 'callout' }, iconEl('droplet', 16), h('span', {}, t('ck_hint'))));
+  el.append(section(t('ck_live'), live,
+    h('div', { class: 'ck-samples' },
+      k.samples.length ? k.samples.map((sm, i) => h('button', { class: 'ck-chip', title: t('ck_remove_sample'), onclick: () => { k.samples.splice(i, 1); k.seeds.splice(i, 1); colorKeyPreview(); renderPanel(); } },
+        h('i', { class: 'ck-sw', style: { background: hex(sm.rgb) } }), h('span', { class: 'mono' }, hex(sm.rgb)), iconEl('x', 12))) : h('p', { class: 'hint' }, t('ck_none')))));
+  el.append(section(t('ck_options'),
+    slider({ label: t('tolerance'), min: 1, max: 100, value: k.tolerance, onInput: (v) => { k.tolerance = v; colorKeyPreview(); } }),
+    slider({ label: t('edge_softness'), min: 0, max: 100, value: k.softness, onInput: (v) => { k.softness = v; colorKeyPreview(); } }),
+    toggle(t('ck_contiguous'), k.contiguous, (v) => { k.contiguous = v; colorKeyPreview(); }, t('ck_contiguous_hint')),
+    toggle(t('ck_despill'), k.despill, (v) => { k.despill = v; colorKeyPreview(); }, t('ck_despill_hint')),
+    toggle(t('ck_invert'), k.invert, (v) => { k.invert = v; colorKeyPreview(); })));
+  el.append(h('div', { class: 'sticky-actions col' },
+    btn(t('ck_apply'), 'check', () => applyColorKey(), `primary full ${k.samples.length ? '' : 'disabled'}`),
+    btn(t('cancel'), 'x', () => exitColorKey(), 'ghost full')));
+}
+async function applyColorKey() {
+  const d = app.doc, k = app.colorKey;
+  if (!k?.samples.length) return;
+  const b = busy(t('removing_bg'), t('rm_color'), { onCancel: () => ops.cancelAI() });
+  try {
+    const out = await pixelJob('colorKey', { img: canvasData(d.base), opts: ckOpts(k, 1) });
+    app.refineSource = d.base;
+    d.setBase(dataToCanvas(out), 'color-key');
+    app.colorKey = null; app.ckPreview = null;
+    emit('doc-changed');
+    toast(t('ck_done'), 'ok');
+  } catch (err) { if (isCancel(err)) toast(t('cancelled'), 'info'); else toast(String(err.message || err), 'error'); }
+  finally { b.done(); updateCursor(); renderPanel(); requestRender(); }
+}
+on('colorkey-pick', ({ x, y, rgb, add, remove }) => {
+  const k = app.colorKey;
+  if (!k) return;
+  if (remove) {
+    // Alt+clique: tira a amostra mais parecida.
+    let bi = -1, bd = Infinity;
+    k.samples.forEach((sm, i) => { const dd = Math.hypot(sm.rgb[0] - rgb[0], sm.rgb[1] - rgb[1], sm.rgb[2] - rgb[2]); if (dd < bd) { bd = dd; bi = i; } });
+    if (bi >= 0) { k.samples.splice(bi, 1); k.seeds.splice(bi, 1); }
+  } else if (add || !k.samples.length) { k.samples.push({ rgb }); k.seeds.push([x, y]); }
+  else { k.samples = [{ rgb }]; k.seeds = [[x, y]]; }
+  colorKeyPreview();
+  renderPanel();
+});
+on('colorkey-hover', ({ rgb }) => {
+  const sw = document.getElementById('ck-hover-sw'), tx = document.getElementById('ck-hover-hex');
+  if (!sw || !tx) return;
+  const hx = `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+  sw.style.background = hx; tx.textContent = `${hx.toUpperCase()} · RGB ${rgb.map(Math.round).join(', ')}`;
+});
+
+async function detectionsToMask() {
+  const sel = app.detections.filter((x) => x.on);
+  if (!sel.length) throw new Error(t('nothing_selected'));
+  const b = busy(t('selecting'), '', { onCancel: () => ops.cancelAI() });
+  try { const m = await ops.masksForDetections(sel, b); ensureMask(); app.mask.data = app.mask.data.map((v, i) => Math.max(v, m[i])); maskChanged(); } finally { b.done(); }
+  app.detections = app.detections.filter((x) => !x.on); requestRender(); emit('detections');
+}
+on('detections-to-mask', () => run(detectionsToMask));
 
 function maskPanel(el) {
   const d = app.doc;
   const tools = [{ value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
   el.append(h('div', { class: 'callout' }, iconEl('info', 16), h('span', {}, t(`mt_${app.maskTool}_hint`))));
   el.append(segmented(tools, app.maskTool, (v) => { app.maskTool = v; app.samPoints = []; updateCursor(); renderPanel(); requestRender(); }, 'tools5'));
+  if (app.maskTool === 'sam' && !ops.isLocal()) el.append(h('p', { class: 'hint' }, iconEl('cpu', 12), ' ', t('sam_local_note')));
   if (app.maskTool === 'brush' || app.maskTool === 'erase') el.append(brushSliders());
   if (app.maskTool === 'wand') {
     el.append(slider({ label: t('tolerance'), min: 1, max: 100, value: app.wandTolerance ?? 32, onInput: (v) => { app.wandTolerance = v; } }));
@@ -634,13 +802,7 @@ function maskPanel(el) {
     for (const det of app.detections) {
       detList.append(h('label', { class: `det ${det.on ? 'on' : ''}` }, h('input', { type: 'checkbox', checked: det.on, onchange: (e) => { det.on = e.target.checked; requestRender(); renderDets(); } }), h('span', {}, `${det.id}. ${det.label}`)));
     }
-    if (app.detections.length) detList.append(btn(t('add_to_selection'), 'plus', () => run(async () => {
-      const sel = app.detections.filter((x) => x.on);
-      if (!sel.length) throw new Error(t('nothing_selected'));
-      const b = busy(t('selecting'));
-      try { const m = await ops.masksForDetections(sel, b); ensureMask(); app.mask.data = app.mask.data.map((v, i) => Math.max(v, m[i])); maskChanged(); } finally { b.done(); }
-      app.detections = app.detections.filter((x) => !x.on); requestRender();
-    }), 'ghost full'));
+    if (app.detections.length) detList.append(btn(t('add_to_selection'), 'plus', () => run(detectionsToMask), 'ghost full'));
   };
   renderDets();
   el.append(section(t('detect_ai'), h('div', { class: 'row gap' }, q, btn(t('detect'), 'scan', () => run(async () => { await ops.detectObjects(q.value.trim()); renderDets(); }), 'ghost')), detList,
