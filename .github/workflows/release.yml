@@ -1,0 +1,202 @@
+name: Build & Release
+
+# Gera os instaladores de todos os sistemas e publica a Release quando a versão do
+# package.json ainda não foi publicada (ou quando uma tag v* é enviada):
+#   Windows (.exe) · macOS Apple Silicon e Intel (.dmg) · Debian/Ubuntu (.deb) ·
+#   Fedora/openSUSE (.rpm) · Arch/Manjaro (.pkg.tar.zst) · AppImage · Omarchy (dois cliques)
+#   · Android (APK assinado).
+# Os apps instalados encontram a Release nova e se atualizam sozinhos.
+#
+# Assinatura do Android: segredos do repositório
+#   GCP_ANDROID_KEYSTORE_BASE64   keystore PKCS12 em base64 (alias "gcpfluidphoto")
+#   GCP_ANDROID_KEYSTORE_PASSWORD senha do keystore e da chave
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION já existe"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Testes
+        run: node tests/run.mjs
+
+  linux:
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Ferramentas de empacotamento (rpm, pacman, ícones)
+        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd librsvg2-bin
+      - run: npm ci
+      - run: npx electron-builder --linux deb rpm pacman AppImage --x64 --publish never
+      - name: Instaladores do Omarchy (dois cliques, .run e .tar.gz)
+        run: bash packaging/build-omarchy.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/*.AppImage
+            dist/Instalar-GCP-Fluid-Photo
+            dist/GCP-Fluid-Photo-*.run
+            dist/gcp-fluid-photo-*.tar.gz
+
+  windows:
+    needs: [check, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+
+  macos:
+    needs: [check, test]
+    strategy:
+      max-parallel: 1
+      matrix:
+        arch: [arm64, x64]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Dependências (${{ matrix.arch }})
+        run: npm ci
+        env:
+          npm_config_arch: ${{ matrix.arch }}
+          npm_config_cpu: ${{ matrix.arch }}
+      - run: npx electron-builder --mac dmg --${{ matrix.arch }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: dist/*.dmg
+
+  android:
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Android SDK (Platform 36 e Build Tools 36.0.0)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+      - name: APK assinado
+        env:
+          KEYSTORE_B64: ${{ secrets.GCP_ANDROID_KEYSTORE_BASE64 }}
+          GCP_ANDROID_STORE_PASSWORD: ${{ secrets.GCP_ANDROID_KEYSTORE_PASSWORD }}
+          GCP_ANDROID_KEY_PASSWORD: ${{ secrets.GCP_ANDROID_KEYSTORE_PASSWORD }}
+          GCP_ANDROID_SIGNING_ALIAS: gcpfluidphoto
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "Sem a chave oficial: o APK não será publicado."; exit 1; fi
+          umask 077
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          export GCP_ANDROID_KEYSTORE="$RUNNER_TEMP/release.p12"
+          bash android/build-apk.sh release dist
+          rm -f "$RUNNER_TEMP/release.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/GCP-Fluid-Photo-Android.apk
+
+  release:
+    needs: [check, linux, windows, macos, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, merge-multiple: true }
+      - name: Somas de verificação (o atualizador confere cada download)
+        run: cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Notas da versão (CHANGELOG.md)
+        run: |
+          VERSION="${{ needs.check.outputs.version }}"
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {found=1; next}
+            found && /^## \[/ {exit}
+            found {print}
+          ' CHANGELOG.md > notes.md
+          cat >> notes.md <<'MD'
+
+          ---
+
+          ### Downloads
+
+          | Sistema | Arquivo |
+          |---|---|
+          | Windows 10/11 | `GCP-Fluid-Photo-Setup-*-x64.exe` |
+          | macOS Apple Silicon (M1+) | `GCP-Fluid-Photo-*-arm64.dmg` |
+          | macOS Intel | `GCP-Fluid-Photo-*-x64.dmg` |
+          | Debian / Ubuntu / Mint | `GCP-Fluid-Photo-*-amd64.deb` |
+          | Fedora / openSUSE | `GCP-Fluid-Photo-*-x86_64.rpm` |
+          | Arch / BigLinux / Manjaro | `GCP-Fluid-Photo-*-x86_64.pkg.tar.zst` |
+          | Qualquer Linux | `GCP-Fluid-Photo-*-x86_64.AppImage` |
+          | Omarchy (dois cliques) | `Instalar-GCP-Fluid-Photo` |
+          | Android 11+ (celular, tablet, Chromebook) | `GCP-Fluid-Photo-Android.apk` |
+
+          Os apps instalados avisam quando há versão nova e se atualizam sozinhos, sem desinstalar.
+          `SHA256SUMS` traz a soma de verificação de cada arquivo.
+
+          Desenvolvido por [Bruno Albertini | Gestão Cultural Pro](https://www.gestaoculturalpro.com.br)
+          MD
+          sed -i 's/^          //' notes.md
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la artifacts
+          TAG="v${{ needs.check.outputs.version }}"
+          gh release create "$TAG" artifacts/* \
+            --target "$GITHUB_SHA" \
+            --title "GCP-Fluid Photo $TAG" \
+            --notes-file notes.md

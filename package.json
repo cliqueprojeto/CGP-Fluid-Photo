@@ -1,17 +1,208 @@
 {
   "name": "gcp-fluid-photo",
   "productName": "GCP-Fluid Photo",
-  "version": "1.2.0",
-  "description": "GCP-Fluid Photo - editor e visualizador de imagens premium",
+  "version": "1.3.0",
+  "description": "Editor e visualizador de imagens premium: do ajuste rápido à revelação de arquivos RAW, camadas, retoque de retrato e IA.",
   "main": "main.js",
-  "author": "Bruno Albertini <https://gestaoculturalpro.com.br>",
-  "homepage": "https://gestaoculturalpro.com.br",
-  "license": "MIT",
-  "private": true,
+  "homepage": "https://github.com/cliqueprojeto/CGP-Fluid-Photo",
+  "author": {
+    "name": "Bruno Albertini | Gestão Cultural Pro",
+    "email": "cliqueprojeto@gmail.com",
+    "url": "https://www.gestaoculturalpro.com.br"
+  },
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cliqueprojeto/CGP-Fluid-Photo.git"
+  },
   "desktopName": "gcp-fluid-photo.desktop",
   "scripts": {
     "start": "electron .",
     "test": "node tests/run.mjs",
-    "pack:omarchy": "bash packaging/build-omarchy.sh"
+    "icons": "bash packaging/build-icons.sh",
+    "pack:omarchy": "bash packaging/build-omarchy.sh",
+    "dist": "electron-builder --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "android": "bash android/build-apk.sh debug dist"
+  },
+  "devDependencies": {
+    "electron": "^44.12.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "br.com.gestaoculturalpro.gcpfluidphoto",
+    "productName": "GCP-Fluid Photo",
+    "executableName": "gcp-fluid-photo",
+    "copyright": "Copyright © 2026 Bruno Albertini | Gestão Cultural Pro",
+    "artifactName": "GCP-Fluid-Photo-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "updater.js",
+      "src/**/*",
+      "licenses/**/*",
+      "CHANGELOG.md",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asar": true,
+    "fileAssociations": [
+      {
+        "ext": [
+          "jpg",
+          "jpeg",
+          "png",
+          "webp",
+          "gif",
+          "bmp",
+          "avif",
+          "tif",
+          "tiff",
+          "heic",
+          "heif",
+          "svg"
+        ],
+        "name": "Image",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "dng",
+          "cr2",
+          "cr3",
+          "nef",
+          "nrw",
+          "arw",
+          "raf",
+          "orf",
+          "rw2",
+          "pef",
+          "srw"
+        ],
+        "name": "Camera RAW",
+        "role": "Editor"
+      }
+    ],
+    "linux": {
+      "target": [
+        "deb",
+        "rpm",
+        "pacman",
+        "AppImage"
+      ],
+      "category": "Graphics",
+      "icon": "build/icons",
+      "maintainer": "Bruno Albertini <cliqueprojeto@gmail.com>",
+      "vendor": "Gestão Cultural Pro",
+      "synopsis": "Editor e visualizador de imagens premium",
+      "description": "Editor e visualizador de imagens: ajustes, revelação RAW, correções de lente, camadas, retoque de retrato, remoção de fundo e objetos, colagens, HQ e IA.",
+      "desktop": {
+        "entry": {
+          "Name": "GCP-Fluid Photo",
+          "GenericName": "Editor de imagens",
+          "Comment": "Edite, revele e organize suas fotos",
+          "Keywords": "foto;imagem;editor;raw;dng;camadas;retoque;photo;image;editor;",
+          "StartupWMClass": "gcp-fluid-photo"
+        }
+      },
+      "mimeTypes": [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/gif",
+        "image/bmp",
+        "image/avif",
+        "image/tiff",
+        "image/heic",
+        "image/svg+xml",
+        "image/x-adobe-dng",
+        "image/x-canon-cr2",
+        "image/x-canon-cr3",
+        "image/x-nikon-nef",
+        "image/x-sony-arw",
+        "image/x-fuji-raf",
+        "image/x-olympus-orf",
+        "image/x-panasonic-rw2"
+      ],
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnss3",
+        "libxss1",
+        "libasound2 | libasound2t64"
+      ],
+      "artifactName": "GCP-Fluid-Photo-${version}-amd64.deb"
+    },
+    "rpm": {
+      "fpm": [
+        "--rpm-rpmbuild-define",
+        "_build_id_links none"
+      ],
+      "artifactName": "GCP-Fluid-Photo-${version}-x86_64.rpm"
+    },
+    "pacman": {
+      "artifactName": "GCP-Fluid-Photo-${version}-x86_64.pkg.tar.zst",
+      "fpm": [
+        "--pacman-compression",
+        "zstd",
+        "--description",
+        "Editor e visualizador de imagens premium"
+      ],
+      "depends": [
+        "gtk3",
+        "nss",
+        "alsa-lib",
+        "libxss",
+        "libxtst",
+        "libnotify",
+        "mesa",
+        "at-spi2-core",
+        "xdg-utils"
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "GCP-Fluid-Photo-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "GCP-Fluid Photo",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.photography",
+      "icon": "build/icon.png",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "GCP-Fluid Photo ${version}"
+    }
   }
 }

@@ -1,3 +1,7 @@
 dist/
+/android/build/
+*.keystore
+*.p12
+*.jks
 node_modules/
 *.log
