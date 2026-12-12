@@ -3,14 +3,14 @@
 // opera o app por ferramentas. As chaves ficam no processo principal.
 
 export const PROVIDERS = [
-  { id: 'gemini', name: 'Google Gemini', kind: 'gemini', keyUrl: 'https://aistudio.google.com/apikey', vision: true, edit: true },
+  { id: 'gemini', name: 'Google Gemini', kind: 'gemini', keyUrl: 'https://aistudio.google.com/apikey', vision: true, edit: true, free: 'free' },
   { id: 'openai', name: 'OpenAI', kind: 'openai', keyUrl: 'https://platform.openai.com/api-keys', vision: true, edit: true },
   { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys', vision: true },
-  { id: 'openrouter', name: 'OpenRouter', kind: 'openai', keyUrl: 'https://openrouter.ai/keys', vision: true },
+  { id: 'openrouter', name: 'OpenRouter', kind: 'openai', keyUrl: 'https://openrouter.ai/keys', vision: true, free: 'free' },
   { id: 'xai', name: 'xAI Grok', kind: 'openai', keyUrl: 'https://console.x.ai', vision: true },
-  { id: 'mistral', name: 'Mistral', kind: 'openai', keyUrl: 'https://console.mistral.ai/api-keys', vision: true },
-  { id: 'groq', name: 'Groq', kind: 'openai', keyUrl: 'https://console.groq.com/keys', vision: true },
-  { id: 'ollama', name: 'Ollama (local)', kind: 'openai', keyUrl: 'https://ollama.com/library', vision: true, local: true },
+  { id: 'mistral', name: 'Mistral', kind: 'openai', keyUrl: 'https://console.mistral.ai/api-keys', vision: true, free: 'trial' },
+  { id: 'groq', name: 'Groq', kind: 'openai', keyUrl: 'https://console.groq.com/keys', vision: true, free: 'free' },
+  { id: 'ollama', name: 'Ollama (local)', kind: 'openai', keyUrl: 'https://ollama.com/download', vision: true, local: true, free: 'free' },
   { id: 'removebg', name: 'remove.bg', kind: 'removebg', keyUrl: 'https://www.remove.bg/api', special: true },
   { id: 'photoroom', name: 'Photoroom', kind: 'photoroom', keyUrl: 'https://www.photoroom.com/api', special: true },
 ];
@@ -470,8 +470,10 @@ Rules:
 - ${seeing ? 'Look at the attached image before editing. Prefer subtle, professional results.' : 'This model cannot see images: call describe_image when you need to know what the photo shows, then act.'}
 - For removals, be precise: use detect_objects when unsure which object the user means, then remove_objects with the ids. Never remove things the user didn't ask for.
 - Coordinates are always fractions of the image (0..1).
+- Layers: when the user has a layer selected, the attached image is ONLY that layer and every tool (removal, retouch, color, filters, adjustments, crop) changes only that layer. Coordinates are fractions of that layer. When no layer is selected, edits apply to the photo behind the layers.
 - After important edits you'll receive the updated image when possible; verify and fix if needed.
-- The user may write in any language. Reply in ${names[lang] || 'the user language'}, short, friendly and without technical jargon. Never claim an action succeeded if the tool returned an error.`;
+- The user may write in any language. Reply in ${names[lang] || 'the user language'}, short, friendly and without technical jargon.
+- Be honest: a tool result with "ok": false or "error" means nothing changed. Say it failed (and why, simply); never say "done" or describe the change as made. Only confirm what the tool results show.`;
 }
 
 // Erros que pedem outra tentativa sem imagens (modelo só de texto).
@@ -492,7 +494,7 @@ export async function runAgent({ provider, model, lang, history, userText, getIm
   const first = snap();
   messages.push({ role: 'user', content: userText, images: first ? [first.dataURL] : [] });
   const models = [{ provider, model }, ...fallbacks.filter((f) => f && !(f.provider === provider && f.model === model))];
-  let mi = 0, tools = 0, text = '';
+  let mi = 0, tools = 0, errors = 0, text = '';
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) throw new Error('aborted');
     let res;
@@ -514,21 +516,23 @@ export async function runAgent({ provider, model, lang, history, userText, getIm
     const cur = models[mi];
     messages.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls, raw: cur.provider === 'gemini' || cur.provider === 'anthropic' ? res.raw : undefined, rawProvider: cur.provider });
     if (res.text) { text = res.text; onEvent?.({ type: 'text', text: res.text }); }
-    if (!res.toolCalls?.length) return { text, tools };
+    if (!res.toolCalls?.length) return { text, tools, errors };
     for (const call of res.toolCalls) {
       onEvent?.({ type: 'tool', name: call.name, args: call.args });
       let out, images;
       try {
         const r = await execTool(call.name, call.args || {});
         tools++;
+        if (r && typeof r === 'object' && r.ok === false) errors++;
         out = typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true });
         if (IMAGE_TOOLS.includes(call.name) && seeing) { const sn = snap(640); if (sn) images = [sn.dataURL]; }
       } catch (err) {
-        out = JSON.stringify({ error: String(err.message || err) });
+        errors++;
+        out = JSON.stringify({ ok: false, error: String(err.message || err), note: 'This edit was NOT applied: the image did not change. Tell the user plainly that it failed and why, and do not say it worked.' });
         onEvent?.({ type: 'tool-error', name: call.name, error: err });
       }
       messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: out, images });
     }
   }
-  return { text, tools };
+  return { text, tools, errors };
 }

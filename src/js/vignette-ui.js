@@ -6,14 +6,15 @@ import { h, iconEl, slider, segmented, toggle, field, btn } from './ui.js';
 import { makeCanvas, ctx2d, scaledCanvas } from './doc.js';
 import { requestRender } from './stage.js';
 import { VIG_DEFAULTS, VIG_PRESETS, VIG_STYLES, VIG_SHAPES, applyVignette } from './vignette.js';
+import { target as editTarget } from './target.js';
 import { gaussianRGBA } from './adjust.js';
 
 const SHAPE_ICON = { oval: 'circle', circle: 'aperture', rect: 'square', hbars: 'menu', vbars: 'splitView' };
 let sliding = false;
 
-function cfg() { const d = app.doc; return { ...VIG_DEFAULTS, ...(d.adjust.vig || {}) }; }
+function cfg() { const d = editTarget(); return { ...VIG_DEFAULTS, ...(d.adjust.vig || {}) }; }
 function set(patch, label = 'vignette') {
-  const d = app.doc;
+  const d = editTarget();
   if (!sliding) d.checkpoint(label);
   d.adjust = { ...d.adjust, vig: { ...cfg(), ...patch } };
   d.touch(); requestRender();
@@ -23,7 +24,7 @@ const done = () => { sliding = false; emit('doc-changed'); };
 // Miniatura: a foto pequena com a vinheta aplicada.
 let thumbSrc = null, thumbKey = null;
 function preview(amount, vig) {
-  const d = app.doc;
+  const d = editTarget();
   if (thumbKey !== d.base) { thumbSrc = scaledCanvas(d.base, 96); thumbKey = d.base; }
   const c = makeCanvas(thumbSrc.width, thumbSrc.height);
   const x = ctx2d(c);
@@ -53,7 +54,7 @@ function centerPad(V, rerender) {
 }
 
 export function vignetteSection({ rerender, sliderRef } = {}) {
-  const d = app.doc;
+  const d = editTarget();
   const V = cfg();
   const amount = d.adjust.vignette || 0;
   const re = () => (rerender || app.hooks.renderPanel)?.();

@@ -19,7 +19,10 @@ import { encode, FORMATS, canvasBytes, flattenOn } from './export.js';
 import { autoEnhance, ADJUST_DEFAULTS, FILTERS } from './adjust.js';
 import { rankModels, editModels, segModels, chat as aiChat } from './ai.js';
 import { canvasData } from './doc.js';
-import { newId, measureText, loadFonts } from './objects.js';
+import { newId, measureText, loadFonts, isImageLayer } from './objects.js';
+import { target as editTarget, toDoc, maskToTarget, activeLayer } from './target.js';
+import { layerName } from './layers-ui.js';
+import * as KM from './keymap.js';
 import { badgeSVG, svgURL, emojiURL } from './stickers.js';
 import * as ops from './ops.js';
 import { startCollage, exportProject, collageMenu } from './collage-ui.js';
@@ -177,8 +180,8 @@ function renderSidebar() {
       h('img', { class: 'app-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
       h('div', {}, h('div', { class: 'brand-name' }, 'GCP-Fluid Photo'), h('div', { class: 'brand-sub' }, t('tagline')))),
     h('div', { class: 'side-actions' },
-      btn(t('open_images'), 'open', () => openDialog(), 'primary full', 'Ctrl+O'),
-      btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', 'Ctrl+Shift+O'),
+      btn(t('open_images'), 'open', () => openDialog(), 'primary full', KM.kbd('open')),
+      btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', KM.kbd('open_folder')),
       btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full'),
       btn(t('qr_title'), 'qr', () => openQR(), 'ghost full')),
     h('div', { class: 'side-scroll' },
@@ -236,8 +239,8 @@ function renderTopbar() {
         d.dirty ? h('span', { class: 'dirty', title: t('unsaved') }) : null,
         h('small', {}, `${d.width} × ${d.height}`)) : h('div', { class: 'doc-title' }, h('b', {}, t(`mode_${app.mode}`))),
       d && app.mode !== 'gallery' ? h('div', { class: 'tb-group' },
-        iconBtn('undo', `${t('undo')} (Ctrl+Z)`, () => undo(), d.history.length ? '' : 'disabled'),
-        iconBtn('redo', `${t('redo')} (Ctrl+Shift+Z)`, () => redo(), d.future.length ? '' : 'disabled')) : null,
+        iconBtn('undo', KM.withKbd(t('undo'), 'undo'), () => undo(), d.history.length ? '' : 'disabled'),
+        iconBtn('redo', KM.withKbd(t('redo'), 'redo'), () => redo(), d.future.length ? '' : 'disabled')) : null,
       d && app.mode !== 'gallery' ? h('div', { class: 'tb-group zoom' },
         iconBtn('zoomOut', t('zoom_out'), () => zoomBy(1 / 1.25)),
         h('button', { class: 'zoom-val', onclick: (e) => { const el = e.currentTarget; clearTimeout(zoomClick); zoomClick = setTimeout(() => zoomPopover(el), 230); }, ondblclick: () => { clearTimeout(zoomClick); zoomPop?.close(); if (view.fitted) zoom100(); else fit(); }, title: t('zoom_custom_hint') }, `${Math.round(view.zoom * 100)}%`),
@@ -250,9 +253,9 @@ function renderTopbar() {
       ], app.settings.editorMode || 'simple', (v) => setEditorMode(v), 'modes editor-mode') : null),
     h('div', { class: 'tb-right' },
       d && app.mode !== 'gallery' ? iconBtn('whatsapp', t('wa_send_quick'), (e) => whatsappMenu(e.currentTarget), 'wa-btn') : null,
-      d && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: `${t('print')} (Ctrl+P)` }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
-      d ? h('button', { class: 'btn ghost tb-save', title: `${t('save_as')} (Ctrl+Shift+S)`, onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
-      h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: 'Ctrl+J' }, iconEl('sparkles', 15), h('span', {}, t('assistant'))),
+      d && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: KM.withKbd(t('print'), 'print') }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
+      d ? h('button', { class: 'btn ghost tb-save', title: KM.withKbd(t('save_as'), 'save_as'), onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
+      h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: KM.withKbd(t('assistant'), 'assistant') }, iconEl('sparkles', 15), h('span', {}, t('assistant'))),
       langSeg,
       iconBtn(app.themeLight ? 'moon' : 'sun', t('toggle_mode'), () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); }, 'tb-wide'),
       iconBtn('palette', t('themes'), () => openThemes(), 'tb-wide'),
@@ -571,9 +574,9 @@ function marksMenu(paths) {
   return [
     { label: t('lib_rating'), icon: 'star', sub: [0, 1, 2, 3, 4, 5].map((n) => ({ label: n ? `${Lib.stars(n)}` : t('lib_no_stars'), kbd: String(n), checked: (m.rating || 0) === n, action: () => setRating(paths, n) })) },
     { label: t('lib_flag'), icon: 'flag', sub: [
-      { label: t('lib_flag_pick'), kbd: 'P', checked: m.flag === 'pick', action: () => setFlag(paths, 'pick') },
-      { label: t('lib_flag_reject'), kbd: 'X', checked: m.flag === 'reject', action: () => setFlag(paths, 'reject') },
-      { label: t('lib_flag_none'), kbd: 'U', action: () => setFlag(paths, null) },
+      { label: t('lib_flag_pick'), kbd: KM.kbd('flag_pick'), checked: m.flag === 'pick', action: () => setFlag(paths, 'pick') },
+      { label: t('lib_flag_reject'), kbd: KM.kbd('flag_reject'), checked: m.flag === 'reject', action: () => setFlag(paths, 'reject') },
+      { label: t('lib_flag_none'), kbd: KM.kbd('flag_none'), action: () => setFlag(paths, null) },
     ] },
     { label: t('lib_label'), icon: 'tag', sub: [...Lib.LABELS.map((l) => ({ label: t(`lib_label_${l.id}`), color: l.hex, kbd: l.key, checked: m.label === l.id, action: () => setLabel(paths, l.id) })), { label: t('lib_label_none'), action: () => setLabel(paths, null) }] },
     { label: t('lib_caption_edit'), icon: 'type', action: () => editCaption(paths) },
@@ -1077,6 +1080,7 @@ app.hooks.newCollage = (preset) => newCollage(selItems(), preset);
 function openDoc(doc, mode = 'viewer') {
   app.doc = doc;
   app.selected = null;
+  app.activeLayer = null;
   app.mask = null;
   app.maskActive = false;
   app.detections = [];
@@ -1227,8 +1231,8 @@ function exportMenu(anchor) {
     ...FORMATS.map((f) => ({ label: `${f.id.toUpperCase()} · ${t(`fmt_${f.id}_short`)}`, icon: f.id === ex.format ? 'checkCircle' : 'fileImage', kbd: f.id === ex.format ? '●' : '', action: () => { ex.format = f.id; saveSettings(); renderTopbar(); exportDialog(f.id); } })),
     '-',
     alpha ? { label: t('export_transparent'), icon: ex.transparent !== false ? 'checkCircle' : 'square', action: () => { ex.transparent = ex.transparent === false; saveSettings(); toast(ex.transparent ? t('export_transparent_on') : t('export_transparent_off'), 'info'); exportMenu(anchor); } } : null,
-    { label: `${t('save_as')} (${ex.format.toUpperCase()})`, icon: 'save', kbd: 'Ctrl+Shift+S', action: () => exportDialog() },
-    { label: t('copy_image'), icon: 'copy', kbd: 'Ctrl+C', action: () => copyImage() },
+    { label: `${t('save_as')} (${ex.format.toUpperCase()})`, icon: 'save', kbd: KM.kbd('save_as'), action: () => exportDialog() },
+    { label: t('copy_image'), icon: 'copy', kbd: KM.kbd('copy'), action: () => copyImage() },
     P.share ? { label: t('share_photo'), icon: 'share', action: () => shareNative() } : null,
     { label: t('wa_send_photo'), icon: 'whatsapp', action: () => shareCurrent() },
     { label: t('export_options'), icon: 'sliders', action: () => { if (app.mode !== 'edit') setMode('edit'); openPanel('export'); } },
@@ -1373,7 +1377,7 @@ function renderFloatbar() {
   fb.replaceChildren(
     ...(o.type !== 'sticker' && o.type !== 'blur' && o.type !== 'pixelate' && o.type !== 'spotlight' ? cols.map((c) => h('button', { class: 'fsw', style: { '--c': c }, onclick: () => { app.doc.checkpoint('color'); o.color = c; app.doc.touch(); requestRender(); renderPanel(); } })) : []),
     o.type === 'text' ? iconBtn('type', t('edit_text'), () => { import('./stage.js').then((m) => m.editText(o)); }, 'sm') : null,
-    iconBtn('copy', `${t('duplicate')} (Ctrl+D)`, () => duplicateSelected(), 'sm'),
+    iconBtn('copy', KM.withKbd(t('duplicate'), 'duplicate'), () => duplicateSelected(), 'sm'),
     iconBtn('bringFront', t('bring_front'), () => { import('./panels.js').then((m) => m.reorder(1)); }, 'sm'),
     iconBtn('sendBack', t('send_back'), () => { import('./panels.js').then((m) => m.reorder(-1)); }, 'sm'),
     iconBtn('trash', `${t('delete')} (Del)`, () => deleteSelected(), 'sm danger'));
@@ -1390,6 +1394,14 @@ const frac = (v, total) => (v === undefined || v === null ? undefined : v <= 1.0
 
 async function execTool(name, a = {}) {
   const d = app.doc;
+  // Alvo das edições: a camada ativa (pixels, ajustes e filtro dela) ou a foto.
+  const T = d ? editTarget() : null;
+  const L = T?.isLayer ? T.layer : null;
+  // Frações (0..1) ou pixels do alvo -> ponto na foto; tamanhos pela caixa do alvo.
+  const FW = L ? L.w : d?.width, FH = L ? L.h : d?.height;
+  const at = (fx, fy) => (L ? toDoc(frac(fx, T.width), frac(fy, T.height)) : [frac(fx, d.width), frac(fy, d.height)]);
+  const fw = (v) => (v === undefined || v === null ? undefined : v <= 1.0001 ? v * FW : L ? v * (L.w / T.width) : v);
+  const fh = (v) => (v === undefined || v === null ? undefined : v <= 1.0001 ? v * FH : L ? v * (L.h / T.height) : v);
   const needDoc = !['get_state', 'set_theme', 'set_language', 'navigate', 'open_panel', 'list_filters', 'create_collage', 'set_editor_mode'].includes(name);
   if (needDoc && !d) throw new Error(t('open_first'));
   // Qualquer modo aberto (corte, máscara, remover cor, céu…) fecha antes: o
@@ -1398,27 +1410,29 @@ async function execTool(name, a = {}) {
   const done = (extra = {}) => { renderTopbar(); renderPanel(); requestRender(); return { ok: true, ...extra }; };
   switch (name) {
     case 'get_state':
-      return { image: d ? { name: d.meta.name, width: d.width, height: d.height, adjustments: d.adjust, filter: d.filter, objects: d.objects.map((o) => ({ type: o.type, text: o.text })), can_undo: d.history.length } : null, mode: app.mode, panel: app.panel, library: app.images.length, index: app.index, theme: app.settings.theme, mode_theme: app.settings.mode, language: lang(), detections: app.detections.map((x) => ({ id: x.id, label: x.label })) };
+      return { image: d ? { name: d.meta.name, width: d.width, height: d.height, adjustments: T.adjust, filter: T.filter, objects: d.objects.map((o) => ({ type: o.type, text: o.text, ...(isImageLayer(o) ? { layer: layerName(o), active: o === L } : {}) })), can_undo: d.history.length } : null,
+        editing: !d ? null : L ? { target: 'layer', layer: layerName(L), width: T.width, height: T.height, note: 'Every edit, coordinate and the attached image refer ONLY to this selected layer.' } : { target: 'photo', note: 'Edits apply to the photo (background); layers on top are not included in the attached image.' }, mode: app.mode, panel: app.panel, library: app.images.length, index: app.index, theme: app.settings.theme, mode_theme: app.settings.mode, language: lang(), detections: app.detections.map((x) => ({ id: x.id, label: x.label })) };
     case 'set_adjustments': {
-      d.checkpoint('ai-adjust');
-      for (const [k, v] of Object.entries(a)) if (k in ADJUST_DEFAULTS && typeof v === 'number') d.adjust[k] = Math.max(-180, Math.min(180, v));
-      d.touch(); return done({ adjustments: d.adjust });
+      T.checkpoint('ai-adjust');
+      for (const [k, v] of Object.entries(a)) if (k in ADJUST_DEFAULTS && typeof v === 'number') T.adjust[k] = Math.max(-180, Math.min(180, v));
+      T.touch(); return done({ adjustments: T.adjust });
     }
-    case 'auto_enhance': d.checkpoint('auto'); d.adjust = { ...d.adjust, ...autoEnhance(canvasData(scaledCanvas(d.base, 800))) }; d.touch(); return done({ adjustments: d.adjust });
+    case 'auto_enhance': T.checkpoint('auto'); T.adjust = { ...T.adjust, ...autoEnhance(canvasData(scaledCanvas(T.base, 800))) }; T.touch(); return done({ adjustments: T.adjust });
     case 'apply_filter': {
       if (!FILTERS.find((f) => f.id === a.id)) throw new Error(`filter ${a.id}`);
-      d.checkpoint('filter'); d.filter = a.id; d.filterStrength = a.strength ?? 100; d.touch(); return done();
+      T.checkpoint('filter'); T.filter = a.id; T.filterStrength = a.strength ?? 100; T.touch(); return done();
     }
-    case 'rotate': rotate90(d, a.direction === 'ccw' ? -1 : 1); fit(); return done({ width: d.width, height: d.height });
-    case 'flip': flip(d, a.axis !== 'vertical'); return done();
+    case 'rotate': rotate90(T, a.direction === 'ccw' ? -1 : 1); if (!L) fit(); return done({ width: T.width, height: T.height });
+    case 'flip': flip(T, a.axis !== 'vertical'); return done();
     case 'straighten': case 'auto_straighten': {
-      const ang = name === 'auto_straighten' ? detectTilt(d.base) : Math.max(-45, Math.min(45, +a.angle || 0));
+      const ang = name === 'auto_straighten' ? detectTilt(T.base) : Math.max(-45, Math.min(45, +a.angle || 0));
       if (Math.abs(ang) < 0.05) return { ok: true, angle: 0, note: 'already straight' };
-      const r = inscribedRect(d.width, d.height, ang);
-      cropRotate(d, { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, ang);
-      fit(); return done({ angle: ang });
+      const r = inscribedRect(T.width, T.height, ang);
+      cropRotate(T, { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, ang);
+      if (!L) fit(); return done({ angle: ang });
     }
     case 'crop': {
+      const d = T;
       let r;
       if (a.aspect) {
         const [aw, ah] = String(a.aspect).split(/[:x/]/).map(Number);
@@ -1429,14 +1443,15 @@ async function execTool(name, a = {}) {
         r = { x: Math.max(0, Math.min(d.width - w, cx - w / 2)), y: Math.max(0, Math.min(d.height - hh, cy - hh / 2)), w, h: hh };
       } else r = { x: frac(a.x ?? 0, d.width), y: frac(a.y ?? 0, d.height), w: frac(a.w ?? 1, d.width), h: frac(a.h ?? 1, d.height) };
       r = { x: Math.round(Math.max(0, r.x)), y: Math.round(Math.max(0, r.y)), w: Math.round(Math.min(d.width, r.w)), h: Math.round(Math.min(d.height, r.h)) };
-      cropRotate(d, r, 0); fit(); return done({ width: d.width, height: d.height });
+      cropRotate(d, r, 0); if (!L) fit(); return done({ width: d.width, height: d.height });
     }
     case 'resize': {
+      const d = T;
       let w = a.width, hh = a.height;
       if (!w && !hh) throw new Error('width or height');
       if (!w) w = Math.round((hh * d.width) / d.height);
       if (!hh) hh = Math.round((w * d.height) / d.width);
-      resizeDoc(d, Math.round(w), Math.round(hh)); fit(); return done({ width: d.width, height: d.height });
+      resizeDoc(d, Math.round(w), Math.round(hh)); if (!L) fit(); return done({ width: d.width, height: d.height });
     }
     case 'detect_objects': { if (app.mode !== 'edit') setMode('edit'); const r = await ops.detectObjects(a.query || ''); return { ok: true, objects: r }; }
     case 'remove_objects': {
@@ -1462,19 +1477,19 @@ async function execTool(name, a = {}) {
     }
     case 'set_vignette': {
       const pr = VIG_PRESETS.find((p) => p[0] === a.preset);
-      const base = pr ? { ...VIG_DEFAULTS, ...pr[2] } : { ...VIG_DEFAULTS, ...(d.adjust.vig || {}) };
+      const base = pr ? { ...VIG_DEFAULTS, ...pr[2] } : { ...VIG_DEFAULTS, ...(T.adjust.vig || {}) };
       for (const k of ['style', 'shape', 'mid', 'feather', 'round', 'color', 'invert', 'cx', 'cy']) if (a[k] !== undefined) base[k] = a[k];
-      d.checkpoint('vignette');
-      d.adjust = { ...d.adjust, vignette: Math.max(-100, Math.min(100, a.amount ?? (pr ? pr[1] : d.adjust.vignette || 35))), vig: base };
-      d.touch(); emit('doc-changed');
+      T.checkpoint('vignette');
+      T.adjust = { ...T.adjust, vignette: Math.max(-100, Math.min(100, a.amount ?? (pr ? pr[1] : T.adjust.vignette || 35))), vig: base };
+      T.touch(); emit('doc-changed');
       return done();
     }
     case 'describe_image': return describeImage();
     case 'remove_signature_background': {
-      d.checkpoint('signature');
-      app.signatureSource = d.base;
-      d.base = ops.signature({ threshold: 50, smooth: 35, boost: 30, ink: a.ink || 'original' });
-      d.baseVersion++; d.touch();
+      T.checkpoint('signature');
+      app.signatureSource = T.base;
+      T.base = ops.signature({ threshold: 50, smooth: 35, boost: 30, ink: a.ink || 'original' });
+      T.baseVersion++; T.touch();
       app.refineSource = app.signatureSource;
       ops.trimToContent();
       return done();
@@ -1483,32 +1498,34 @@ async function execTool(name, a = {}) {
     case 'generative_edit': await ops.cloudEditWhole(a.prompt); return done();
     case 'add_text': {
       d.checkpoint('ai-text');
-      const size = Math.max(10, (a.size && a.size < 1 ? a.size * d.height : a.size) || d.height * 0.06);
+      const size = Math.max(10, (a.size && a.size < 1 ? a.size * FH : a.size) || FH * 0.06);
       const o = { id: newId(), type: 'text', text: String(a.text), x: 0, y: 0, w: 10, h: 10, font: a.font || 'sans', size, bold: a.bold ?? true, color: a.color || '#ffffff', bg: a.background || '', shadow: !a.background, opacity: 1, rot: 0, align: 'center' };
       // (x, y) é o centro do texto; mantém o bloco inteiro dentro da imagem.
       const m = measureText(ctx2d(makeCanvas(1, 1)), o);
       o.w = m.w; o.h = m.h;
-      o.x = Math.max(0, Math.min(d.width - m.w, frac(a.x ?? 0.5, d.width) - m.w / 2));
-      o.y = Math.max(0, Math.min(d.height - m.h, frac(a.y ?? 0.1, d.height) - m.h / 2));
+      const [cx, cy] = at(a.x ?? 0.5, a.y ?? 0.1);
+      o.x = Math.max(0, Math.min(d.width - m.w, cx - m.w / 2));
+      o.y = Math.max(0, Math.min(d.height - m.h, cy - m.h / 2));
       d.objects.push(o); d.touch(); return done({ id: o.id });
     }
     case 'add_shape': {
       d.checkpoint('ai-shape');
-      const W = d.width, H = d.height, sw = Math.max(2, (a.width || 6) * Math.max(W, H) / 1500);
+      const sw = Math.max(2, (a.width || 6) * Math.max(FW, FH) / 1500);
       const base = { id: newId(), color: a.color || '#ff3b30', width: sw, opacity: 1, shadow: true };
+      const [x1, y1] = at(a.x, a.y);
       let o;
-      if (a.type === 'arrow' || a.type === 'line') o = { ...base, type: a.type, x1: frac(a.x, W), y1: frac(a.y, H), x2: frac(a.x2 ?? a.x + 0.1, W), y2: frac(a.y2 ?? a.y + 0.1, H), head: 'solid' };
-      else if (a.type === 'counter') o = { ...base, type: 'counter', x: frac(a.x, W), y: frac(a.y, H), r: sw * 3, n: app.draw.counter++ };
-      else o = { ...base, type: a.type, x: frac(a.x, W), y: frac(a.y, H), w: frac(a.w ?? 0.2, W), h: frac(a.h ?? 0.2, H), strength: Math.max(W, H) / 80, round: a.type === 'spotlight', dim: 0.6 };
+      if (a.type === 'arrow' || a.type === 'line') { const [x2, y2] = at(a.x2 ?? a.x + 0.1, a.y2 ?? a.y + 0.1); o = { ...base, type: a.type, x1, y1, x2, y2, head: 'solid' }; }
+      else if (a.type === 'counter') o = { ...base, type: 'counter', x: x1, y: y1, r: sw * 3, n: app.draw.counter++ };
+      else o = { ...base, type: a.type, x: x1, y: y1, w: fw(a.w ?? 0.2), h: fh(a.h ?? 0.2), strength: Math.max(FW, FH) / 80, round: a.type === 'spotlight', dim: 0.6 };
       d.objects.push(o); d.touch(); return done({ id: o.id });
     }
     case 'add_sticker': {
-      const at = [frac(a.x ?? 0.5, d.width), frac(a.y ?? 0.5, d.height)];
+      const pos = at(a.x ?? 0.5, a.y ?? 0.5);
       let o;
-      if (a.emoji) o = addSticker(emojiURL(a.emoji, 320), 1, at, a.emoji);
-      else if (a.badge) { const s = badgeSVG('pill', a.badge, ['#ff3b5c', '#ffffff']); o = addSticker(svgURL(s), 380 / 110, at, a.badge); }
+      if (a.emoji) o = addSticker(emojiURL(a.emoji, 320), 1, pos, a.emoji);
+      else if (a.badge) { const s = badgeSVG('pill', a.badge, ['#ff3b5c', '#ffffff']); o = addSticker(svgURL(s), 380 / 110, pos, a.badge); }
       else throw new Error('emoji or badge');
-      if (a.size && o) { const w = frac(a.size, d.width); const k = w / o.w; o.x += (o.w - w) / 2; o.y += (o.h - o.h * k) / 2; o.w = w; o.h *= k; }
+      if (a.size && o) { const w = fw(a.size); const k = w / o.w; o.x += (o.w - w) / 2; o.y += (o.h - o.h * k) / 2; o.w = w; o.h *= k; }
       return done();
     }
     case 'list_filters': {
@@ -1518,6 +1535,7 @@ async function execTool(name, a = {}) {
     }
     case 'set_editor_mode': setEditorMode(a.mode === 'develop' ? 'develop' : 'simple'); return { ok: true, mode: app.settings.editorMode };
     case 'develop': {
+      const d = T;
       d.checkpoint('ai-develop');
       const D = (d.adjust.dev ||= devDefaults());
       const num = (v, lo, hi) => Math.max(lo, Math.min(hi, +v || 0));
@@ -1543,6 +1561,7 @@ async function execTool(name, a = {}) {
       d.touch(); return done({ develop: { texture: D.texture, dehaze: D.dehaze, bw: D.bw.on } });
     }
     case 'apply_develop_preset': {
+      const d = T;
       const pr = DEV_PRESETS.find((x) => x.id === a.id);
       if (!pr) throw new Error(`preset ${a.id}`);
       d.checkpoint(`preset-${pr.id}`);
@@ -1555,6 +1574,8 @@ async function execTool(name, a = {}) {
       d.adjust = out; d.touch(); return done({ preset: pr.id });
     }
     case 'add_local_adjustment': {
+      // Máscaras locais valem só para a foto (o painel avisa o mesmo).
+      if (L) throw new Error('Local adjustment masks work only on the photo (Background). For this selected layer use set_adjustments or develop, or ask the user to choose Background.');
       d.checkpoint('ai-mask');
       const D = (d.adjust.dev ||= devDefaults());
       const f = (v, def) => Math.max(0, Math.min(1, v ?? def));
@@ -1577,13 +1598,14 @@ async function execTool(name, a = {}) {
       return { ok: true, pages: app.project?.pages.length || 0 };
     }
     case 'add_balloon': {
-      const W = d.width, H = d.height;
-      const w = a.width ? frac(a.width, W) : undefined;
-      const o = addBalloon(a.kind || 'speech', { text: String(a.text), x: a.x !== undefined ? frac(a.x, W) : undefined, y: a.y !== undefined ? frac(a.y, H) : undefined, w, tail: a.tail_x !== undefined ? { x: frac(a.tail_x, W), y: frac(a.tail_y ?? 0.9, H) } : undefined });
+      const w = a.width ? fw(a.width) : undefined;
+      const c = a.x !== undefined ? at(a.x, a.y ?? 0.5) : null;
+      const tl = a.tail_x !== undefined ? at(a.tail_x, a.tail_y ?? 0.9) : null;
+      const o = addBalloon(a.kind || 'speech', { text: String(a.text), x: c ? c[0] : undefined, y: c ? c[1] : undefined, w, tail: tl ? { x: tl[0], y: tl[1] } : undefined });
       return done({ id: o.id });
     }
     case 'add_styled_text': {
-      const o = addStyledText(a.style, String(a.text), a.x !== undefined ? [frac(a.x, d.width), frac(a.y ?? 0.5, d.height)] : undefined);
+      const o = addStyledText(a.style, String(a.text), a.x !== undefined ? at(a.x, a.y ?? 0.5) : undefined);
       return done({ id: o.id });
     }
     case 'clear_objects': d.checkpoint('clear'); d.objects = []; d.touch(); return done();
@@ -1635,6 +1657,7 @@ function bindGlobal() {
   on('tool', () => renderStatusLight());
   on('panel', () => { renderStatusLight(); renderFloatbar(); });
   on('theme', () => { applyTheme(); renderTopbar(); renderSidebar(); renderEmpty(); });
+  on('keymap', () => { renderTopbar(); renderSidebar(); renderPanel(); renderFloatbar(); });
   on('lang', () => { setLang(resolveLang(app.settings.lang, app.info)); buildShell(); initPanels(); emit('lang-applied'); if (app.mode === 'gallery') renderGallery(); });
   on('layout', () => setMode(app.mode));
   on('ai-changed', () => renderStatus());
@@ -1740,20 +1763,20 @@ function stageMenu(e) {
   if (cm) items.push(...cm, '-');
   if (sel) items.push(
     { head: t('ctx_object') },
-    { label: t('duplicate'), icon: 'copy', kbd: 'Ctrl+D', action: () => duplicateSelected() },
+    { label: t('duplicate'), icon: 'copy', kbd: KM.kbd('duplicate'), action: () => duplicateSelected() },
     { label: t('bring_front'), icon: 'bringFront', action: () => reorder(1) },
     { label: t('send_back'), icon: 'sendBack', action: () => reorder(-1) },
     { label: t('delete'), icon: 'trash', kbd: 'Del', danger: true, action: () => deleteSelected() },
     '-');
   if (app.mode === 'edit' && app.mask) items.push(
     { head: t('selection') },
-    { label: t('rm_object'), icon: 'objectRemove', action: () => { const m = app.mask.data; app.mask = null; app.maskActive = false; openPanel('remove'); ops.fillMask(m).then(() => { toast(t('object_removed'), 'ok'); renderPanel(); requestRender(); }).catch((err) => reportError(err)); } },
+    { label: t('rm_object'), icon: 'objectRemove', action: () => { const m = maskToTarget(app.mask.data); app.mask = null; app.maskActive = false; openPanel('remove'); ops.fillMask(m).then(() => { toast(t('object_removed'), 'ok'); renderPanel(); requestRender(); }).catch((err) => reportError(err)); } },
     { label: t('ctx_clear_selection'), icon: 'x', action: () => { app.mask = null; renderPanel(); requestRender(); } },
     '-');
   items.push(
     { head: t('ctx_image') },
-    { label: t('copy_image'), icon: 'copy', kbd: 'Ctrl+C', action: () => copyImage() },
-    { label: t('paste'), icon: 'paste', kbd: 'Ctrl+V', action: () => pasteImage() },
+    { label: t('copy_image'), icon: 'copy', kbd: KM.kbd('copy'), action: () => copyImage() },
+    { label: t('paste'), icon: 'paste', kbd: KM.comboLabel('Mod+V'), action: () => pasteImage() },
     { label: t('wa_share'), icon: 'whatsapp', sub: [
       { label: t('wa_send_photo'), icon: 'image', action: () => shareCurrent() },
       { label: t('wa_make_sticker'), icon: 'sticker', action: () => stickerFromCurrent() },
@@ -1775,15 +1798,15 @@ function stageMenu(e) {
       { label: t('tab_filters'), icon: 'aperture', action: go('filters') },
       { label: t('editor_develop'), icon: 'aperture', action: () => { setMode('edit'); setEditorMode('develop'); } },
       '-',
-      app.mode === 'edit' ? { label: t('copy_settings'), icon: 'copy', kbd: 'Ctrl+Shift+C', action: () => copySettings() } : null,
-      app.mode === 'edit' ? { label: t('paste_settings'), icon: 'paste', kbd: 'Ctrl+Shift+V', action: () => pasteSettings() } : null,
+      app.mode === 'edit' ? { label: t('copy_settings'), icon: 'copy', kbd: KM.kbd('copy_settings'), action: () => copySettings() } : null,
+      app.mode === 'edit' ? { label: t('paste_settings'), icon: 'paste', kbd: KM.kbd('paste_settings'), action: () => pasteSettings() } : null,
     ] } : null,
     !d.collage ? { label: t('ctx_ai'), icon: 'wandSparkle', sub: [
       { label: t('rm_bg'), icon: 'bgRemove', action: () => { setMode('edit'); openPanel('remove'); ops.removeBackground({}).then(() => toast(t('bg_removed'), 'ok')).catch((err) => reportError(err)); } },
       { label: t('rm_object'), icon: 'objectRemove', action: go('remove') },
     ] } : null,
     { label: t('ctx_insert'), icon: 'plus', sub: [
-      { label: t('tool_text'), icon: 'type', kbd: 'T', action: () => { setMode('edit'); openPanel('draw'); setTool('text'); } },
+      { label: t('tool_text'), icon: 'type', kbd: KM.kbd('tool_text'), action: () => { setMode('edit'); openPanel('draw'); setTool('text'); } },
       { label: t('tab_draw'), icon: 'pen', action: go('draw') },
       { label: t('tab_stickers'), icon: 'sticker', action: go('stickers') },
       { label: t('tab_comic'), icon: 'balloon', action: go('comic') },
@@ -1791,21 +1814,20 @@ function stageMenu(e) {
     ] },
     '-',
     { head: t('ctx_view') },
-    { label: t('fit'), icon: 'fit', kbd: 'Ctrl+0', action: () => fit() },
-    { label: '100%', icon: 'zoomIn', kbd: 'Ctrl+1', action: () => zoom100() },
+    { label: t('fit'), icon: 'fit', kbd: KM.kbd('fit'), action: () => fit() },
+    { label: '100%', icon: 'zoomIn', kbd: KM.kbd('zoom100'), action: () => zoom100() },
     { label: t('zoom_custom'), icon: 'search', action: () => { const el = $('.zoom-val'); if (el) zoomPopover(el); } },
     '-',
     { head: t('ctx_output') },
-    { label: t('save'), icon: 'save', kbd: 'Ctrl+S', action: () => quickSave() },
-    { label: t('save_as'), icon: 'download', kbd: 'Ctrl+Shift+S', sub: ['png', 'jpg', 'webp', 'avif', 'pdf'].map((f) => ({ label: t(`fmt_${f}_short`), action: () => exportDialog(f) })).concat(['-', { label: t('export_options'), icon: 'settings', action: () => exportDialog() }]) },
-    { label: t('print'), icon: 'printer', kbd: 'Ctrl+P', action: () => printCurrent() },
+    { label: t('save'), icon: 'save', kbd: KM.kbd('save'), action: () => quickSave() },
+    { label: t('save_as'), icon: 'download', kbd: KM.kbd('save_as'), sub: ['png', 'jpg', 'webp', 'avif', 'pdf'].map((f) => ({ label: t(`fmt_${f}_short`), action: () => exportDialog(f) })).concat(['-', { label: t('export_options'), icon: 'settings', action: () => exportDialog() }]) },
+    { label: t('print'), icon: 'printer', kbd: KM.kbd('print'), action: () => printCurrent() },
     d.meta.path ? { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(d.meta.path) } : null);
   contextMenu(e.clientX, e.clientY, items);
 }
 
 const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable) && a.type !== 'range' && a.type !== 'checkbox'; };
 
-const TOOL_KEYS = { v: 'select', h: 'pan', p: 'pen', m: 'highlighter', l: 'line', a: 'arrow', r: 'rect', e: 'ellipse', t: 'text', n: 'counter', b: 'blur', x: 'pixelate', s: 'spotlight', i: 'pick' };
 
 async function quit() {
   if (isBusy()) { cancelBusy(); ops.cancelAI(); }
@@ -1817,6 +1839,77 @@ async function quit() {
 // Erros: cancelar não é falha.
 function reportError(err, context = '') { showError(err, context); }
 
+// Ações dos atalhos (a lista e as combinações ficam em keymap.js; o usuário pode trocar).
+// Devolver false passa a vez para o próximo uso da mesma tecla.
+const KEY_ACTIONS = {
+  open: () => openDialog(),
+  open_folder: () => openFolderDialog(),
+  save: () => quickSave(),
+  save_as: () => exportDialog(),
+  print: () => (app.mode === 'gallery' ? printGallery() : printCurrent()),
+  copy: () => copyImage(),
+  undo: () => undo(),
+  redo: () => redo(),
+  assistant: () => toggleAssistant(),
+  help: () => openShortcuts(),
+  quit: () => quit(),
+  gallery: () => setMode('gallery'),
+  view: () => { if (!app.images.length) return false; openIndex(Math.max(0, app.index), 'viewer'); },
+  edit: () => setMode('edit'),
+  prev: () => { if (app.mode === 'edit' && app.selected) return false; navigate(-1); },
+  next: () => { if (app.mode === 'edit' && app.selected) return false; navigate(1); },
+  fullscreen: (e, combo) => {
+    // Letra sozinha no editor fica para as ferramentas.
+    if (app.mode === 'edit' && /^[A-Z]$/.test(combo)) return false;
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.();
+  },
+  fit: () => fit(),
+  zoom100: () => zoom100(),
+  zoom_in: () => zoomBy(1.25),
+  zoom_out: () => zoomBy(0.8),
+  compare: (e) => {
+    if (app.hooks.devAction?.('compare')) return;
+    if (e.repeat || app.compare) return;
+    app.compare = true; requestRender();
+    const code = e.code, key = e.key;
+    window.addEventListener('keyup', function up(ev) { if (ev.code === code || ev.key === key) { app.compare = false; requestRender(); window.removeEventListener('keyup', up); } });
+  },
+  slideshow: () => toggleSlideshow(),
+  info: () => toggleInfo(),
+  rotate: () => { rotate90(app.doc, 1); fit(); emit('doc-changed'); },
+  trash: () => trashItem(app.index),
+  crop: () => openPanel('crop'),
+  duplicate: () => duplicateSelected(),
+  ba_side: () => app.hooks.devAction?.('ba_side') || false,
+  ba_split: () => app.hooks.devAction?.('ba_split') || false,
+  clip_view: () => app.hooks.devAction?.('clip_view') || false,
+  wb_picker: () => app.hooks.devAction?.('wb_picker') || false,
+  mask_overlay: () => app.hooks.devAction?.('mask_overlay') || false,
+  copy_settings: () => copySettings(),
+  paste_settings: () => pasteSettings(),
+  select_all: () => setSelection(app.images.map((x) => x.path)),
+  flag_pick: () => setFlag(markTargets(), 'pick'),
+  flag_reject: () => setFlag(markTargets(), 'reject'),
+  flag_none: () => setFlag(markTargets(), null),
+};
+
+function runKeyAction(e, combo, typing) {
+  for (const a of KM.matches(combo, app.mode, typing)) {
+    let r;
+    if (a.tool) {
+      if (app.crop || app.maskActive) continue;
+      if (app.panel !== 'draw') openPanel('draw');
+      setTool(a.tool);
+    } else {
+      r = KEY_ACTIONS[a.id]?.(e, combo);
+      if (r === false) continue;
+    }
+    e.preventDefault();
+    return true;
+  }
+  return false;
+}
+
 function onKey(e) {
   // Processando: Esc cancela, Ctrl+Q cancela e sai; o resto espera.
   if (isBusy() && !modalOpen()) {
@@ -1827,36 +1920,12 @@ function onKey(e) {
   if (modalOpen()) return;
   const k = e.key;
   const ctrl = e.ctrlKey || e.metaKey;
-  // Atalhos com Ctrl valem sempre, exceto copiar/colar dentro de campos.
-  if (ctrl) {
-    const typing = isTyping();
-    const lk = k.toLowerCase();
-    if (lk === 'o' && !e.shiftKey) { e.preventDefault(); openDialog(); }
-    else if (lk === 'o' && e.shiftKey) { e.preventDefault(); openFolderDialog(); }
-    else if (lk === 's' && e.shiftKey) { e.preventDefault(); exportDialog(); }
-    else if (lk === 's') { e.preventDefault(); quickSave(); }
-    else if (lk === 'p') { e.preventDefault(); if (app.mode === 'gallery') printGallery(); else printCurrent(); }
-    else if (lk === 'a' && app.mode === 'gallery' && !typing) { e.preventDefault(); setSelection(app.images.map((x) => x.path)); }
-    else if (lk === 'j') { e.preventDefault(); toggleAssistant(); }
-    else if (lk === 'q') { e.preventDefault(); quit(); }
-    else if (typing) return;
-    else if (lk === 'z' && e.shiftKey) { e.preventDefault(); redo(); }
-    else if (lk === 'z') { e.preventDefault(); undo(); }
-    else if (lk === 'y') { e.preventDefault(); redo(); }
-    else if (lk === 'c' && e.shiftKey && app.mode === 'edit') { e.preventDefault(); copySettings(); }
-    else if (lk === 'v' && e.shiftKey && app.mode === 'edit') { e.preventDefault(); pasteSettings(); }
-    else if (lk === 'c') { e.preventDefault(); copyImage(); }
-    else if (lk === 'd') { e.preventDefault(); duplicateSelected(); }
-    else if (lk === '0') { e.preventDefault(); fit(); }
-    else if (lk === '1') { e.preventDefault(); zoom100(); }
-    else if (k === '=' || k === '+') { e.preventDefault(); zoomBy(1.25); }
-    else if (k === '-') { e.preventDefault(); zoomBy(0.8); }
-    return;
-  }
-  if (isTyping()) return;
-  if (k === 'F1' || k === '?') { e.preventDefault(); openShortcuts(); return; }
+  const typing = isTyping();
+  const combo = KM.comboFromEvent(e);
+  // Com o cursor num campo, só os atalhos com Ctrl/Cmd marcados para isso.
+  if (typing) { runKeyAction(e, combo, true); return; }
   // [ e ]: tamanho do pincel (Shift: dureza), em qualquer pincel ou na caneta.
-  if (app.mode === 'edit' && (k === '[' || k === ']' || e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+  if (!ctrl && app.mode === 'edit' && (k === '[' || k === ']' || e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     const target = pixelBrushActive() ? 'pixel' : app.panel === 'draw' && app.tool === 'pen' ? 'pen' : null;
     if (target && brushKey(e, target)) {
       e.preventDefault();
@@ -1866,8 +1935,8 @@ function onKey(e) {
       return;
     }
   }
-  if (k === 'F11' || (k.toLowerCase() === 'f' && app.mode !== 'edit')) { e.preventDefault(); if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); return; }
-  if (k === 'Escape') {
+  if (k === 'Escape' && !ctrl) {
+    if (app.hooks.devKey?.(e)) return;
     if (slideTimer) return toggleSlideshow(false);
     if (app.mode === 'gallery' && app.gsel.size) return setSelection([]);
     if (app.detections.some((x) => x.on)) { for (const x of app.detections) x.on = false; requestRender(); renderFloatbar(); return; }
@@ -1883,18 +1952,15 @@ function onKey(e) {
     if (app.mode === 'viewer') return setMode('gallery');
     return;
   }
-  if (k.toLowerCase() === 'g') return setMode('gallery');
+  // Atalhos personalizáveis.
+  if (runKeyAction(e, combo, false)) return;
+  if (ctrl) return;
   if (app.mode === 'gallery') {
-    if (k === 'Enter' && app.images.length) openIndex(Math.max(0, app.index), 'viewer');
     if (e.altKey) return;
-    // Marcações pelo teclado, como num organizador de fotos: 0–5 estrelas,
-    // P escolhe, X rejeita, U tira a bandeira, 6–9 rótulos de cor.
+    // Marcações pelo teclado, como num organizador de fotos: 0–5 estrelas e 6–9 rótulos de cor.
     if (/^[0-5]$/.test(k)) { e.preventDefault(); return setRating(markTargets(), +k); }
     const lab = Lib.LABELS.find((l) => l.key && l.key === k);
     if (lab) { e.preventDefault(); const tg = markTargets(); return setLabel(tg, tg.length === 1 && Lib.meta(tg[0]).label === lab.id ? null : lab.id); }
-    if (k.toLowerCase() === 'p') { e.preventDefault(); return setFlag(markTargets(), 'pick'); }
-    if (k.toLowerCase() === 'x') { e.preventDefault(); return setFlag(markTargets(), 'reject'); }
-    if (k.toLowerCase() === 'u') { e.preventDefault(); return setFlag(markTargets(), null); }
     return;
   }
   // Objetos detectados pela IA: clique marca, Delete remove.
@@ -1903,22 +1969,7 @@ function onKey(e) {
     removeMarkedDetections();
     return;
   }
-  if (k === 'ArrowRight' && (app.mode === 'viewer' || !app.selected)) { e.preventDefault(); return navigate(1); }
-  if (k === 'ArrowLeft' && (app.mode === 'viewer' || !app.selected)) { e.preventDefault(); return navigate(-1); }
-  if (k === '0') return fit();
-  if (k === '1') return zoom100();
-  if (k === '+' || k === '=') return zoomBy(1.25);
-  if (k === '-') return zoomBy(0.8);
-  if (app.hooks.devKey?.(e)) { e.preventDefault(); return; }
-  if (k === '\\') { app.compare = true; requestRender(); window.addEventListener('keyup', function up(ev) { if (ev.key === '\\') { app.compare = false; requestRender(); window.removeEventListener('keyup', up); } }); return; }
-  if (app.mode === 'viewer') {
-    if (k === 'Enter' || k.toLowerCase() === 'e') return setMode('edit');
-    if (k === ' ') { e.preventDefault(); return toggleSlideshow(); }
-    if (k.toLowerCase() === 'i') return toggleInfo();
-    if (k.toLowerCase() === 'r') { rotate90(app.doc, 1); fit(); emit('doc-changed'); return; }
-    if (k === 'Delete') return trashItem(app.index);
-    return;
-  }
+  if (app.mode !== 'edit') return;
   // Modo de edição.
   if (k === 'Delete' || k === 'Backspace') { if (deleteSelected()) e.preventDefault(); return; }
   if (k === 'Enter' && app.crop) { applyCrop(); return; }
@@ -1927,11 +1978,7 @@ function onKey(e) {
     const o = app.doc.objects.find((x) => x.id === app.selected);
     const step = (e.shiftKey ? 10 : 1) / view.zoom;
     import('./objects.js').then((m) => { m.translate(o, k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0); app.doc.touch(); requestRender(); });
-    return;
   }
-  if (k.toLowerCase() === 'c' && !e.shiftKey) { openPanel('crop'); return; }
-  const tool = TOOL_KEYS[k.toLowerCase()];
-  if (tool && !app.crop && !app.maskActive) { if (app.panel !== 'draw') openPanel('draw'); setTool(tool); }
 }
 
 function toggleInfo() {

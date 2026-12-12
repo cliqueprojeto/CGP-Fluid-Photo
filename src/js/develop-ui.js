@@ -11,11 +11,14 @@ import { devDefaults, BANDS, BAND_COLORS, LOCAL_KEYS, DEV_PRESETS, presetAdjust,
 import * as ops from './ops.js';
 import { vignetteSection } from './vignette-ui.js';
 import { lensSection } from './lens-ui.js';
+import { target as editTarget, editingLayer } from './target.js';
 import { isCancel, contextMenu } from './ui.js';
+import { kbd, withKbd } from './keymap.js';
 
 const RANGES = { exposure: [-100, 100], contrast: [-100, 100], highlights: [-100, 100], shadows: [-100, 100], whites: [-100, 100], blacks: [-100, 100], temperature: [-100, 100], tint: [-100, 100], vibrance: [-100, 100], saturation: [-100, 100], clarity: [-100, 100], sharpness: [0, 150], vignette: [-100, 100], grain: [0, 100] };
 const fmt = (min) => (v) => (v > 0 && min < 0 ? `+${Math.round(v)}` : `${Math.round(v)}`);
-const doc = () => app.doc;
+// O alvo: a camada ativa (com os próprios controles) ou a foto.
+const doc = () => app.doc && editTarget();
 const dev = () => (doc().adjust.dev ||= devDefaults());
 
 // Um gesto (arrastar um controle) = uma entrada no desfazer.
@@ -436,11 +439,11 @@ export function developPanel(el) {
   el.append(h('div', { class: 'dev-bar' },
     h('div', { class: 'seg sm' },
       h('button', { class: `seg-btn ${ba === 'before' ? 'on' : ''}`, title: `${t('ba_before')} (\\)`, onclick: () => setBeforeAfter('before') }, iconEl('eye', 14)),
-      h('button', { class: `seg-btn ${ba === 'split' ? 'on' : ''}`, title: `${t('ba_split')} (Shift+Y)`, onclick: () => setBeforeAfter('split') }, iconEl('splitView', 14)),
-      h('button', { class: `seg-btn ${ba === 'side' ? 'on' : ''}`, title: `${t('ba_side')} (Y)`, onclick: () => setBeforeAfter('side') }, iconEl('layout', 14))),
+      h('button', { class: `seg-btn ${ba === 'split' ? 'on' : ''}`, title: withKbd(t('ba_split'), 'ba_split'), onclick: () => setBeforeAfter('split') }, iconEl('splitView', 14)),
+      h('button', { class: `seg-btn ${ba === 'side' ? 'on' : ''}`, title: withKbd(t('ba_side'), 'ba_side'), onclick: () => setBeforeAfter('side') }, iconEl('layout', 14))),
     h('span', { class: 'grow' }),
-    iconBtn('copy', `${t('copy_settings')} (Ctrl+Shift+C)`, () => copySettings(), 'sm'),
-    iconBtn('paste', `${t('paste_settings')} (Ctrl+Shift+V)`, () => pasteSettings(), `sm ${app.devClipboard ? '' : 'disabled'}`),
+    iconBtn('copy', withKbd(t('copy_settings'), 'copy_settings'), () => copySettings(), 'sm'),
+    iconBtn('paste', withKbd(t('paste_settings'), 'paste_settings'), () => pasteSettings(), `sm ${app.devClipboard ? '' : 'disabled'}`),
     iconBtn('refresh', t('reset_all'), () => { d.checkpoint('reset-develop'); d.adjust = structuredClone(ADJUST_DEFAULTS); presetState = null; touched(); emit('doc-changed'); app.hooks.renderPanel?.(); }, 'sm')));
 
   // Histograma.
@@ -448,7 +451,7 @@ export function developPanel(el) {
   el.append(h('div', { class: 'histo-box' }, histoCanvas, h('div', { class: 'row' },
     h('small', { class: 'histo-info mono' }, ''),
     h('span', { class: 'grow' }),
-    h('button', { class: `chip xs ${app.clipView ? 'on' : ''}`, title: `${t('clip_view')} (J)`, onclick: () => { app.clipView = !app.clipView; requestRender(); app.hooks.renderPanel?.(); } }, t('clip_view')))));
+    h('button', { class: `chip xs ${app.clipView ? 'on' : ''}`, title: withKbd(t('clip_view'), 'clip_view'), onclick: () => { app.clipView = !app.clipView; requestRender(); app.hooks.renderPanel?.(); } }, t('clip_view')))));
   scheduleHisto();
 
   // Predefinições.
@@ -482,7 +485,7 @@ export function developPanel(el) {
   el.append(fold('color', t('grp_color'),
     h('div', { class: 'row gap' },
       h('span', { class: 'muted small' }, t('white_balance')), h('span', { class: 'grow' }), wbSel,
-      iconBtn('pipette', `${t('wb_picker')} (W)`, () => { app.wbPick = !app.wbPick; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); }, `sm ${app.wbPick ? 'on accent' : ''}`)),
+      iconBtn('pipette', withKbd(t('wb_picker'), 'wb_picker'), () => { app.wbPick = !app.wbPick; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); }, `sm ${app.wbPick ? 'on accent' : ''}`)),
     app.wbPick ? h('p', { class: 'hint small' }, t('wb_picker_hint')) : null,
     flat('temperature', t('adj_temperature'), { track: 'linear-gradient(90deg,#3a7bd5,#d8d8d8,#f2b33d)' }),
     flat('tint', t('adj_tint'), { track: 'linear-gradient(90deg,#34c759,#d8d8d8,#d03cc6)' }),
@@ -604,7 +607,7 @@ export function developPanel(el) {
   const ovRow = h('div', { class: 'mask-overlay' },
     h('span', { class: 'muted small' }, t('mask_overlay')),
     h('div', { class: 'ov-chips' }, OVERLAY_COLORS.map((c) => h('button', { class: `ov-chip ${ov.color === c ? 'on' : ''}`, style: { '--c': c }, title: c, onclick: () => { ov.color = c; app.devMaskOverlay = true; saveSettings(); requestRender(); app.hooks.renderPanel?.(); } }))),
-    toggle(t('mask_show'), !!app.devMaskOverlay, (v) => { app.devMaskOverlay = v; requestRender(); }, '(O)'),
+    toggle(t('mask_show'), !!app.devMaskOverlay, (v) => { app.devMaskOverlay = v; requestRender(); }, kbd('mask_overlay') ? `(${kbd('mask_overlay')})` : ''),
     toggle(t('mask_pins'), ov.pins !== false, (v) => { ov.pins = v; saveSettings(); requestRender(); }));
   const ovOpacity = sl(t('opacity'), () => ov.opacity ?? 50, (v) => { ov.opacity = v; app.devMaskOverlay = true; }, { min: 0, max: 100, reset: 50, key: 'ov-opacity' });
 
@@ -639,7 +642,9 @@ export function developPanel(el) {
     sl(t('amount'), () => cm.amount, (v) => { cm.amount = v; }, { min: 0, max: 200, reset: 100, key: 'mask-amount' }),
     order.map((k) => sl(t(k === 'dehaze' ? 'dehaze' : `adj_${k}`), () => cm.adj[k], (v) => { cm.adj[k] = v; }, { key: `m-${k}` }))) : null;
 
-  el.append(fold('masks', `${t('local_masks')}${masks.length ? ` (${masks.length})` : ''}`,
+  // Máscaras locais ficam na foto (as alças e contornos são da foto inteira).
+  if (editingLayer()) el.append(fold('masks', t('local_masks'), h('p', { class: 'hint small' }, iconEl('layers', 12), ' ', t('masks_photo_only'))));
+  else el.append(fold('masks', `${t('local_masks')}${masks.length ? ` (${masks.length})` : ''}`,
     h('h5', { class: 'fold-sub' }, t('mask_create')), grid,
     noAI ? h('p', { class: 'hint small' }, iconEl('cloud', 12), ' ', t('need_seg')) : null,
     pick, list,
@@ -682,7 +687,7 @@ function sampleColor(ix, iy) {
   for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; }
   return [r / n / 255, g / n / 255, b / n / 255];
 }
-const devActive = () => app.mode === 'edit' && app.panel === 'adjust' && app.settings.editorMode === 'develop';
+const devActive = () => app.mode === 'edit' && app.panel === 'adjust' && app.settings.editorMode === 'develop' && !editingLayer();
 
 export function devPointer(phase, ix, iy, e, sx, sy) {
   if (!devActive()) return false;
@@ -885,18 +890,22 @@ export function devScreenOverlay(ctx, pointer) {
   ctx.restore();
 }
 
-export function devKey(e) {
+// Atalhos da Revelação (as teclas ficam em keymap.js e podem ser trocadas).
+export function devAction(id) {
   if (app.mode !== 'edit' || app.settings.editorMode !== 'develop') return false;
-  const k = e.key;
-  if (k === '\\') { setBeforeAfter('before'); return true; }
-  if (k === 'y' || k === 'Y') { setBeforeAfter(e.shiftKey ? 'split' : 'side'); return true; }
-  if (k === 'j' || k === 'J') { app.clipView = !app.clipView; requestRender(); app.hooks.renderPanel?.(); return true; }
+  if (id === 'compare') { setBeforeAfter('before'); return true; }
+  if (id === 'ba_side' || id === 'ba_split') { setBeforeAfter(id === 'ba_split' ? 'split' : 'side'); return true; }
+  if (id === 'clip_view') { app.clipView = !app.clipView; requestRender(); app.hooks.renderPanel?.(); return true; }
   if (app.panel !== 'adjust') return false;
-  if (k === 'w' || k === 'W') { app.wbPick = !app.wbPick; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); return true; }
-  if ((k === 'o' || k === 'O') && curMask()) { app.devMaskOverlay = !app.devMaskOverlay; requestRender(); app.hooks.renderPanel?.(); return true; }
-  if (k === 'Escape' && app.devPick) { app.devPick = null; mdrag = null; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); requestRender(); return true; }
+  if (id === 'wb_picker') { if (editingLayer()) return false; app.wbPick = !app.wbPick; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); return true; }
+  if (id === 'mask_overlay' && curMask()) { app.devMaskOverlay = !app.devMaskOverlay; requestRender(); app.hooks.renderPanel?.(); return true; }
+  return false;
+}
+// Esc cancela a escolha de ponto de uma máscara.
+export function devKey(e) {
+  if (e.key === 'Escape' && app.devPick) { app.devPick = null; mdrag = null; app.hooks.updateCursor?.(); app.hooks.renderPanel?.(); requestRender(); return true; }
   return false;
 }
 
-Object.assign(app.hooks, { devPointer, devCursor, devImageOverlay, devScreenOverlay, devKey, devStroking });
+Object.assign(app.hooks, { devPointer, devCursor, devImageOverlay, devScreenOverlay, devKey, devAction, devStroking });
 void toImage;

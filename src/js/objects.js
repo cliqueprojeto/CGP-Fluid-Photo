@@ -1,6 +1,7 @@
 // Objetos sobre a imagem (desenhos, textos, figurinhas). Ficam em coordenadas da
 // imagem e continuam editáveis até a exportação.
 import { strokePen } from './brush.js';
+import { ADJUST_DEFAULTS, applyAdjustments, isIdentity } from './adjust.js';
 
 let nextId = 1;
 export const newId = () => `o${Date.now().toString(36)}${(nextId++).toString(36)}`;
@@ -40,6 +41,63 @@ export function stickerImage(src, onload) {
     imgCache.set(src, im);
   }
   return im;
+}
+
+// Camada de imagem: figurinha com imagem própria (não os selos de texto).
+export const isImageLayer = (o) => !!o && o.type === 'sticker' && !!o.src && !o.badge;
+
+// Pixels das camadas de imagem, um canvas por src. A edição de uma camada entra
+// aqui na hora (sem esperar o PNG novo ser decodificado), e os pincéis desenham
+// direto no canvas guardado, que a tela mostra enquanto o traço acontece.
+const rasters = new Map();
+export function primeRaster(src, canvas) {
+  rasters.delete(src);
+  rasters.set(src, canvas);
+  while (rasters.size > 24) rasters.delete(rasters.keys().next().value);
+}
+// Canvas com os pixels da camada; null enquanto a imagem não carregou.
+export function rasterOf(o) {
+  const hit = rasters.get(o.src);
+  if (hit) return hit;
+  const im = stickerImage(o.src);
+  if (!(im.complete && im.naturalWidth)) return null;
+  let w = im.naturalWidth, h = im.naturalHeight;
+  // Figurinha vetorial: vira pixels com folga para a tela (até 2048 px).
+  if (/^data:image\/svg|\.svg(\?|$)/i.test(o.src)) {
+    const side = Math.min(2048, Math.max(w, h, (o.w || 0) * 2, (o.h || 0) * 2));
+    const k = side / Math.max(w, h);
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+  }
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d', { willReadFrequently: true }).drawImage(im, 0, 0, w, h);
+  primeRaster(o.src, c);
+  return c;
+}
+export function rasterReady(o) {
+  const im = stickerImage(o.src);
+  return im.complete && im.naturalWidth ? Promise.resolve() : im.decode().catch(() => {});
+}
+// Ajustes e filtro da própria camada, em cache por imagem e por valores.
+// Na tela (prévia) a conta é feita em no máximo 1600 px; na exportação, inteira.
+const looks = new WeakMap();
+function layerLook(o, im, preview) {
+  const adj = o.adjust || ADJUST_DEFAULTS, flt = o.filter || 'none';
+  if (isIdentity(adj, flt)) return im;
+  const key = `${JSON.stringify(adj)}|${flt}|${o.filterStrength ?? 100}|${preview ? 1 : 0}`;
+  const hit = looks.get(im);
+  if (hit && hit.key === key) return hit.c;
+  const w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height;
+  const k = preview ? Math.min(1, 1600 / Math.max(w0, h0)) : 1;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(im, 0, 0, c.width, c.height);
+  const out = applyAdjustments(x.getImageData(0, 0, c.width, c.height), adj, flt, o.filterStrength ?? 100, k);
+  x.putImageData(out instanceof ImageData ? out : new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
+  looks.set(im, { key, c });
+  return c;
 }
 
 export function bbox(o) {
@@ -542,8 +600,9 @@ function drawObjectRaw(ctx, o, source, redraw, k = 1) {
     case 'spotlight':
       break;
     case 'sticker': {
-      const im = stickerImage(o.src, redraw);
-      if (im.complete && im.naturalWidth) {
+      const raw = rasters.get(o.src) || stickerImage(o.src, redraw);
+      if (raw instanceof HTMLCanvasElement || (raw.complete && raw.naturalWidth)) {
+        const im = layerLook(o, raw, redraw?.preview === true);
         ctx.save();
         if (o.flip) { ctx.translate(o.x + o.w, o.y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0, o.w, o.h); }
         else ctx.drawImage(im, o.x, o.y, o.w, o.h);

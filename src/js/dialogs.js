@@ -2,7 +2,8 @@
 import { errorLine, scrub } from './errors.js';
 import { app, emit, saveSettings } from './state.js';
 import { t, LANGS } from './i18n.js';
-import { h, modal, btn, iconBtn, iconEl, segmented, select, toggle, field, toast } from './ui.js';
+import { h, modal, btn, iconBtn, iconEl, segmented, select, toggle, field, toast, confirmDialog } from './ui.js';
+import * as KM from './keymap.js';
 import { THEMES, previewColors } from './themes.js';
 import { PROVIDERS, autoSetup, segModels } from './ai.js';
 
@@ -144,6 +145,7 @@ export function openAISetup() {
         h('div', { class: 'prov-head' },
           h('b', {}, p.name),
           h('small', {}, p.special ? t('prov_special') : p.local ? t('prov_local') : t('prov_llm')),
+          p.free ? h('span', { class: `badge free ${p.free}`, title: t(`free_${p.id}`) }, t(p.free === 'trial' ? 'badge_trial' : 'badge_free')) : null,
           status ? h('span', { class: 'badge ok' }, t('saved')) : null,
           h('a', { href: p.keyUrl, onclick: ext(p.keyUrl), class: 'link' }, t('get_key'), iconEl('external', 11))),
         h('div', { class: 'row gap' }, input, btn(t('test'), 'zap', test, 'primary sm'), status ? iconBtn('trash', t('remove_key'), remove, 'sm') : null),
@@ -161,11 +163,29 @@ export function openAISetup() {
     title: t('ai_setup'), kicker: t('ai_kicker'), wide: true,
     body: h('div', { class: 'ai-setup' },
       h('p', { class: 'muted' }, t('ai_setup_intro')),
+      freeKeysGuide(),
       h('div', { class: 'row gap wrap' },
         field(t('ai_pref'), segmented([{ value: 'quality', label: t('pref_quality') }, { value: 'balanced', label: t('pref_balanced') }, { value: 'speed', label: t('pref_speed') }], ai.pref || 'quality', (v) => { ai.pref = v; saveSettings(); })),
         btn(t('test_all'), 'refresh', testAll, 'ghost')),
       h('div', { class: 'ai-cols' }, list, h('div', {}, h('h4', {}, t('roles')), roles, h('div', { class: 'callout' }, iconEl('shield', 15), h('span', {}, t('keys_private'))), h('div', { class: 'callout' }, iconEl('cloud', 15), h('span', {}, t('ai_cloud_only')))))),
   });
+}
+
+// Passo a passo para conseguir uma chave sem pagar (abre fechado depois da primeira chave).
+function freeKeysGuide() {
+  const order = ['gemini', 'groq', 'openrouter', 'ollama', 'mistral'];
+  const rows = PROVIDERS.filter((p) => p.free).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((p) =>
+    h('li', { class: 'fk-row' },
+      h('div', { class: 'fk-head' }, h('b', {}, p.name), h('span', { class: `badge free ${p.free}` }, t(p.free === 'trial' ? 'badge_trial' : 'badge_free')),
+        h('a', { href: p.keyUrl, onclick: ext(p.keyUrl), class: 'link' }, t(p.local ? 'free_download' : 'get_key'), iconEl('external', 11))),
+      h('span', {}, t(`free_${p.id}`))));
+  const hasKey = PROVIDERS.some((p) => !p.special && app.keys[p.id]);
+  return h('details', { class: 'free-keys', open: !hasKey },
+    h('summary', {}, iconEl('sparkles', 15), h('span', {}, t('free_keys_title'))),
+    h('p', { class: 'muted' }, t('free_keys_intro')),
+    h('ol', { class: 'fk-list' }, rows),
+    h('p', { class: 'fk-note' }, iconEl('shield', 13), h('span', {}, t('free_keys_privacy'))),
+    h('p', { class: 'fk-note' }, iconEl('info', 13), h('span', {}, t('free_keys_paid'))));
 }
 
 // ---------- apoie o projeto ----------
@@ -218,19 +238,137 @@ export function openAbout() {
   });
 }
 
-// ---------- atalhos ----------
-export const SHORTCUTS = [
-  ['general', [['Ctrl+O', 'sc_open'], ['Ctrl+Shift+O', 'sc_open_folder'], ['Ctrl+S', 'sc_save'], ['Ctrl+Shift+S', 'sc_save_as'], ['Ctrl+P', 'sc_print'], ['Ctrl+C', 'sc_copy'], ['Ctrl+V', 'sc_paste'], ['Ctrl+Z', 'sc_undo'], ['Ctrl+Shift+Z / Ctrl+Y', 'sc_redo'], ['Ctrl+J', 'sc_assistant'], ['F1 / ?', 'sc_help'], ['Ctrl+Q', 'sc_quit']]],
-  ['view', [['G', 'sc_gallery'], ['Enter', 'sc_view'], ['E', 'sc_edit'], ['← →', 'sc_nav'], ['F / F11', 'sc_full'], ['0', 'sc_fit'], ['1', 'sc_100'], ['+ / −', 'sc_zoom'], ['Space+drag', 'sc_pan'], ['\\', 'sc_compare'], ['Delete', 'sc_trash']]],
-  ['edit', [['V', 'tool_select'], ['H', 'tool_pan'], ['P', 'tool_pen'], ['M', 'tool_highlighter'], ['L', 'tool_line'], ['A', 'tool_arrow'], ['R', 'tool_rect'], ['E', 'tool_ellipse'], ['T', 'tool_text'], ['N', 'tool_counter'], ['B', 'tool_blur'], ['X', 'tool_pixelate'], ['S', 'tool_spotlight'], ['I', 'tool_pick'], ['C', 'sc_crop'], ['Ctrl+D', 'duplicate'], ['Delete', 'delete'], ['Shift', 'sc_shift'], ['Alt+drag', 'sc_alt'], ['Enter', 'sc_apply'], ['Esc', 'sc_cancel']]],
-  ['develop', [['Y', 'ba_side'], ['Shift+Y', 'ba_split'], ['J', 'clip_view'], ['W', 'wb_picker'], ['O', 'mask_overlay'], ['Ctrl+Shift+C', 'copy_settings'], ['Ctrl+Shift+V', 'paste_settings']]],
-  ['gallery', [['Ctrl+A', 'sc_select_all'], ['Shift+click', 'sc_select_range'], ['Ctrl+click', 'sc_select_toggle'], ['Esc', 'clear_selection'], ['0–5', 'sc_rate'], ['P', 'lib_flag_pick'], ['X', 'lib_flag_reject'], ['U', 'lib_flag_none'], ['6–9', 'sc_label'], ['drag', 'sc_drag_catalog'], ['Delete', 'sc_detection_delete']]],
-  ['collage', [['Alt+wheel', 'sc_cell_zoom'], ['drag', 'sc_cell_pan'], ['Ctrl+S', 'export_project']]],
-];
-
+// ---------- atalhos (personalizáveis) ----------
+// Clique num atalho para gravar outra combinação ao vivo; ↺ volta ao padrão.
 export function openShortcuts() {
+  let rec = null; // { id, index, el, pending }
+  let filter = '';
+  const grid = h('div', { class: 'shortcuts sc-edit' });
+  const count = h('span', { class: 'sc-count muted' });
+  const resetAllBtn = btn(t('sc_reset_all'), 'refresh', async () => {
+    if (!KM.customCount()) return;
+    const ok = await confirmDialog(t('sc_reset_all_q'), t('sc_reset_all_text'), t('sc_reset_all'), true);
+    if (!ok) return;
+    KM.resetAll(); stopRec(); render(); emit('keymap'); toast(t('sc_reset_done'), 'ok');
+  }, 'ghost danger');
+
+  const chips = (combo) => (combo === '' ? [] : combo.split(' / ').map((c, i) => [i ? h('span', { class: 'sc-or' }, '/') : null, h('kbd', {}, c.split(' ').map(KM.comboLabel).join(' '))]));
+  const live = (e) => {
+    // Prévia dos modificadores enquanto a tecla principal não vem.
+    const p = [];
+    if (KM.IS_MAC ? e.metaKey : e.ctrlKey) p.push('Mod');
+    if (KM.IS_MAC && e.ctrlKey) p.push('Ctrl');
+    if (!KM.IS_MAC && e.metaKey) p.push('Meta');
+    if (e.altKey) p.push('Alt');
+    if (e.shiftKey) p.push('Shift');
+    return p.map(KM.keyLabel).join(KM.IS_MAC ? '' : '+');
+  };
+  const onRecKey = (e) => {
+    if (!rec) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.type === 'keyup') { if (!rec.pending) rec.el.querySelector('.sc-live').textContent = live(e) || t('sc_press'); return; }
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (e.key === 'Escape' && plain) { stopRec(); render(); return; }
+    const combo = KM.comboFromEvent(e);
+    if (!combo) { rec.el.querySelector('.sc-live').textContent = `${live(e)}+…`; return; }
+    const why = KM.reserved(combo);
+    if (why) { rec.el.querySelector('.sc-live').textContent = t(why); return; }
+    const clash = KM.conflicts(rec.id, combo);
+    if (clash.length) { rec.pending = combo; renderRow(rec.id); return; }
+    commit(combo);
+  };
+  const onRecDown = (e) => { if (rec && !rec.el.contains(e.target)) { stopRec(); render(); } };
+  const startRec = (id, index) => {
+    stopRec();
+    rec = { id, index, el: null, pending: null };
+    window.addEventListener('keydown', onRecKey, true);
+    window.addEventListener('keyup', onRecKey, true);
+    setTimeout(() => document.addEventListener('mousedown', onRecDown, true), 0);
+    renderRow(id);
+  };
+  function stopRec() {
+    window.removeEventListener('keydown', onRecKey, true);
+    window.removeEventListener('keyup', onRecKey, true);
+    document.removeEventListener('mousedown', onRecDown, true);
+    rec = null;
+  }
+  const commit = (combo) => {
+    const { id, index } = rec;
+    // Tira a combinação das outras ações que a usavam no mesmo modo.
+    const moved = KM.conflicts(id, combo);
+    for (const o of moved) KM.setBindings(o.id, KM.bindings(o.id).filter((c) => c !== combo));
+    const list = [...KM.bindings(id)];
+    if (index === null || index >= list.length) list.push(combo); else list[index] = combo;
+    KM.setBindings(id, list);
+    stopRec(); render(); emit('keymap');
+    toast(moved.length ? t('sc_saved_moved', KM.comboLabel(combo), moved.map((o) => t(o.label)).join(', ')) : t('sc_saved', KM.comboLabel(combo)), 'ok');
+  };
+  const removeKey = (id, i) => { const list = KM.bindings(id).filter((_, k) => k !== i); KM.setBindings(id, list); render(); emit('keymap'); };
+
+  const rows = new Map();
+  const actionRow = (a) => {
+    const el = h('div', { class: `sc-row ${KM.isCustom(a.id) ? 'custom' : ''}` });
+    el.dataset.id = a.id;
+    rows.set(a.id, el);
+    fillRow(el, a);
+    return el;
+  };
+  function fillRow(el, a) {
+    const recording = rec?.id === a.id;
+    const keys = KM.bindings(a.id);
+    el.className = `sc-row ${KM.isCustom(a.id) ? 'custom' : ''} ${recording ? 'rec' : ''}`;
+    let keysEl;
+    if (recording && rec.pending) {
+      const clash = KM.conflicts(a.id, rec.pending);
+      keysEl = h('div', { class: 'sc-keys sc-clash' },
+        h('kbd', { class: 'on' }, KM.comboLabel(rec.pending)),
+        h('span', { class: 'sc-warn' }, iconEl('alert', 13), t('sc_conflict', clash.map((o) => t(o.label)).join(', '))),
+        btn(t('sc_use_anyway'), 'check', () => commit(rec.pending), 'primary xs'),
+        btn(t('cancel'), '', () => { stopRec(); render(); }, 'ghost xs'));
+    } else if (recording) {
+      keysEl = h('div', { class: 'sc-keys' }, h('kbd', { class: 'sc-live on' }, t('sc_press')), h('small', { class: 'muted' }, t('sc_press_hint')));
+    } else {
+      keysEl = h('div', { class: 'sc-keys' },
+        keys.length ? keys.map((c, i) => h('span', { class: 'sc-chip' },
+          h('button', { class: 'kbd-btn', type: 'button', title: t('sc_record'), onclick: () => startRec(a.id, i) }, h('kbd', {}, KM.comboLabel(c))),
+          keys.length > 1 || KM.isCustom(a.id) ? h('button', { class: 'sc-x', type: 'button', title: t('sc_remove_key'), 'aria-label': t('sc_remove_key'), onclick: () => removeKey(a.id, i) }, '×') : null))
+          : h('span', { class: 'muted small' }, t('sc_none')),
+        h('button', { class: 'sc-add', type: 'button', title: t('sc_add'), 'aria-label': t('sc_add'), onclick: () => startRec(a.id, null) }, iconEl('plus', 12)));
+    }
+    el.replaceChildren(
+      h('span', { class: 'sc-label' }, t(a.label)),
+      keysEl,
+      KM.isCustom(a.id) && !recording ? iconBtn('undo', t('sc_reset_one'), () => { KM.resetBinding(a.id); render(); emit('keymap'); }, 'xs sc-reset') : h('span', { class: 'sc-reset-gap' }));
+    if (recording) { rec.el = el; }
+  }
+  function renderRow(id) { const el = rows.get(id); if (el) fillRow(el, KM.action(id)); }
+  const fixedRow = ([combo, label]) => h('div', { class: 'sc-row fixed' },
+    h('span', { class: 'sc-label' }, t(label)),
+    h('div', { class: 'sc-keys' }, chips(combo)),
+    h('span', { class: 'sc-reset-gap' }));
+  const match = (label, combos) => !filter || t(label).toLowerCase().includes(filter) || combos.some((c) => KM.comboLabel(c).toLowerCase().includes(filter));
+  function render() {
+    rows.clear();
+    const fixed = new Map(KM.FIXED);
+    grid.replaceChildren(...KM.GROUPS.map((g) => {
+      const acts = KM.ACTIONS.filter((a) => a.group === g && match(a.label, KM.bindings(a.id)));
+      const fx = (fixed.get(g) || []).filter(([c, l]) => match(l, [c]));
+      if (!acts.length && !fx.length) return null;
+      return h('section', {}, h('h4', {}, t(`scg_${g}`)), acts.map(actionRow), fx.map(fixedRow));
+    }).filter(Boolean));
+    const n = KM.customCount();
+    count.textContent = n ? t('sc_customized', n) : t('sc_all_default');
+    resetAllBtn.disabled = !n;
+    resetAllBtn.classList.toggle('disabled', !n);
+  }
+  const search = h('input', { class: 'text sc-search', type: 'search', placeholder: t('sc_search'), oninput: (e) => { filter = e.target.value.trim().toLowerCase(); render(); } });
+  render();
   modal({
-    kicker: t('keyboard'), title: t('shortcuts'), wide: true,
-    body: h('div', { class: 'shortcuts' }, SHORTCUTS.map(([g, items]) => h('section', {}, h('h4', {}, t(`scg_${g}`)), h('dl', {}, items.map(([k, label]) => [h('dt', {}, k.split(' / ').map((x, i) => [i ? ' / ' : null, h('kbd', {}, x)])), h('dd', {}, t(label))]))))),
+    kicker: t('keyboard'), title: t('shortcuts'), wide: true, cls: 'sc-modal',
+    onClose: () => stopRec(),
+    body: h('div', {},
+      h('div', { class: 'sc-top' }, search, h('p', { class: 'muted small' }, t('sc_custom_hint'), KM.IS_MAC ? [' ', t('sc_mac_hint')] : null)),
+      grid),
+    footer: [count, h('span', { class: 'grow' }), resetAllBtn],
   });
 }

@@ -426,6 +426,83 @@ export function guessFace(img) {
   return faceFromBox(best);
 }
 // Pontos do rosto a partir da caixa (proporções médias).
+// Rostos devolvidos pela IA (JSON), lidos sobre a imagem enviada: um quadrado
+// de 1000 px com a foto (W x H) centralizada, então pixels e a escala 0..1000
+// coincidem. Aceita também frações (0..1), caixas em outra ordem ([x0,y0,x1,y1]
+// ou [x,y,w,h]) e pontos [x,y]: fica a leitura em que olhos, nariz e queixo caem
+// dentro da caixa do rosto. Tudo volta em pixels da foto, dentro dela.
+export function facesFromAI(text, W, H) {
+  const m = String(text || '').replace(/```(json)?/g, '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let j;
+  try { j = JSON.parse(m[0]); } catch { return null; }
+  const list = Array.isArray(j.faces) ? j.faces : [];
+  const k = 1000 / Math.max(W, H), ox = (1000 - W * k) / 2, oy = (1000 - H * k) / 2;
+  const nums = [];
+  const collect = (v) => { if (Array.isArray(v)) v.forEach(collect); else if (Number.isFinite(+v) && v !== null && v !== '') nums.push(Math.abs(+v)); };
+  for (const f of list) for (const key of ['box_2d', 'box', 'left_eye', 'right_eye', 'nose_tip', 'nose_top', 'chin', 'mouth']) collect(f?.[key]);
+  for (const b of j.people || []) collect(b);
+  const mx = nums.length ? Math.max(...nums) : 0;
+  const sc = mx > 0 && mx <= 1.5 ? 1000 : 1;
+  const ok = (a, n) => Array.isArray(a) && a.length >= n && a.slice(0, n).every((v) => Number.isFinite(+v));
+  const X = (v) => (+v * sc - ox) / k, Y = (v) => (+v * sc - oy) / k, L = (v) => (+v * sc) / k;
+  const P = (a, yx) => (ok(a, 2) ? (yx ? { x: X(a[1]), y: Y(a[0]) } : { x: X(a[0]), y: Y(a[1]) }) : null);
+  const boxAs = (b, fmt) => {
+    let x0, y0, x1, y1;
+    if (fmt === 'yxyx') [y0, x0, y1, x1] = b.map(Number);
+    else if (fmt === 'xyxy') [x0, y0, x1, y1] = b.map(Number);
+    else { [x0, y0] = b.map(Number); x1 = x0 + +b[2]; y1 = y0 + +b[3]; }
+    const a = X(Math.min(x0, x1)), c = Y(Math.min(y0, y1));
+    return { x: a, y: c, w: X(Math.max(x0, x1)) - a, h: Y(Math.max(y0, y1)) - c };
+  };
+  const inBox = (p, b, pad = 0.2) => p && p.x >= b.x - b.w * pad && p.x <= b.x + b.w * (1 + pad) && p.y >= b.y - b.h * pad && p.y <= b.y + b.h * (1 + pad);
+  const clampBox = (b) => {
+    const x0 = Math.max(0, b.x), y0 = Math.max(0, b.y), x1 = Math.min(W, b.x + b.w), y1 = Math.min(H, b.y + b.h);
+    return x1 - x0 >= 4 && y1 - y0 >= 4 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  };
+  const faces = [];
+  let fmtUsed = 'yxyx';
+  for (const f of list) {
+    const raw = f?.box_2d || f?.box;
+    if (!ok(raw, 4)) continue;
+    let best = null;
+    for (const fmt of ['yxyx', 'xyxy', 'xywh']) for (const yx of [true, false]) {
+      const box = boxAs(raw, fmt);
+      if (!(box.w > 2 && box.h > 2)) continue;
+      const pts = [P(f.left_eye, yx), P(f.right_eye, yx), P(f.nose_tip, yx), P(f.chin, yx)].filter(Boolean);
+      const ar = box.w / box.h;
+      const out = Math.max(0, -box.x, -box.y, box.x + box.w - W, box.y + box.h - H) / Math.max(box.w, box.h);
+      // Os pontos dentro da caixa decidem; sem eles, vale o formato pedido.
+      const score = pts.filter((p) => inBox(p, box)).length * 10 + (fmt === 'yxyx' ? 3 : 0) + (yx ? 2 : 0) - (ar < 0.4 || ar > 1.8 ? 1 : 0) - Math.min(1, out);
+      if (!best || score > best.score) best = { score, box, fmt, yx };
+    }
+    if (!best) continue;
+    const box = clampBox(best.box);
+    if (!box) continue;
+    fmtUsed = best.fmt;
+    const base = faceFromBox(box);
+    const near = (p) => (inBox(p, box, 0.25) ? p : null);
+    const yx = best.yx;
+    const er = Number.isFinite(+f.eye_radius) && +f.eye_radius > 0 ? Math.min(box.w * 0.2, L(f.eye_radius)) : base.leftEye.r;
+    const bw = Number.isFinite(+f.brow_width) && +f.brow_width > 0 ? Math.min(box.w * 0.6, L(f.brow_width)) : base.leftBrow.w;
+    const nw = Number.isFinite(+f.nose_width) && +f.nose_width > 0 ? Math.min(box.w * 0.6, L(f.nose_width)) : base.nose.w;
+    const le = near(P(f.left_eye, yx)), re = near(P(f.right_eye, yx));
+    const lb = near(P(f.left_brow, yx)), rb = near(P(f.right_brow, yx));
+    const nt = near(P(f.nose_tip, yx)), ntop = near(P(f.nose_top, yx));
+    let mo = ok(f.mouth, 4) ? boxAs(f.mouth, best.fmt) : null;
+    if (mo && !(mo.w > 1 && mo.h > 1 && inBox({ x: mo.x + mo.w / 2, y: mo.y + mo.h / 2 }, box, 0.1))) mo = null;
+    faces.push({
+      box,
+      leftEye: le ? { ...le, r: er } : base.leftEye, rightEye: re ? { ...re, r: er } : base.rightEye,
+      leftBrow: lb ? { ...lb, w: bw, h: bw * 0.3 } : base.leftBrow, rightBrow: rb ? { ...rb, w: bw, h: bw * 0.3 } : base.rightBrow,
+      nose: nt ? { x: nt.x, y: nt.y, w: nw, top: ntop ? Math.min(ntop.y, nt.y - 2) : base.nose.top } : base.nose,
+      mouth: mo || base.mouth, chin: near(P(f.chin, yx)) || base.chin, estimated: false,
+    });
+  }
+  const people = (j.people || []).filter((b) => ok(b, 4)).map((b) => clampBox(boxAs(b, fmtUsed))).filter(Boolean);
+  return { faces, people };
+}
+
 export function faceFromBox(b) {
   const { x, y, w, h } = b;
   const er = w * 0.075;

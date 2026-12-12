@@ -7,6 +7,7 @@ import { t, tn } from './i18n.js';
 import { h, iconEl, iconBtn, btn, slider, select, toggle, toast, showError, confirmDialog } from './ui.js';
 import { makeCanvas, ctx2d, canvasData } from './doc.js';
 import { drawObject, bbox, newId } from './objects.js';
+import { activeLayer } from './target.js';
 import { requestRender } from './stage.js';
 import { addSticker } from './panels.js';
 
@@ -157,6 +158,7 @@ export function layersPanel(el) {
     btn(t('layer_from_sel'), 'scissors', layerFromSelection, 'ghost grow')));
 
   const list = h('div', { class: 'layers big', role: 'list' });
+  const act = activeLayer(d);
   [...d.objects].reverse().forEach((o) => {
     const name = h('span', { class: 'grow ellipsis layer-name', title: t('layer_rename_hint') }, layerName(o));
     name.ondblclick = (e) => {
@@ -168,7 +170,7 @@ export function layersPanel(el) {
       name.replaceWith(inp); inp.focus(); inp.select();
     };
     const row = h('div', {
-      class: `layer ${o.id === app.selected ? 'on' : ''} ${o.hidden ? 'off' : ''}`, role: 'listitem', draggable: 'true',
+      class: `layer ${o.id === app.selected ? 'on' : ''} ${o === act ? 'active' : ''} ${o.hidden ? 'off' : ''}`, role: 'listitem', draggable: 'true',
       onclick: () => { app.selected = o.id; if (!o.locked) app.tool = 'select'; emit('selection'); rerender(); requestRender(); },
       ondragstart: (e) => { dragId = o.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', o.id); },
       ondragover: (e) => { e.preventDefault(); row.classList.add('drop'); },
@@ -185,15 +187,18 @@ export function layersPanel(el) {
     },
       h('span', { class: 'layer-thumb' }, thumb(o, d)),
       iconEl(TYPE_ICON[o.type] || 'layers', 13),
-      h('span', { class: 'layer-text grow' }, name, o.blend && o.blend !== 'normal' ? h('small', { class: 'layer-blend' }, t(`blend_${o.blend}`)) : null),
+      h('span', { class: 'layer-text grow' }, name, o === act ? h('small', { class: 'layer-active' }, t('layer_active')) : null, o.blend && o.blend !== 'normal' ? h('small', { class: 'layer-blend' }, t(`blend_${o.blend}`)) : null),
       iconBtn(o.locked ? 'lock' : 'unlock', t(o.locked ? 'layer_unlock' : 'layer_lock'), (e) => { e.stopPropagation(); d.checkpoint('lock'); o.locked = !o.locked; if (o.locked && app.selected === o.id) app.selected = null; changed(); }, 'sm'),
       iconBtn(o.hidden ? 'eyeOff' : 'eye', t('toggle_visibility'), (e) => { e.stopPropagation(); d.checkpoint('visibility'); o.hidden = !o.hidden; changed(); }, 'sm'));
     list.append(row);
   });
   // A foto (Fundo) fica sempre embaixo.
-  list.append(h('div', { class: 'layer base' }, h('span', { class: 'layer-thumb' }, thumb(null, d)), iconEl('image', 13), h('span', { class: 'grow ellipsis' }, t('layer_background')), iconEl('lock', 13)));
+  // Clicar no Fundo volta as edições para a foto.
+  list.append(h('div', { class: `layer base ${act ? '' : 'active'}`, role: 'listitem', title: t('layer_background_hint'), onclick: () => { app.selected = null; emit('selection'); rerender(); requestRender(); } },
+    h('span', { class: 'layer-thumb' }, thumb(null, d)), iconEl('image', 13),
+    h('span', { class: 'layer-text grow' }, h('span', { class: 'ellipsis' }, t('layer_background')), act ? null : h('small', { class: 'layer-active' }, t('layer_active'))), iconEl('lock', 13)));
   el.append(h('section', { class: 'psec' }, h('h4', {}, tn('n_layers', d.objects.length + 1)), list,
-    d.objects.length ? null : h('p', { class: 'hint' }, t('layer_empty_hint'))));
+    d.objects.length ? h('p', { class: 'hint small' }, iconEl('info', 12), ' ', t('layer_active_hint')) : h('p', { class: 'hint' }, t('layer_empty_hint'))));
 
   const o = d.objects.find((x) => x.id === app.selected);
   if (o) {

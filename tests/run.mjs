@@ -404,5 +404,78 @@ await test('camadas e correções pelo assistente sem IA', () => {
   assert.equal(k('olhos vermelhos').name, 'fix_red_eye');
 });
 
+await test('rostos da IA: escala 0..1000, frações, pixels e ordem trocada ficam dentro da foto', () => {
+  // Foto 628 x 837 (retrato): no quadrado de 1000 px ela ocupa x 125..875.
+  const W = 628, H = 837, k = 1000 / H, ox = (1000 - W * k) / 2;
+  const sx = (px) => Math.round(px * k + ox), sy = (py) => Math.round(py * k);
+  const face = { x: 250, y: 200, w: 120, h: 150 };
+  const eyeL = [face.x + 35, face.y + 60], eyeR = [face.x + 85, face.y + 60], nose = [face.x + 60, face.y + 95], chin = [face.x + 60, face.y + 145];
+  const near = (f) => Math.abs(f.box.x - face.x) < 3 && Math.abs(f.box.y - face.y) < 3 && Math.abs(f.box.w - face.w) < 3 && Math.abs(f.box.h - face.h) < 3;
+  // Formato pedido: [ymin, xmin, ymax, xmax] e pontos [y, x] em 0..1000.
+  const asked = { faces: [{ box_2d: [sy(face.y), sx(face.x), sy(face.y + face.h), sx(face.x + face.w)], left_eye: [sy(eyeL[1]), sx(eyeL[0])], right_eye: [sy(eyeR[1]), sx(eyeR[0])], nose_tip: [sy(nose[1]), sx(nose[0])], chin: [sy(chin[1]), sx(chin[0])], eye_radius: 8 }], people: [[0, 125, 1000, 875]] };
+  let r = beauty.facesFromAI(JSON.stringify(asked), W, H);
+  assert.equal(r.faces.length, 1);
+  assert.ok(near(r.faces[0]), `caixa ${JSON.stringify(r.faces[0].box)}`);
+  assert.ok(Math.abs(r.faces[0].leftEye.x - eyeL[0]) < 3 && Math.abs(r.faces[0].nose.y - nose[1]) < 3, 'olhos e nariz no lugar');
+  assert.ok(Math.abs(r.people[0].w - W) < 3 && Math.abs(r.people[0].h - H) < 3, 'pessoa ocupa a foto toda');
+  // Frações (0..1) e [x, y, w, h] com pontos [x, y]: o mesmo rosto.
+  const fr = (v) => v / 1000;
+  const xywh = { faces: [{ box: [fr(sx(face.x)), fr(sy(face.y)), fr(sx(face.x + face.w) - sx(face.x)), fr(sy(face.y + face.h) - sy(face.y))], left_eye: [fr(sx(eyeL[0])), fr(sy(eyeL[1]))], right_eye: [fr(sx(eyeR[0])), fr(sy(eyeR[1]))], nose_tip: [fr(sx(nose[0])), fr(sy(nose[1]))], chin: [fr(sx(chin[0])), fr(sy(chin[1]))] }] };
+  r = beauty.facesFromAI(JSON.stringify(xywh), W, H);
+  assert.ok(near(r.faces[0]), `frações ${JSON.stringify(r.faces[0].box)}`);
+  // Caixa saindo da foto e lixo: fica dentro, sem NaN; rosto fora some.
+  r = beauty.facesFromAI(JSON.stringify({ faces: [{ box_2d: [900, 800, 1400, 1300] }, { box_2d: ['a', 1, 2] }, { box_2d: [10, 10, 10, 10] }, { box_2d: [100, 950, 300, 1000] }] }), W, H);
+  for (const f of r.faces) {
+    for (const v of [f.box.x, f.box.y, f.box.w, f.box.h]) assert.ok(Number.isFinite(v));
+    assert.ok(f.box.x >= 0 && f.box.y >= 0 && f.box.x + f.box.w <= W + 0.01 && f.box.y + f.box.h <= H + 0.01, 'dentro da foto');
+  }
+  assert.equal(r.faces.length, 1, 'só o rosto que cabe na foto');
+  assert.equal(beauty.facesFromAI('sem json', W, H), null);
+});
+
+await test('atalhos: combinação gravada do teclado, conflitos, padrão e restauração', async () => {
+  globalThis.window ||= {};
+  window.prisma ||= { settings: { set() {} } };
+  const KM = await import(path.join(JS, 'keymap.js'));
+  const { app } = await import(path.join(JS, 'state.js'));
+  app.settings ||= {};
+  app.settings.keymap = {};
+  const ev = (o) => ({ key: '', code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o });
+  const mod = KM.IS_MAC ? { metaKey: true } : { ctrlKey: true };
+  assert.equal(KM.comboFromEvent(ev({ key: 'o', code: 'KeyO', ...mod })), 'Mod+O');
+  assert.equal(KM.comboFromEvent(ev({ key: 'S', code: 'KeyS', shiftKey: true, ...mod })), 'Mod+Shift+S');
+  assert.equal(KM.comboFromEvent(ev({ key: '?', code: 'Slash', shiftKey: true })), '?', 'símbolo já inclui o Shift');
+  assert.equal(KM.comboFromEvent(ev({ key: '!', code: 'Digit1', shiftKey: true })), 'Shift+1', 'número pela tecla física');
+  assert.equal(KM.comboFromEvent(ev({ key: 'п', code: 'KeyG' })), 'G', 'outro alfabeto usa a tecla física');
+  assert.equal(KM.comboFromEvent(ev({ key: 'Dead', code: 'KeyE', altKey: true })), 'Alt+E', 'Option+letra no Mac');
+  assert.equal(KM.comboFromEvent(ev({ key: ' ', code: 'Space' })), 'Space');
+  assert.equal(KM.comboFromEvent(ev({ key: '+', code: 'Equal', shiftKey: true, ...mod })), 'Mod++');
+  assert.equal(KM.comboFromEvent(ev({ key: 'Shift', code: 'ShiftLeft', shiftKey: true })), null, 'só modificador espera');
+  assert.equal(KM.comboLabel('Mod++'), KM.IS_MAC ? '⌘+' : 'Ctrl++');
+  // Padrões sem duplicatas no mesmo modo.
+  for (const a of KM.ACTIONS) for (const c of a.keys) assert.deepEqual(KM.conflicts(a.id, c).map((x) => x.id), [], `${a.id} ${c}`);
+  for (const a of KM.ACTIONS) assert.ok(DICT.pt[a.label] && DICT.en[a.label] && DICT.es[a.label], `rótulo ${a.label}`);
+  // Gravar, achar conflito, mover, voltar ao padrão.
+  assert.deepEqual(KM.matches('Mod+O', 'viewer', false).map((a) => a.id), ['open']);
+  KM.setBindings('open', ['Alt+O']);
+  assert.ok(KM.isCustom('open') && KM.matches('Mod+O', 'viewer', false).length === 0 && KM.matches('Alt+O', 'edit', false)[0].id === 'open');
+  assert.deepEqual(KM.conflicts('assistant', 'Alt+O').map((a) => a.id), ['open']);
+  assert.deepEqual(KM.conflicts('tool_pen', 'E').map((a) => a.id), ['tool_ellipse'], 'mesmo modo conflita');
+  assert.deepEqual(KM.conflicts('edit', 'P').map((a) => a.id), [], 'modos diferentes não conflitam');
+  assert.equal(KM.matches('G', 'edit', true).length, 0, 'letra solta não vale digitando');
+  assert.equal(KM.matches('Mod+J', 'edit', true)[0].id, 'assistant');
+  KM.setBindings('undo', ['Mod+Z']);
+  assert.ok(!KM.isCustom('undo'), 'igual ao padrão não fica salvo');
+  KM.setBindings('redo', []);
+  assert.deepEqual(KM.bindings('redo'), [], 'pode ficar sem atalho');
+  assert.equal(KM.customCount(), 2);
+  KM.resetBinding('open');
+  assert.deepEqual(KM.bindings('open'), ['Mod+O']);
+  KM.resetAll();
+  assert.equal(KM.customCount(), 0);
+  assert.deepEqual(KM.bindings('redo'), ['Mod+Shift+Z', 'Mod+Y']);
+  assert.equal(KM.reserved('Escape'), 'key_reserved_esc');
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

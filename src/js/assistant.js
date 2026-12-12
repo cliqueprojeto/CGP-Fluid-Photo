@@ -7,6 +7,8 @@ import { runAgent } from './ai.js';
 import { openAISetup } from './dialogs.js';
 import { localIntent, isStrongIntent } from './intent.js';
 import { errorLine } from './errors.js';
+import { activeLayer, target } from './target.js';
+import { layerName } from './layers-ui.js';
 
 // conv: conversa técnica (com ferramentas) enviada ao modelo; history: o que a tela mostra.
 let conv = [];
@@ -17,6 +19,19 @@ export function initAssistant() {
   render();
   on('ai-changed', render);
   on('lang', render);
+  on('target', refreshTarget);
+  on('doc-changed', refreshTarget);
+}
+
+// Linha sob o título: onde o assistente vai editar (a camada ativa ou a foto).
+function targetLine() {
+  const o = app.doc ? activeLayer() : null;
+  return h('div', { class: `as-target ${o ? 'on-layer' : ''}`, id: 'as-target', title: t('target_hint') },
+    iconEl(o ? 'layers' : 'image', 13), h('span', {}, t('target_editing')), h('b', {}, o ? layerName(o) : t('layer_background_photo')));
+}
+function refreshTarget() {
+  const el = $('#as-target');
+  if (el) el.replaceWith(targetLine());
 }
 
 function model() { return app.settings.ai?.agent; }
@@ -44,7 +59,7 @@ function render() {
   const input = h('textarea', { class: 'as-input', rows: 2, placeholder: m ? t('assistant_placeholder') : t('assistant_placeholder_nokey') });
   const send = iconBtn('send', t('send'), () => submit(input), 'primary');
   input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(input); } });
-  root.append(head, msgs,
+  root.append(head, targetLine(), msgs,
     h('div', { class: 'as-quick' }, QUICK.map((q) => h('button', { class: 'qchip', onclick: () => quick(q) }, iconEl(q.icon, 13), t(q.id)))),
     h('div', { class: 'as-compose' }, input, send));
   renderMessages();
@@ -101,7 +116,7 @@ async function runLocal(acts, afterAI) {
   try {
     for (const a of acts) {
       if (a.name === 'nudge') {
-        const cur = app.doc.adjust[a.args.key] || 0;
+        const cur = target().adjust[a.args.key] || 0;
         await app.hooks.execTool('set_adjustments', { [a.args.key]: Math.max(-100, Math.min(100, cur + a.args.delta)) });
         names.push(t('done_adjust', t(`adj_${a.args.key}`, a.args.key)));
       } else {
@@ -133,9 +148,11 @@ async function submit(input) {
       return;
     }
     let res;
+    // Assinatura do documento antes: diz depois se algo mudou de fato.
+    const before = app.doc?.signature();
     try {
       res = await runAgent({
-        provider: m.provider, model: m.model, lang: lang(), history: conv, userText: text, signal: ctrl.signal,
+        provider: m.provider, model: m.model, lang: lang(), history: conv, userText: withTarget(text), signal: ctrl.signal,
         vision: canSee(m), fallbacks: fallbackModels(m),
         onNoVision: (cur) => { markNoVision(cur); history.push({ role: 'event', text: t('as_no_vision', cur.model) }); renderMessages(); },
         getImage: (max = 1024) => app.hooks.snapshot?.(max),
@@ -157,6 +174,9 @@ async function submit(input) {
     }
     // O modelo respondeu sem agir num pedido claro de edição: o app faz.
     if (!res.tools && isStrongIntent(local)) await runLocal(local, true);
+    // Uma ferramenta falhou e a foto ficou igual: deixa isso claro, mesmo que o
+    // modelo tenha respondido como se tivesse dado certo.
+    else if (res.errors && app.doc?.signature() === before) history.push({ role: 'event', kind: 'warn', text: t('as_nothing_changed') });
     // Conversas longas: mantém só os turnos recentes para não estourar o contexto.
     if (conv.length > 40) { const cut = conv.findIndex((x, i) => i >= conv.length - 30 && x.role === 'user'); if (cut > 0) conv = conv.slice(cut); }
   } catch (err) {
@@ -166,6 +186,13 @@ async function submit(input) {
     running = null;
     renderMessages();
   }
+}
+
+// Diz ao modelo qual é o alvo: com uma camada ativa, a imagem enviada é só ela.
+function withTarget(text) {
+  const o = activeLayer();
+  if (!o) return text;
+  return `${text}\n\n[Context: the user selected the layer "${layerName(o)}". The attached image shows ONLY this layer, and every edit, position and coordinate applies only to it. Do not edit the photo behind it.]`;
 }
 
 async function quick(q) {

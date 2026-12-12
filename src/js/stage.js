@@ -7,6 +7,7 @@ import { stampMask, stampSpacing, normBrush } from './brush.js';
 import { makeCanvas, ctx2d, canvasData } from './doc.js';
 import { t } from './i18n.js';
 import { $ } from './ui.js';
+import { target, toTarget, maskToDoc, activeLayer } from './target.js';
 
 let canvas, wrap, ctx;
 export const view = { zoom: 1, ox: 0, oy: 0, fitted: true };
@@ -14,6 +15,9 @@ let raf = 0;
 let pointer = { x: 0, y: 0, inside: false };
 let drag = null;
 let spaceDown = false;
+// Ctrl de verdade pressionado: a pinça do touchpad manda ctrlKey sem a tecla.
+let ctrlHeld = false;
+const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);
 let checker = null;
 let maskCanvas = null;
 let maskDirty = true;
@@ -33,8 +37,9 @@ export function initStage() {
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('dblclick', onDblClick);
   canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!isMaskTool() || app.maskTool !== 'sam') emit('stage-context', e); });
-  window.addEventListener('keydown', (e) => { if (e.code === 'Space' && !isTyping()) { spaceDown = true; canvas.style.cursor = 'grab'; } });
-  window.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; updateCursor(); } });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Control') ctrlHeld = true; if (e.code === 'Space' && !isTyping()) { spaceDown = true; canvas.style.cursor = 'grab'; } });
+  window.addEventListener('keyup', (e) => { if (e.key === 'Control') ctrlHeld = false; if (e.code === 'Space') { spaceDown = false; updateCursor(); } });
+  window.addEventListener('blur', () => { ctrlHeld = false; });
   resize();
 }
 
@@ -79,6 +84,18 @@ export function zoomTo(z, cx, cy) {
   emit('zoom', view.zoom);
 }
 export const zoomBy = (f, cx, cy) => zoomTo(view.zoom * f, cx, cy);
+// Move a vista (rolagem); a imagem nunca sai toda da tela.
+export function panBy(dx, dy) {
+  const d = app.doc;
+  if (!d) return;
+  const { w, h } = stageSize();
+  const iw = d.width * view.zoom, ih = d.height * view.zoom, m = 64;
+  view.ox = Math.min(w - m, Math.max(m - iw, view.ox + dx));
+  view.oy = Math.min(h - m, Math.max(m - ih, view.oy + dy));
+  view.fitted = false;
+  requestRender();
+  emit('zoom', view.zoom);
+}
 export const zoom100 = () => zoomTo(1);
 
 export const toImage = (x, y) => [(x - view.ox) / view.zoom, (y - view.oy) / view.zoom];
@@ -88,6 +105,9 @@ export function requestRender() {
   if (raf) return;
   raf = requestAnimationFrame(() => { raf = 0; render(); });
 }
+
+// Desenhos da tela são prévia: camadas com ajustes são calculadas reduzidas.
+requestRender.preview = true;
 
 export function maskChanged() { maskDirty = true; maskRect = null; requestRender(); }
 
@@ -292,10 +312,13 @@ function splitLabels(W, H) {
 // Lupa do conta-gotas: pixels ampliados sob o ponteiro e a cor exata.
 let hoverRGB = null;
 function sampleBase(ix, iy, r = 1) {
-  const d = app.doc;
-  const x = Math.max(0, Math.min(d.width - 1, Math.round(ix))), y = Math.max(0, Math.min(d.height - 1, Math.round(iy)));
-  const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(d.width - 1, x + r), y1 = Math.min(d.height - 1, y + r);
-  const px = ctx2d(d.base).getImageData(x0, y0, x1 - x0 + 1, y1 - y0 + 1).data;
+  // Do alvo (camada ativa ou foto), na imagem original mesmo durante a prévia.
+  const src = app.hooks.sampleSource?.() || target().base;
+  [ix, iy] = toTarget(ix, iy);
+  const W = src.width, H = src.height;
+  const x = Math.max(0, Math.min(W - 1, Math.round(ix))), y = Math.max(0, Math.min(H - 1, Math.round(iy)));
+  const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(W - 1, x + r), y1 = Math.min(H - 1, y + r);
+  const px = ctx2d(src).getImageData(x0, y0, x1 - x0 + 1, y1 - y0 + 1).data;
   const acc = [0, 0, 0];
   let n = 0;
   for (let i = 0; i < px.length; i += 4) { if (px[i + 3] < 8) continue; acc[0] += px[i]; acc[1] += px[i + 1]; acc[2] += px[i + 2]; n++; }
@@ -402,7 +425,29 @@ function handlesFor(o) {
   return pts;
 }
 
+// Camada ativa sem estar selecionada: contorno tracejado e etiqueta com o nome.
+function drawActiveLayer() {
+  const o = activeLayer();
+  if (!o || o.hidden || o.id === app.selected) return;
+  const s = screenBox(o);
+  const acc = css('--accent');
+  ctx.save();
+  if (o.rot) { const cx = s.x + s.w / 2, cy = s.y + s.h / 2; ctx.translate(cx, cy); ctx.rotate(o.rot); ctx.translate(-cx, -cy); }
+  ctx.setLineDash([7, 5]); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.strokeRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
+  ctx.lineWidth = 1.5; ctx.strokeStyle = acc; ctx.strokeRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
+  ctx.restore();
+  const label = `${t('layer_active')} · ${o.name || o.label || t('layer_image')}`.slice(0, 48);
+  ctx.save();
+  ctx.font = '600 11px Inter, system-ui, sans-serif';
+  const tw = ctx.measureText(label).width + 14;
+  const lx = Math.max(4, s.x - 2), ly = Math.max(4, s.y - 24);
+  ctx.fillStyle = acc; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(lx, ly, tw, 19, 5); else ctx.rect(lx, ly, tw, 19); ctx.fill();
+  ctx.fillStyle = css('--accent-fg') || '#06121f'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx + 7, ly + 10);
+  ctx.restore();
+}
+
 function drawSelection() {
+  drawActiveLayer();
   const o = selectedObj();
   if (!o) return;
   const acc = css('--accent');
@@ -563,15 +608,47 @@ function local(e) {
   return [e.clientX - r.left, e.clientY - r.top];
 }
 
+// Rolagem como nos editores profissionais:
+//   Alt (Option no Mac) + rolagem: amplia e reduz no ponto do cursor;
+//   Ctrl (Cmd no Mac) ou Shift + rolagem: move para os lados;
+//   rolagem: sobe e desce (no touchpad, os dois dedos movem para qualquer lado);
+//   pinça do touchpad: amplia e reduz.
+// No visualizador a rolagem simples continua ampliando.
 function onWheel(e) {
   if (!app.doc) return;
   e.preventDefault();
   const [x, y] = local(e);
-  if (app.mode === 'viewer' && !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 2) return;
-  // Alt + rolagem: zoom da foto dentro do quadro da colagem.
-  if (e.altKey && app.mode === 'edit') { const [ix, iy] = toImage(x, y); if (app.hooks.collageWheel?.(ix, iy, e.deltaY)) return; }
-  const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018));
-  zoomBy(f, x, y);
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stageSize().h : 1;
+  const dx = e.deltaX * unit, dy = e.deltaY * unit;
+  const pinch = e.ctrlKey && (!ctrlHeld || IS_MAC);
+  if (e.altKey) {
+    // Sobre um quadro da colagem, Alt + rolagem amplia a foto dentro dele.
+    if (app.mode === 'edit') { const [ix, iy] = toImage(x, y); if (app.hooks.collageWheel?.(ix, iy, dy || dx)) return; }
+    zoomBy(Math.exp(-(dy || dx) * 0.0018), x, y);
+    return;
+  }
+  if (pinch) { zoomBy(Math.exp(-dy * 0.01), x, y); return; }
+  if ((IS_MAC ? e.metaKey : e.ctrlKey) || e.shiftKey) { panBy(-(dy || dx), 0); return; }
+  if (app.mode === 'viewer') {
+    if (Math.abs(dx) > Math.abs(dy) * 2) return;
+    zoomBy(Math.exp(-dy * 0.0018), x, y);
+    return;
+  }
+  panBy(-dx, -dy);
+}
+
+// Fora da imagem (e longe de objetos, alças e máscaras) o clique arrasta a tela.
+function outsideImage(ix, iy, sx, sy) {
+  const d = app.doc;
+  if (!d || app.crop || app.mode !== 'edit') return false;
+  const m = brushTool() ? app.brush.size / 2 : 0;
+  if (ix >= -m && iy >= -m && ix <= d.width + m && iy <= d.height + m) return false;
+  const sel = selectedObj();
+  if (sel && hitHandle(sel, sx, sy)) return false;
+  if (d.objects.some((o) => hitTest(o, ix, iy, 6 / view.zoom))) return false;
+  if (app.hooks.devCursor?.(ix, iy, sx, sy)) return false;
+  if (app.detections?.length && detectionAt(sx, sy, ix, iy, true)) return false;
+  return true;
 }
 
 function onDblClick(e) {
@@ -671,6 +748,11 @@ function onDown(e) {
     return;
   }
   if (app.mode !== 'edit') return;
+  if (e.button === 0 && outsideImage(ix, iy, sx, sy)) {
+    drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy, moved: false, outside: true };
+    canvas.style.cursor = 'grabbing';
+    return;
+  }
   if (app.colorKey && e.button === 0) {
     if (ix >= 0 && iy >= 0 && ix < d.width && iy < d.height) emit('colorkey-pick', { x: ix, y: iy, rgb: sampleBase(ix, iy, 1), add: e.shiftKey, remove: e.altKey });
     return;
@@ -712,7 +794,11 @@ function onDown(e) {
     } else if (app.maskTool === 'box') drag = { type: 'box-select', x0: ix, y0: iy, x1: ix, y1: iy };
     else if (app.maskTool === 'wand') {
       ensureMask();
-      const m = magicWand(canvasData(d.base), ix, iy, app.wandTolerance ?? 32, app.wandContiguous !== false);
+      // Varinha no alvo (camada ativa ou foto); a seleção volta em pixels da foto.
+      const T = target();
+      const [tx, ty] = toTarget(ix, iy);
+      if (tx < 0 || ty < 0 || tx >= T.width || ty >= T.height) return;
+      const m = maskToDoc(magicWand(canvasData(T.base), Math.floor(tx), Math.floor(ty), app.wandTolerance ?? 32, app.wandContiguous !== false));
       app.mask.data = e.altKey ? subtractMask(app.mask.data, m) : unionMask(app.mask.data, m);
       maskChanged();
       emit('mask-updated');
@@ -826,6 +912,8 @@ function onMove(e) {
     if (brushTool() || app.devMask || (app.tool === 'pen' && app.panel === 'draw')) requestRender();
     const dc = app.mode === 'edit' && !app.crop ? app.hooks.devCursor?.(ix, iy, sx, sy) : '';
     if (dc) { canvas.style.cursor = dc; return; }
+    if (!spaceDown && outsideImage(ix, iy, sx, sy)) { canvas.style.cursor = 'grab'; return; }
+    if (!spaceDown && canvas.style.cursor === 'grab' && app.mode === 'edit') updateCursor();
     if (app.mode === 'edit' && app.tool === 'select' && !app.crop) {
       const o = selectedObj();
       const hnd = o && hitHandle(o, sx, sy);
@@ -989,7 +1077,7 @@ function onUp(e) {
   updateCursor();
   if (dr.type === 'dev') { const [sx, sy] = local(e); const [ix, iy] = toImage(sx, sy); app.hooks.devPointer?.('up', ix, iy, e, sx, sy); }
   if (dr.type === 'collage') { const [sx, sy] = local(e); const [ix, iy] = toImage(sx, sy); app.hooks.collagePointer?.('up', ix, iy, e, sx, sy); }
-  if (dr.type === 'pan' && !dr.moved && app.mode === 'edit' && app.tool === 'select') { app.selected = null; emit('selection'); }
+  if (dr.type === 'pan' && !dr.moved && !dr.outside && app.mode === 'edit' && app.tool === 'select') { app.selected = null; emit('selection'); }
   if (dr.type === 'move' && !dr.moved) d.history.pop();
   if (dr.type === 'create') {
     const o = dr.o;

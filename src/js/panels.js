@@ -5,7 +5,8 @@ import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow
 import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, FILTER_CATS, applyAdjustments, autoEnhance, isIdentity } from './adjust.js';
 import { canvasData, dataToCanvas, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc, makeCanvas, ctx2d } from './doc.js';
 import { requestRender, fit, ensureMask, maskChanged, insertPoint, shrinkToFit, cropInside, updateCursor, view } from './stage.js';
-import { FONTS, newId, bbox } from './objects.js';
+import { FONTS, newId, bbox, primeRaster, isImageLayer, rasterOf } from './objects.js';
+import { target, toTarget, maskToTarget, maskToDoc, activeLayer, setActiveLayer } from './target.js';
 import { EMOJI_GROUPS, STICKER_CATS, vectorStickers, vectorSVG, badgeVariants, badgeSVG, iconStickerSVG, ICON_STICKERS, svgURL, emojiURL, PALETTES, BADGE_SHAPE_IDS } from './stickers.js';
 import { icon } from './icons.js';
 import * as ops from './ops.js';
@@ -18,11 +19,13 @@ import { developPanel } from './develop-ui.js';
 import { brushControls, penControls } from './brush-ui.js';
 import { SKY_PRESETS, drawSky } from './retouch.js';
 import { retouchPanel } from './retouch-ui.js';
-import { layersPanel } from './layers-ui.js';
+import { layersPanel, layerName } from './layers-ui.js';
+import { withKbd } from './keymap.js';
 import { vignetteSection } from './vignette-ui.js';
 
 const TABS = [
   { id: 'collage', icon: 'layout', when: () => !!app.doc?.collage },
+  { id: 'layers', icon: 'layers' },
   { id: 'adjust', icon: 'sliders' },
   { id: 'filters', icon: 'aperture' },
   { id: 'crop', icon: 'crop' },
@@ -31,7 +34,6 @@ const TABS = [
   { id: 'comic', icon: 'balloon' },
   { id: 'remove', icon: 'wand' },
   { id: 'retouch', icon: 'face' },
-  { id: 'layers', icon: 'layers' },
   { id: 'export', icon: 'download' },
 ];
 
@@ -89,7 +91,7 @@ export function openPanel(id) {
 
 function leavePanel(from) {
   if (from === 'crop' && app.crop) { app.crop = null; fit(); }
-  if (from === 'remove') { exitMask(); app.signatureMode = false; app.colorKey = null; app.ckPreview = null; if (app.tool.startsWith('alpha')) app.tool = 'select'; app.detections = []; }
+  if (from === 'remove') { exitMask(); app.signatureMode = false; if (app.colorKey) ckRestore(); app.colorKey = null; app.ckPreview = null; if (app.tool.startsWith('alpha')) app.tool = 'select'; app.detections = []; }
   if (from === 'draw' && app.tool === 'pick') app.tool = 'select';
   if (from === 'retouch' && app.tool.startsWith('rt-')) app.tool = 'select';
 }
@@ -104,6 +106,8 @@ export function renderPanel() {
   const fn = { collage: collagePanel, adjust: develop ? developPanel : adjustPanel, filters: filtersPanel, crop: cropPanel, draw: drawPanel, stickers: stickersPanel, comic: comicPanel, retouch: retouchPanel, layers: layersPanel, remove: removePanel, export: exportPanel }[app.panel];
   const headKey = app.panel === 'adjust' && develop ? 'develop' : app.panel;
   body.append(h('div', { class: 'panel-head' }, h('h3', {}, t(`tab_${headKey}`)), h('p', {}, t(`tab_${headKey}_desc`))));
+  const tb = targetBanner(app.panel);
+  if (tb) body.append(tb);
   fn?.(body);
   // Redesenhar o painel não pode jogar a rolagem para o topo.
   if (app.panelKeepScroll !== false) body.scrollTop = keep;
@@ -111,11 +115,33 @@ export function renderPanel() {
 
 const section = (title, ...children) => h('section', { class: 'psec' }, title ? h('h4', {}, title) : null, ...children);
 
+// Barra no topo dos painéis de edição: em que camada as edições (e a IA) vão
+// acontecer, com a lista para trocar. Só aparece quando há camadas de imagem.
+const TARGET_PANELS = ['adjust', 'filters', 'retouch', 'remove'];
+export function targetBanner(panel) {
+  const d = app.doc;
+  if (!d || !TARGET_PANELS.includes(panel)) return null;
+  const layers = d.objects.filter((o) => isImageLayer(o) && !o.locked);
+  if (!layers.length) return null;
+  const o = activeLayer();
+  const thumb = makeCanvas(40, 30);
+  try {
+    const src = o ? (rasterOf(o) || null) : d.preview();
+    if (src) { const k = Math.min(40 / src.width, 30 / src.height); ctx2d(thumb).drawImage(src, (40 - src.width * k) / 2, (30 - src.height * k) / 2, src.width * k, src.height * k); }
+  } catch { /* miniatura opcional */ }
+  const opts = [{ value: '', label: t('layer_background_photo') }, ...[...layers].reverse().map((x) => ({ value: x.id, label: layerName(x) }))];
+  return h('div', { class: `target-bar ${o ? 'on-layer' : ''}`, title: t('target_hint') },
+    h('span', { class: 'tb-thumb' }, thumb),
+    h('span', { class: 'tb-txt' }, h('small', {}, t('target_editing')),
+      select(opts, o?.id || '', (v) => { app.selected = v || null; if (v) app.tool = 'select'; emit('selection'); requestRender(); renderPanel(); }, 'tb-sel')));
+}
+on('target', () => { if ((TARGET_PANELS.includes(app.panel) || app.panel === 'layers') && app.mode === 'edit') renderPanel(); requestRender(); });
+
 // ---------- ajustes ----------
 let sliding = false;
 const sliderRefs = {};
 function adjustPanel(el) {
-  const d = app.doc;
+  const d = target();
   const fb = filterBanner();
   if (fb) el.append(fb);
   el.append(h('div', { class: 'row gap' },
@@ -165,7 +191,7 @@ function recolorSection() {
     btn(t('recolor_apply'), 'droplet', () => run(() => ops.replaceColor({ from: st.from, to: st.to, tolerance: st.tolerance || undefined, strength: st.strength }), t('recolor_done')), 'primary full'));
 }
 
-function refreshSliders() { for (const [k, s] of Object.entries(sliderRefs)) if (s.isConnected) s.set(app.doc.adjust[k] || 0); }
+function refreshSliders() { const d = target(); for (const [k, s] of Object.entries(sliderRefs)) if (s.isConnected) s.set(d.adjust[k] || 0); }
 
 function compareButton() {
   const b = btn(t('compare'), 'contrast', null, 'ghost grow', t('compare_hint'));
@@ -184,10 +210,11 @@ const fthumbs = { key: '', map: new Map(), src: null };
 let thumbJob = 0;
 
 function filtersPanel(el) {
-  const d = app.doc;
+  const d = target();
   const key = `${d.baseVersion}|${d.width}x${d.height}|${JSON.stringify(d.adjust)}`;
   if (fthumbs.key !== key) {
-    const proxy = d._proxy && d._proxyVersion === d.baseVersion ? d._proxy : d.base;
+    // Miniaturas do alvo: a camada ativa ou a foto.
+    const proxy = !d.isLayer && d._proxy && d._proxyVersion === d.baseVersion ? d._proxy : d.base;
     fthumbs.key = key; fthumbs.map = new Map(); fthumbs.src = canvasData(scaledCanvas(proxy, 150));
   }
   const toggleCat = (c) => { if (c === 'all') filterCats.clear(); else if (filterCats.has(c)) filterCats.delete(c); else filterCats.add(c); renderPanel(); };
@@ -249,7 +276,7 @@ function filtersPanel(el) {
 let lastFilterClick = { id: '', at: 0 };
 // Os ajustes valem por cima do filtro: abre o painel de ajustes com ele aplicado.
 function customizeFilter() {
-  const d = app.doc;
+  const d = app.doc && target();
   if (!d || d.filter === 'none') return;
   openPanel('adjust');
   const cur = FILTERS.find((f) => f.id === d.filter);
@@ -258,7 +285,7 @@ function customizeFilter() {
 
 // Faixa no topo dos ajustes: lembra que há um filtro aplicado por baixo.
 export function filterBanner() {
-  const d = app.doc;
+  const d = app.doc && target();
   if (!d || d.filter === 'none') return null;
   const cur = FILTERS.find((f) => f.id === d.filter);
   return h('div', { class: 'filter-banner' }, iconEl('aperture', 15),
@@ -449,7 +476,7 @@ function setProp(k, v, objKey = k) {
 
 function drawPanel(el) {
   const d = app.doc;
-  const grid = h('div', { class: 'tool-grid' }, DRAW_TOOLS.map(([id, ic, key]) => h('button', { class: `tool ${app.tool === id ? 'on' : ''}`, title: `${t(`tool_${id}`)} (${key})`, onclick: () => setTool(id) }, iconEl(ic, 18), h('span', {}, t(`tool_${id}`)))));
+  const grid = h('div', { class: 'tool-grid' }, DRAW_TOOLS.map(([id, ic]) => h('button', { class: `tool ${app.tool === id ? 'on' : ''}`, title: withKbd(t(`tool_${id}`), `tool_${id}`), onclick: () => setTool(id) }, iconEl(ic, 18), h('span', {}, t(`tool_${id}`)))));
   el.append(grid);
   const o = selected();
   const kind = o?.type || app.tool;
@@ -748,7 +775,7 @@ async function run(fn, okMsg) {
 }
 
 function removePanel(el) {
-  const d = app.doc;
+  const d = target();
   if (app.signatureMode) return signaturePanel(el);
   if (app.colorKey) return colorKeyPanel(el);
   if (app.maskActive) return maskPanel(el);
@@ -810,7 +837,9 @@ export async function magicErase() {
   const m = app.mask.data.slice();
   app.mask.data.fill(0); maskChanged();
   if (maskArea(m) < 4) return;
-  await run(() => ops.fillMask(m, 'magic-erase'));
+  const tm = maskToTarget(m);
+  if (maskArea(tm) < 4) { toast(t('outside_layer'), 'info'); return; }
+  await run(() => ops.fillMask(tm, 'magic-erase'));
   if (app.maskActive) { ensureMask(); maskChanged(); }
   requestRender();
   return d;
@@ -821,7 +850,7 @@ export async function magicErase() {
 // na foto fica; o resto é descartado.
 export function leaveModes() {
   if (app.crop) { app.crop = null; fit(); }
-  if (app.colorKey) { app.colorKey = null; app.ckPreview = null; }
+  if (app.colorKey) { app.colorKey = null; app.ckPreview = null; ckRestore(); }
   if (app.maskActive) { exitMask(); app.maskKeep = false; }
   if (app.signatureMode) { app.signatureMode = false; app.refineSource = app.signatureSource; }
   if (app.skyEdit) app.skyEdit = null;
@@ -831,14 +860,14 @@ export function leaveModes() {
 
 // ---------- mudar céu ----------
 async function enterSky() {
-  const d = app.doc;
+  const d = target();
   const mask = await ops.skyMask();
   app.skyEdit = { source: d.base, mask, preset: 'blue', custom: null, harmonize: 40 };
   d.checkpoint('sky');
   applySky();
 }
 function applySky() {
-  const d = app.doc, se = app.skyEdit;
+  const d = target(), se = app.skyEdit;
   if (!se) return;
   d.base = ops.composeSkyCanvas(se.source, se.mask, se.custom || se.preset, se.harmonize / 100);
   d.baseVersion++; d.touch(); requestRender(); renderPanel();
@@ -890,9 +919,25 @@ function aiWhere(el) {
 }
 
 // ---------- remover por cor (conta-gotas ao vivo) ----------
-const ckState = { proxy: null, key: '', timer: 0 };
+const ckState = { proxy: null, key: '', timer: 0, orig: null, src: null, id: null };
+// Camada ativa: a prévia entra no lugar dos pixels da camada só na tela; a
+// imagem original fica guardada para amostrar, aplicar ou voltar.
+function ckSource() {
+  const T = target();
+  if (!T.isLayer) return { T, canvas: T.base, layer: null };
+  if (!ckState.orig || ckState.id !== T.layer.id) { ckState.orig = T.base; ckState.src = T.layer.src; ckState.id = T.layer.id; }
+  return { T, canvas: ckState.orig, layer: T.layer };
+}
+export function ckRestore() {
+  if (ckState.orig && ckState.src) primeRaster(ckState.src, ckState.orig);
+  ckState.orig = null; ckState.src = null; ckState.id = null;
+  requestRender();
+}
+// Cor sob o cursor, lida do alvo original (para a tela e o conta-gotas).
+app.hooks.sampleSource = () => (app.colorKey && ckState.orig ? ckState.orig : null);
 export function enterColorKey() {
   const d = app.doc;
+  ckRestore();
   app.colorKey = { samples: [], seeds: [], tolerance: 22, softness: 12, contiguous: true, despill: true, invert: false };
   app.ckPreview = null;
   app.selected = null;
@@ -900,19 +945,21 @@ export function enterColorKey() {
   d.checkpoint('color-key-start'); d.history.pop();
   updateCursor(); renderPanel(); requestRender();
 }
-function exitColorKey() { app.colorKey = null; app.ckPreview = null; updateCursor(); renderPanel(); requestRender(); }
+function exitColorKey() { app.colorKey = null; app.ckPreview = null; ckRestore(); updateCursor(); renderPanel(); requestRender(); }
 const ckOpts = (k, scale = 1) => ({ samples: k.samples.map((s) => s.rgb), seeds: k.seeds.map(([x, y]) => [x * scale, y * scale]), tolerance: k.tolerance * 0.6, softness: k.softness * 0.3, contiguous: k.contiguous, despill: k.despill, invert: k.invert });
 export function colorKeyPreview() {
-  const d = app.doc, k = app.colorKey;
-  if (!d || !k) return;
+  const k = app.colorKey;
+  if (!app.doc || !k) return;
   clearTimeout(ckState.timer);
   ckState.timer = setTimeout(() => {
     if (!app.colorKey) return;
-    const key = `${d.baseVersion}|${d.width}`;
-    if (ckState.key !== key) { ckState.key = key; ckState.proxy = canvasData(scaledCanvas(d.base, 1100)); }
-    if (!k.samples.length) { app.ckPreview = null; requestRender(); return; }
-    const sc = ckState.proxy.width / d.width;
-    app.ckPreview = dataToCanvas(colorKey(ckState.proxy, ckOpts(k, sc)));
+    const { T, canvas, layer } = ckSource();
+    const key = `${layer ? layer.id : T.baseVersion}|${canvas.width}`;
+    if (ckState.key !== key) { ckState.key = key; ckState.proxy = canvasData(scaledCanvas(canvas, 1100)); }
+    if (!k.samples.length) { app.ckPreview = null; if (layer) primeRaster(ckState.src, canvas); requestRender(); return; }
+    const sc = ckState.proxy.width / canvas.width;
+    const pv = dataToCanvas(colorKey(ckState.proxy, ckOpts(k, sc)));
+    if (layer) { app.ckPreview = null; primeRaster(ckState.src, pv); } else app.ckPreview = pv;
     requestRender();
   }, 16);
 }
@@ -936,22 +983,34 @@ function colorKeyPanel(el) {
     btn(t('cancel'), 'x', () => exitColorKey(), 'ghost full')));
 }
 async function applyColorKey() {
-  const d = app.doc, k = app.colorKey;
+  const k = app.colorKey;
   if (!k?.samples.length) return;
   const b = busy(t('removing_bg'), t('rm_color'), { onCancel: () => ops.cancelAI() });
   try {
-    const out = await pixelJob('colorKey', { img: canvasData(d.base), opts: ckOpts(k, 1) });
-    app.refineSource = d.base;
-    d.setBase(dataToCanvas(out), 'color-key');
+    const { T, canvas, layer } = ckSource();
+    const out = await pixelJob('colorKey', { img: canvasData(canvas), opts: ckOpts(k, 1) });
+    if (layer) ckRestore();
+    app.refineSource = canvas;
+    T.setBase(dataToCanvas(out), 'color-key');
     app.colorKey = null; app.ckPreview = null;
     emit('doc-changed');
     toast(t('ck_done'), 'ok');
   } catch (err) { showError(err); }
   finally { b.done(); updateCursor(); renderPanel(); requestRender(); }
 }
-on('colorkey-pick', ({ x, y, rgb, add, remove }) => {
+on('colorkey-pick', (ev) => {
   const k = app.colorKey;
   if (!k) return;
+  const { add, remove } = ev;
+  let { x, y, rgb } = ev;
+  // Camada ativa: o ponto e a cor vêm dos pixels originais da camada.
+  const src = ckSource();
+  if (src.layer) {
+    [x, y] = toTarget(x, y);
+    if (x < 0 || y < 0 || x >= src.canvas.width || y >= src.canvas.height) return;
+    const px = ctx2d(src.canvas).getImageData(Math.floor(x), Math.floor(y), 1, 1).data;
+    rgb = [px[0], px[1], px[2]];
+  }
   if (remove) {
     // Alt+clique: tira a amostra mais parecida.
     let bi = -1, bd = Infinity;
@@ -973,7 +1032,7 @@ async function detectionsToMask() {
   const sel = app.detections.filter((x) => x.on);
   if (!sel.length) throw new Error(t('nothing_selected'));
   const b = busy(t('selecting'), '', { onCancel: () => ops.cancelAI() });
-  try { const m = await ops.masksForDetections(sel, b); ensureMask(); app.mask.data = app.mask.data.map((v, i) => Math.max(v, m[i])); maskChanged(); } finally { b.done(); }
+  try { const m = maskToDoc(await ops.masksForDetections(sel, b)); ensureMask(); app.mask.data = app.mask.data.map((v, i) => Math.max(v, m[i])); maskChanged(); } finally { b.done(); }
   app.detections = app.detections.filter((x) => !x.on); requestRender(); emit('detections');
 }
 on('detections-to-mask', () => run(detectionsToMask));
@@ -1018,15 +1077,15 @@ function maskPanel(el) {
 
   const has = area > 0;
   el.append(h('div', { class: 'sticky-actions col' },
-    app.maskKeep ? null : btn(t('remove_fill'), 'wand', () => run(async () => { const m = app.mask.data; exitMask(); app.maskKeep = false; await ops.fillMask(m); }, t('object_removed')), `primary full ${has ? '' : 'disabled'}`),
+    app.maskKeep ? null : btn(t('remove_fill'), 'wand', () => run(async () => { const m = maskToTarget(app.mask.data); exitMask(); app.maskKeep = false; if (maskArea(m) < 4) throw new Error(t('outside_layer')); await ops.fillMask(m); }, t('object_removed')), `primary full ${has ? '' : 'disabled'}`),
     h('div', { class: 'row gap' },
-      btn(t('keep_selection'), 'scissors', () => { const m = featherMask(app.mask.data, d.width, d.height, 1); exitMask(); app.maskKeep = false; ops.cutoutMask(m, true); renderPanel(); toast(t('cutout_done'), 'ok'); }, `${app.maskKeep ? 'primary' : 'ghost'} grow`),
-      btn(t('make_transparent'), 'eraser', () => { const m = featherMask(app.mask.data, d.width, d.height, 1); exitMask(); ops.cutoutMask(m, false); renderPanel(); }, 'ghost grow')),
+      btn(t('keep_selection'), 'scissors', () => { const m = maskToTarget(featherMask(app.mask.data, d.width, d.height, 1)); exitMask(); app.maskKeep = false; ops.cutoutMask(m, true); renderPanel(); toast(t('cutout_done'), 'ok'); }, `${app.maskKeep ? 'primary' : 'ghost'} grow`),
+      btn(t('make_transparent'), 'eraser', () => { const m = maskToTarget(featherMask(app.mask.data, d.width, d.height, 1)); exitMask(); ops.cutoutMask(m, false); renderPanel(); }, 'ghost grow')),
     btn(t('cancel'), 'x', () => { exitMask(); app.maskKeep = false; app.detections = []; renderPanel(); requestRender(); }, 'ghost full')));
 }
 
 function applySignature() {
-  const d = app.doc;
+  const d = target();
   d.base = ops.signature(app.sigOpts);
   d.baseVersion++; d.touch(); requestRender();
 }
