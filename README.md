@@ -49,11 +49,11 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 | 🎨 | **85 filtros** | Essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ, com intensidade de 0 a 100% |
 | ✂️ | **Remover e trocar** | Fundo (com proteção do assunto), pessoas e objetos (IA), **remover o assunto**, **borracha mágica**, mudar o céu, olhos vermelhos, seleção invertida clara, preenchimento sensível ao conteúdo sem IA, varinha mágica, remoção e **troca de cor** |
 | 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, **setas afiladas e em bloco**, contorno e brilho, **estilos rápidos**, texto, numeração, desfocar e pixelizar · formas editáveis com um clique · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro |
-| 🎞️ | **Animação** | Textos, formas e adesivos animados (19 animações) tocando juntos em loop · exporta **GIF animado**, **WebP animado** e **figurinha animada** · prévia ao vivo |
+| 🎞️ | **Animação e GIF** | Abre, toca e **edita GIFs animados** (WebP animado e APNG também) sem perder a animação · textos, formas e adesivos animados (19 animações) · exporta **GIF animado**, **vídeo MP4**, **WebP animado** e **figurinha animada** · envia ao WhatsApp como GIF ou vídeo |
 | 🧩 | **Colagens e revistas** | 1 a 60 fotos por página, 13 famílias de disposição, 20 designs, molduras, fundos, várias páginas · exporta PDF, CBZ ou imagens |
 | 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · no Android, **Adicionar ao WhatsApp** instala o pacote como figurinhas · envio rápido da foto e do GIF animado |
 | 🔳 | **QR Code** | Link, texto, Wi-Fi, Pix, WhatsApp, contato, e-mail, telefone, SMS, localização e evento · estilos, degradê e logotipo · PNG, JPG ou SVG |
-| 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, AVIF, BMP, TIFF, ICO, SVG e PDF |
+| 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, GIF, AVIF, BMP, TIFF, ICO, SVG e PDF |
 | ✨ | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto (ou só a camada ativa) e faz as edições pedidas em linguagem natural · [chaves grátis](#-ia-grátis-como-conseguir-uma-chave) |
 
 ### Interface
@@ -232,6 +232,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **1.4.1** (12/12/2026) | 💻 Desktop · 📱 Android | Animação chega animada no WhatsApp (GIF ou vídeo MP4); GIFs animados tocam no visualizador e podem ser editados sem perder a animação; exportação em vídeo MP4. |
 | **1.4.0** (12/12/2026) | 💻 Desktop · 📱 Android | Textos e formas animados, exportação em GIF, WebP e figurinha animada; figurinhas instaladas direto no WhatsApp; setas e formas premium com contorno e brilho; formas editáveis com um clique; busca e atualização online de perfis de lente; Remover mais simples e preciso; gestos e toque longo no Android. |
 | **1.3.2** (12/12/2026) | 💻 Desktop · 📱 Android | Correções com IA sem o erro `GFP-APP-4350`; a camada ativa vira o alvo das edições e da IA; navegação com Alt, Ctrl e Shift + rolagem e mão para arrastar; atalhos personalizáveis com volta ao padrão; guia de chaves de IA grátis. |
 | **1.3.1** (12/12/2026) | 💻 Desktop · 📱 Android | Botões dos avisos voltam a responder ao clique e ao toque; atualização pelo app no Android 15+ concluída do início ao fim. |
@@ -337,7 +338,8 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 - **Retouch:** skin smoothing, blemishes, skin tone, eyes, eye color, teeth, lips, face and nose reshaping, body and hair color.
 - **Layers** with 16 blend modes and layer styles; the **active layer** receives adjustments, filters, retouching, removal and AI · **configurable vignettes** · **85 filters** · brushes with 13 tips.
 - **Remove and replace:** background, people and objects (AI), magic eraser, sky replacement, red eye, content-aware fill and color swap.
-- **Animated texts and shapes** (19 animations) exported as **animated GIF**, animated WebP or animated WhatsApp stickers; on Android, **Add to WhatsApp** installs real sticker packs.
+- **Animated GIFs:** open, play and **edit** animated GIF, WebP and APNG without losing the animation.
+- **Animated texts and shapes** (19 animations) exported as **animated GIF**, **MP4 video**, animated WebP or animated WhatsApp stickers; WhatsApp receives animations as GIF or video; on Android, **Add to WhatsApp** installs real sticker packs.
 - **Premium shapes:** tapered and block arrows, outlines, gloss and quick styles; shapes stay editable with one click.
 - **Collages and comic pages**, stickers and animated WhatsApp stickers, QR codes, printing and export to PNG, JPG, WebP, AVIF, TIFF, SVG and PDF.
 - **Multi-model AI** (Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg, Photoroom) and an **Assistant** that edits from plain-language requests. AI is optional and runs in the cloud with your own key. **Free keys:** Google Gemini ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)), Groq ([console.groq.com/keys](https://console.groq.com/keys)), OpenRouter free models, or Ollama running locally with no key; the app shows the steps in *AI & models*.
@@ -358,7 +360,8 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 - **Retoque:** piel, imperfecciones, tono de piel, ojos, color de ojos, dientes, labios, rostro, nariz, cuerpo y color del cabello.
 - **Capas** con 16 modos de fusión y estilos; la **capa activa** recibe ajustes, filtros, retoques, eliminación e IA · **viñetas configurables** · **85 filtros** · pinceles con 13 puntas.
 - **Quitar y reemplazar:** fondo, personas y objetos (IA), borrador mágico, cambiar el cielo, ojos rojos, relleno según el contenido y cambio de color.
-- **Textos y formas animados** (19 animaciones) exportados como **GIF animado**, WebP animado o stickers animados de WhatsApp; en Android, **Añadir a WhatsApp** instala paquetes de stickers de verdad.
+- **GIF animados:** abre, reproduce y **edita** GIF, WebP y APNG animados sin perder la animación.
+- **Textos y formas animados** (19 animaciones) exportados como **GIF animado**, **vídeo MP4**, WebP animado o stickers animados de WhatsApp; a WhatsApp la animación llega como GIF o vídeo; en Android, **Añadir a WhatsApp** instala paquetes de stickers de verdad.
 - **Formas premium:** flechas afiladas y en bloque, contorno, brillo y estilos rápidos; las formas se editan con un clic.
 - **Collages y páginas de cómic**, stickers y stickers animados de WhatsApp, códigos QR, impresión y exportación a PNG, JPG, WebP, AVIF, TIFF, SVG y PDF.
 - **IA multimodelo** y un **Asistente** que edita con pedidos en lenguaje natural. La IA es opcional y funciona en la nube con tu propia clave. **Claves gratis:** Google Gemini ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)), Groq ([console.groq.com/keys](https://console.groq.com/keys)), los modelos gratis de OpenRouter u Ollama en tu computadora, sin clave; la app muestra el paso a paso en *IA y modelos*.

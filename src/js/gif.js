@@ -226,3 +226,91 @@ export function lzwDecode(data, minCode, count) {
   }
   return out;
 }
+
+// ---------- leitura completa (abrir GIF animado) ----------
+// Devolve os quadros já compostos (RGBA do tamanho da tela do GIF), com o
+// tempo de cada um em ms. Respeita paleta local, entrelaçamento,
+// transparência e os modos de descarte 0–3.
+export function decodeGIF(u8, { maxFrames = 1000 } = {}) {
+  const sig = String.fromCharCode(...u8.subarray(0, 6));
+  if (sig !== 'GIF89a' && sig !== 'GIF87a') throw new Error('not-gif');
+  const W = u8[6] | (u8[7] << 8), H = u8[8] | (u8[9] << 8);
+  if (!W || !H) throw new Error('gif-size');
+  let o = 13;
+  let gct = null;
+  const gFlags = u8[10];
+  if (gFlags & 0x80) { const n = 2 << (gFlags & 7); gct = u8.subarray(o, o + 3 * n); o += 3 * n; }
+  const canvas = new Uint8ClampedArray(W * H * 4);
+  const frames = [];
+  let loop = null;
+  let gce = { delay: 0, trans: -1, disposal: 0 };
+  const subBlocks = () => {
+    let len = 0, p = o;
+    while (p < u8.length && u8[p]) { len += u8[p]; p += u8[p] + 1; }
+    const out = new Uint8Array(len);
+    let k = 0;
+    while (o < u8.length && u8[o]) { const n = u8[o]; out.set(u8.subarray(o + 1, o + 1 + n), k); k += n; o += n + 1; }
+    o++;
+    return out;
+  };
+  while (o < u8.length && frames.length < maxFrames) {
+    const b = u8[o++];
+    if (b === 0x3b) break;
+    if (b === 0x21) {
+      const label = u8[o++];
+      if (label === 0xf9 && u8[o] >= 4) {
+        const f = u8[o + 1];
+        gce = { disposal: (f >> 2) & 7, trans: f & 1 ? u8[o + 4] : -1, delay: (u8[o + 2] | (u8[o + 3] << 8)) * 10 };
+        o += u8[o] + 1;
+        while (u8[o]) o += u8[o] + 1;
+        o++;
+      } else if (label === 0xff && String.fromCharCode(...u8.subarray(o + 1, o + 12)) === 'NETSCAPE2.0') {
+        loop = u8[o + 14] | (u8[o + 15] << 8);
+        while (u8[o]) o += u8[o] + 1;
+        o++;
+      } else { while (o < u8.length && u8[o]) o += u8[o] + 1; o++; }
+    } else if (b === 0x2c) {
+      const fx = u8[o] | (u8[o + 1] << 8), fy = u8[o + 2] | (u8[o + 3] << 8);
+      const fw = u8[o + 4] | (u8[o + 5] << 8), fh = u8[o + 6] | (u8[o + 7] << 8);
+      const flags = u8[o + 8];
+      o += 9;
+      let pal = gct;
+      if (flags & 0x80) { const n = 2 << (flags & 7); pal = u8.subarray(o, o + 3 * n); o += 3 * n; }
+      const interlaced = !!(flags & 0x40);
+      const minCode = u8[o++];
+      const data = subBlocks();
+      const idx = lzwDecode(data, minCode, fw * fh);
+      // Descarte 3: guarda a tela para voltar depois deste quadro.
+      const keep = gce.disposal === 3 ? canvas.slice() : null;
+      const rows = interlaced ? interlaceRows(fh) : null;
+      for (let r = 0; r < fh; r++) {
+        const y = fy + (rows ? rows[r] : r);
+        if (y >= H) continue;
+        for (let x = 0; x < fw; x++) {
+          const k = r * fw + x;
+          if (k >= idx.length) break;
+          const ci = idx[k];
+          if (ci === gce.trans || !pal || ci * 3 + 2 >= pal.length) continue;
+          const X = fx + x;
+          if (X >= W) continue;
+          const p = (y * W + X) * 4;
+          canvas[p] = pal[ci * 3]; canvas[p + 1] = pal[ci * 3 + 1]; canvas[p + 2] = pal[ci * 3 + 2]; canvas[p + 3] = 255;
+        }
+      }
+      // Navegadores tratam atrasos de 0–10 ms como 100 ms.
+      frames.push({ data: canvas.slice(), delay: gce.delay <= 10 ? 100 : gce.delay });
+      if (gce.disposal === 2) {
+        for (let y = fy; y < Math.min(H, fy + fh); y++) canvas.fill(0, (y * W + fx) * 4, (y * W + Math.min(W, fx + fw)) * 4);
+      } else if (keep) canvas.set(keep);
+      gce = { delay: 0, trans: -1, disposal: 0 };
+    } else break;
+  }
+  if (!frames.length) throw new Error('gif-empty');
+  return { width: W, height: H, frames, loop };
+}
+
+function interlaceRows(h) {
+  const rows = [];
+  for (const [start, step] of [[0, 8], [4, 8], [2, 4], [1, 2]]) for (let y = start; y < h; y += step) rows.push(y);
+  return rows;
+}

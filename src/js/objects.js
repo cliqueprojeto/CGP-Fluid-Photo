@@ -803,10 +803,10 @@ export function drawObjectAt(ctx, o, source, redraw, k, t, D) {
 
 // k = escala da fonte em relação à imagem (a prévia na tela é reduzida).
 // t: tempo da animação em segundos (null = parado, como na edição).
-export function drawAll(ctx, objects, source, w, h, redraw, k = 1, t = null) {
+export function drawAll(ctx, objects, source, w, h, redraw, k = 1, t = null, loop = 0) {
   if (t == null) for (const o of objects) drawObject(ctx, o, source, redraw, k);
   else {
-    const D = loopSeconds(objects);
+    const D = loop || loopSeconds(objects);
     for (const o of objects) drawObjectAt(ctx, o, source, redraw, k, t, D);
   }
   drawSpotlights(ctx, objects, w, h);

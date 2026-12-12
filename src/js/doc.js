@@ -4,6 +4,8 @@
 import { ADJUST_DEFAULTS, applyAdjustments, isIdentity } from './adjust.js';
 import { isRaw } from './exif.js';
 import { drawAll, transformObject } from './objects.js';
+import { frameAt, totalSeconds } from './animated.js';
+import { loopSeconds } from './anim.js';
 
 const PREVIEW_MAX = 2200;
 const HISTORY_MAX = 60;
@@ -125,6 +127,10 @@ export class Doc {
     this.filter = 'none';
     this.filterStrength = 100;
     this.objects = [];
+    // Imagem animada (GIF, WebP, APNG): quadros originais, tempos em ms e a
+    // referência do quadro 1. O que a edição muda na base (comparada à
+    // referência) vale para todos os quadros.
+    this.anim = null;
     // Colagem/página de HQ: a base é desenhada a partir desta descrição.
     this.collage = null;
     this.history = [];
@@ -141,7 +147,7 @@ export class Doc {
 
   snapshot(label = '') {
     this.refresh();
-    return { label, base: this.base, objects: structuredClone(this.objects), adjust: structuredClone(this.adjust), filter: this.filter, filterStrength: this.filterStrength, collage: this.collage ? structuredClone(this.collage) : null };
+    return { label, base: this.base, anim: this.anim, objects: structuredClone(this.objects), adjust: structuredClone(this.adjust), filter: this.filter, filterStrength: this.filterStrength, collage: this.collage ? structuredClone(this.collage) : null };
   }
 
   // A colagem atualiza a base com atraso durante arrastos; isto garante a versão final.
@@ -150,6 +156,7 @@ export class Doc {
   restore(s) {
     if (s.base !== this.base) this.baseVersion++;
     this.base = s.base;
+    if (s.anim !== this.anim) { this.anim = s.anim || null; this._frameCache = null; }
     this.objects = structuredClone(s.objects);
     this.adjust = structuredClone(s.adjust);
     this.collage = s.collage ? structuredClone(s.collage) : null;
@@ -239,15 +246,15 @@ export class Doc {
 
   // Um quadro da animação das camadas no tempo t (s). A foto ajustada vem
   // pronta (base) para não refazer os ajustes a cada quadro; scale reduz.
-  renderAt(t, { base = null, scale = 1 } = {}) {
-    const src = base || this.render({ objects: false });
+  renderAt(t, { base = null, scale = 1, loop = 0 } = {}) {
+    const src = typeof base === 'function' ? base(t) : (base || this.render({ objects: false }));
     const W = Math.max(1, Math.round(this.width * scale)), H = Math.max(1, Math.round(this.height * scale));
     const out = makeCanvas(W, H);
     const x = ctx2d(out);
     x.imageSmoothingQuality = 'high';
     x.drawImage(src, 0, 0, W, H);
     x.save(); x.scale(W / this.width, H / this.height);
-    drawAll(x, this.objects, src, this.width, this.height, null, src.width / this.width, t);
+    drawAll(x, this.objects, src, this.width, this.height, null, src.width / this.width, t, loop);
     x.restore();
     return out;
   }
@@ -257,6 +264,12 @@ export class Doc {
     const c = this.render();
     this.collage = null;
     this.checkpoint(label);
+    if (this.anim) {
+      const bake = (src) => { const tmp = new Doc(src); tmp.adjust = this.adjust; tmp.filter = this.filter; tmp.filterStrength = this.filterStrength; tmp.objects = this.objects; return tmp.render(); };
+      const frames = this.anim.frames.map((f, i) => bake(this.frameBase(i)));
+      this.anim = { frames, delays: this.anim.delays, ref: c };
+      this._frameCache = null;
+    }
     this.base = c;
     this.objects = [];
     this.adjust = { ...ADJUST_DEFAULTS };
@@ -265,9 +278,86 @@ export class Doc {
     this.version++;
   }
 
+  // ---------- animação da imagem (GIF e afins) ----------
+  // Aplica a mesma transformação (desenho com a matriz) a todos os quadros.
+  // A base que acompanha a referência continua sendo a referência.
+  mapFrames(w, h, setup, newBase) {
+    const A = this.anim;
+    const map = (src) => { const c = makeCanvas(w, h); const x = ctx2d(c); x.imageSmoothingQuality = 'high'; setup(x, src); x.drawImage(src, 0, 0); return c; };
+    const sameRef = A.ref === this.base;
+    this.anim = { frames: A.frames.map(map), delays: A.delays, ref: sameRef ? newBase : map(A.ref) };
+    this._frameCache = null;
+  }
+
+  // Duração de um ciclo: a do GIF, repetida o bastante para as camadas
+  // animadas fecharem o próprio ciclo.
+  loopSeconds() {
+    const L = loopSeconds(this.objects);
+    if (!this.anim) return L;
+    const g = totalSeconds(this.anim.delays) || 0.1;
+    return L ? g * Math.max(1, Math.round(L / g)) : g;
+  }
+  frameIndex(t) { return this.anim ? frameAt(this.anim.delays, t) : 0; }
+
+  // O que mudou na base em relação ao quadro de referência: uma máscara (onde
+  // mudou) e os pixels novos. Calculado uma vez por versão da base.
+  frameDelta() {
+    const A = this.anim;
+    if (!A || A.ref === this.base) return null;
+    if (this._delta && this._delta.base === this.base && this._delta.ref === A.ref) return this._delta.v;
+    let v = null;
+    if (A.ref.width === this.width && A.ref.height === this.height) {
+      const a = canvasData(this.base), b = canvasData(A.ref);
+      const W = this.width, H = this.height;
+      const clear = new ImageData(W, H), patch = new ImageData(W, H);
+      let any = false;
+      for (let p = 0; p < a.data.length; p += 4) {
+        if (Math.abs(a.data[p] - b.data[p]) + Math.abs(a.data[p + 1] - b.data[p + 1]) + Math.abs(a.data[p + 2] - b.data[p + 2]) + Math.abs(a.data[p + 3] - b.data[p + 3]) > 3) {
+          any = true;
+          clear.data[p + 3] = 255;
+          patch.data[p] = a.data[p]; patch.data[p + 1] = a.data[p + 1]; patch.data[p + 2] = a.data[p + 2]; patch.data[p + 3] = a.data[p + 3];
+        }
+      }
+      if (any) v = { clear: dataToCanvas(clear), patch: dataToCanvas(patch) };
+    }
+    this._delta = { base: this.base, ref: A.ref, v };
+    return v;
+  }
+
+  // Quadro i com as edições da base aplicadas, na escala pedida (sem ajustes).
+  frameBase(i, scale = 1) {
+    const A = this.anim;
+    const src = A.frames[Math.max(0, Math.min(A.frames.length - 1, i))];
+    const W = Math.max(1, Math.round(this.width * scale)), H = Math.max(1, Math.round(this.height * scale));
+    const out = makeCanvas(W, H);
+    const x = ctx2d(out);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, W, H);
+    const dl = this.frameDelta();
+    if (dl) {
+      x.globalCompositeOperation = 'destination-out'; x.drawImage(dl.clear, 0, 0, W, H);
+      x.globalCompositeOperation = 'source-over'; x.drawImage(dl.patch, 0, 0, W, H);
+    }
+    return out;
+  }
+
+  // Prévia do quadro i (com ajustes), em cache enquanto nada muda.
+  previewFrame(i) {
+    const key = `${this.baseVersion}|${JSON.stringify(this.adjust)}|${this.filter}|${this.filterStrength}`;
+    if (!this._frameCache || this._frameCache.key !== key || this._frameCache.anim !== this.anim) this._frameCache = { key, anim: this.anim, map: new Map() };
+    const m = this._frameCache.map;
+    if (m.has(i)) return m.get(i);
+    const scale = Math.min(1, 1400 / Math.max(this.width, this.height));
+    let c = this.frameBase(i, scale);
+    if (!isIdentity(this.adjust, this.filter)) c = dataToCanvas(applyAdjustments(canvasData(c), this.adjust, this.filter, this.filterStrength, scale));
+    m.set(i, c);
+    return c;
+  }
+
   // Transformação geométrica da base e dos objetos juntos.
   transform(newCanvas, matrix, rotDelta, label) {
     this.checkpoint(label);
+    if (this.anim) this.mapFrames(newCanvas.width, newCanvas.height, (x) => x.setTransform(...matrix), newCanvas);
     this.base = newCanvas;
     // Girar ou recortar a página transforma a colagem em imagem comum.
     this.collage = null;
@@ -341,6 +431,7 @@ export function resizeDoc(doc, w, h) {
   x.drawImage(src, 0, 0, w, h);
   const sx = w / doc.width, sy = h / doc.height;
   doc.checkpoint('resize');
+  if (doc.anim) doc.mapFrames(c.width, c.height, (fx, src) => fx.scale(c.width / src.width, c.height / src.height), c);
   doc.base = c;
   for (const o of doc.objects) {
     transformObject(o, [sx, 0, 0, sy, 0, 0], 0);

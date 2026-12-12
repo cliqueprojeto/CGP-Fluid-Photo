@@ -1188,3 +1188,18 @@ html.android #toasts .toast { border-radius: 14px; }
 .rdetails > summary h4 { margin: 0; }
 .rdetails[open] > summary { margin-bottom: 8px; }
 .chip:has(> svg) { display: inline-flex; align-items: center; gap: 5px; }
+
+/* Barra da imagem animada (GIF) sobre a foto */
+#stage-wrap { position: relative; }
+#animbar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 5px; border-radius: 999px; background: color-mix(in srgb, var(--bg-elev, #111) 88%, transparent); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.35); backdrop-filter: blur(10px); z-index: 5; max-width: calc(100% - 24px); }
+#animbar[hidden] { display: none; }
+#animbar button { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; height: 34px; padding: 0 12px; }
+#animbar .ab-play { width: 34px; padding: 0; justify-content: center; background: var(--accent-fill); color: var(--accent-fill-fg); }
+#animbar .ab-play .icw { color: inherit; }
+#animbar .ab-info { font: 600 12px var(--mono); color: var(--fg-dim, var(--fg)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#animbar .ab-go { color: var(--fg); }
+#animbar .ab-go:hover, #animbar .ab-go:focus-visible { background: var(--hover); }
+html.android #animbar { bottom: 10px; }
+@media (max-width: 520px) { #animbar .ab-go > span:not(.icw) { display: none; } #animbar .ab-go { width: 34px; padding: 0; justify-content: center; } }
+.wa-drag { position: relative; }
+.wa-drag .anim-badge { position: absolute; right: 8px; bottom: 8px; }

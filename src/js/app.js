@@ -27,7 +27,9 @@ import { badgeSVG, svgURL, emojiURL } from './stickers.js';
 import * as ops from './ops.js';
 import { initTouch } from './touch.js';
 import { anyAnim } from './anim.js';
-import { animExportDialog, animPreview, sceneOf } from './animexport.js';
+import { animExportDialog, animPreview, sceneOf, isAnimated, animatedFileBytes } from './animexport.js';
+import { animatedKind, decodeAnimated } from './animated.js';
+import { renderAnimBar } from './anim-ui.js';
 import { startCollage, exportProject, collageMenu } from './collage-ui.js';
 import * as WApp from './whatsapp.js';
 import * as Lib from './library.js';
@@ -85,6 +87,8 @@ async function init() {
     onKey(esc());
     return true;
   };
+  app.hooks.animPreview = animPreview;
+  app.hooks.renderAnimBar = renderAnimBar;
   initTouch({ back: goBack, forward: goForward });
   await refreshSources(true);
   const pending = await P.pendingFiles();
@@ -404,7 +408,9 @@ function setMode(mode) {
     mode = 'gallery';
   }
   noteNav(mode);
-  if (mode !== 'edit' && app.animPlaying) animPreview(false);
+  if (app.animPlaying && (mode === 'gallery' || (mode !== 'edit' && !app.doc?.anim))) animPreview(false);
+  // Imagem animada (GIF): toca sozinha ao abrir no visualizador.
+  if (mode === 'viewer' && app.doc?.anim && !app.animPlaying) animPreview(true);
   if (app.mode === 'edit' && mode !== 'edit') { closeTextEditor(); if (app.crop) app.crop = null; app.maskActive = false; app.mask = null; app.detections = []; }
   app.mode = mode;
   document.body.dataset.mode = mode;
@@ -424,6 +430,7 @@ function setMode(mode) {
   renderStatus();
   requestAnimationFrame(() => fit());
   renderFloatbar();
+  renderAnimBar();
 }
 
 // Simples ou Revelação: muda o painel de ajustes (os valores são os mesmos).
@@ -998,7 +1005,7 @@ function stickerFromCurrent() {
   if (!d) return;
   closeTextEditor();
   // Camadas animadas: a figurinha animada pode usar a própria animação delas.
-  WApp.stickerDialog(d.render(), d.meta.name, anyAnim(d.objects) ? sceneOf(d, 1024) : null);
+  WApp.stickerDialog(d.render(), d.meta.name, isAnimated(d) ? sceneOf(d, 1024) : null);
 }
 function whatsappMenu(anchor) {
   const r = anchor.getBoundingClientRect();
@@ -1098,8 +1105,17 @@ async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode)
     const raw = isRaw(it.name);
     const rb = raw ? busy(t('raw_developing')) : null;
     let canvas;
-    try { canvas = await decodeBytes(bytes, it.name); } finally { rb?.done(); }
-    openDoc(new Doc(canvas, { name: it.name, path: it.path, size: it.size || bytes.length, mtime: it.mtime, raw: raw || undefined }), mode);
+    // GIF, WebP animado ou APNG: todos os quadros, para tocar e editar.
+    const kind = raw ? null : animatedKind(bytes);
+    let anim = null;
+    if (kind) { try { anim = await decodeAnimated(bytes, kind); } catch (err) { console.warn('anim', err); } }
+    try { canvas = anim ? anim.frames[0] : await decodeBytes(bytes, it.name); } finally { rb?.done(); }
+    const doc = new Doc(canvas, { name: it.name, path: it.path, size: it.size || bytes.length, mtime: it.mtime, raw: raw || undefined });
+    if (anim) doc.anim = { frames: anim.frames, delays: anim.delays, ref: canvas };
+    if (app.animPlaying) animPreview(false);
+    openDoc(doc, mode);
+    if (anim) animPreview(true);
+    renderAnimBar();
     if (canvas.rawInfo?.preview) toast(t('raw_preview_only'), 'info', 7000);
     app.doc.meta.exif = canvas.rawInfo?.exif || readExif(bytes);
     app.index = i;
@@ -1212,7 +1228,8 @@ async function writeOutput(file, fmtId) {
     } else {
       // PNG e outros formatos com transparência: o fundo pode ser preenchido.
       const fmtAlpha = FORMATS.find((x) => x.id === fmtId)?.alpha;
-      const bytes = await encode(fmtAlpha && ex.transparent === false ? flattenOn(c, ex.background || '#ffffff') : c, fmtId, { quality: ex.quality / 100, background: ex.background || '#ffffff' });
+      // GIF ou WebP de uma imagem animada (ou com camadas animadas): continua animado.
+      const bytes = (fmtId === 'gif' || fmtId === 'webp') && isAnimated(app.doc) ? await animatedFileBytes(app.doc, fmtId, ex.quality / 100) : await encode(fmtAlpha && ex.transparent === false ? flattenOn(c, ex.background || '#ffffff') : c, fmtId, { quality: ex.quality / 100, background: ex.background || '#ffffff' });
       const where = await P.fs.write(file, bytes);
       // O Android pode gravar em outra pasta (Imagens/GCP-Fluid Photo) quando a escolhida não aceita.
       if (typeof where === 'string') file = where;
@@ -1277,7 +1294,7 @@ function exportMenu(anchor) {
     { label: t('copy_image'), icon: 'copy', kbd: KM.kbd('copy'), action: () => copyImage() },
     P.share ? { label: t('share_photo'), icon: 'share', action: () => shareNative() } : null,
     { label: t('wa_send_photo'), icon: 'whatsapp', action: () => shareCurrent() },
-    app.doc && anyAnim(app.doc.objects) ? { label: t('anim_export'), icon: 'play', action: () => animExportDialog() } : null,
+    app.doc && isAnimated(app.doc) ? { label: t('anim_export'), icon: 'play', action: () => animExportDialog() } : null,
     { label: t('export_options'), icon: 'sliders', action: () => { if (app.mode !== 'edit') setMode('edit'); openPanel('export'); } },
   ]);
 }
@@ -1311,7 +1328,7 @@ async function quickSave() {
   closeTextEditor();
   if (!d.meta.path) return exportDialog();
   // Cru de câmera nunca é regravado: a cópia editada sai em JPEG.
-  const fmtId = isRaw(d.meta.name) ? (FORMATS.find((f) => f.id === 'jpg' || f.id === 'jpeg')?.id || 'png') : d.meta.path.toLowerCase().endsWith('.png') || hasAlpha() ? 'png' : (FORMATS.find((f) => d.meta.name.toLowerCase().endsWith(`.${f.ext}`))?.id || 'png');
+  const fmtId = isRaw(d.meta.name) ? (FORMATS.find((f) => f.id === 'jpg' || f.id === 'jpeg')?.id || 'png') : d.anim && /\.(gif|webp)$/i.test(d.meta.name) ? d.meta.name.split('.').pop().toLowerCase() : d.meta.path.toLowerCase().endsWith('.png') || hasAlpha() ? 'png' : (FORMATS.find((f) => d.meta.name.toLowerCase().endsWith(`.${f.ext}`))?.id || 'png');
   let dir = d.meta.path.slice(0, d.meta.path.lastIndexOf('/'));
   // Foto recebida de outro app (Android): a cópia vai para Imagens/GCP-Fluid Photo.
   if (dir.startsWith('content:')) dir = `${app.info.pictures}/GCP-Fluid Photo`;
@@ -1690,7 +1707,7 @@ app.hooks.snapshot = (max) => ops.snapshotForAI(max);
 
 // ---------------------------------------------------------------- eventos
 function bindGlobal() {
-  on('doc-changed', () => { renderTopbar(); renderFloatbar(); });
+  on('doc-changed', () => { renderTopbar(); renderFloatbar(); renderAnimBar(); });
   on('selection', () => { renderFloatbar(); if (app.panel === 'draw' && app.mode === 'edit') renderPanel(); });
   on('rendered', () => renderFloatbar());
   on('zoom', () => {
@@ -1825,7 +1842,7 @@ function stageMenu(e) {
       { label: t('wa_make_sticker'), icon: 'sticker', action: () => stickerFromCurrent() },
       { label: t('wa_make_animated'), icon: 'play', action: () => { app.settings.waSticker = { ...(app.settings.waSticker || {}), kind: 'animated' }; stickerFromCurrent(); } },
       { label: t('wa_pack'), icon: 'layers', action: () => WApp.packDialog() },
-      anyAnim(d.objects) ? { label: t('anim_send_gif'), icon: 'play', action: () => animExportDialog('gif') } : null,
+      isAnimated(d) ? { label: t('anim_send_gif'), icon: 'play', action: () => animExportDialog('gif') } : null,
     ].filter(Boolean) },
     !d.collage ? { label: t('ctx_transform'), icon: 'rotateCw', sub: [
       { label: t('rotate_left'), icon: 'rotateCcw', action: () => execTool('rotate', { direction: 'ccw' }) },

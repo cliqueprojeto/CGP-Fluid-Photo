@@ -16,6 +16,8 @@ import { makeCanvas, ctx2d, canvasData } from './doc.js';
 import { canvasBytes } from './export.js';
 import { trimTransparent } from './removal.js';
 import { zipStore } from './zip.js';
+import { encodeGIF } from './gif.js';
+import { decodeAnimated } from './animated.js';
 
 const P = window.prisma;
 // Limites em bytes decimais (100 KB = 100 000): a folga evita recusa no envio.
@@ -336,7 +338,7 @@ async function iconFrom(canvas) {
   ctx2d(c).drawImage(canvas, 0, 0, c.width, c.height);
   return canvasBytes(c, 'image/png');
 }
-export async function sendToWhatsApp({ files, preview, imageBytes, sticker = false }) {
+export async function sendToWhatsApp({ files, preview, imageBytes, sticker = false, kind = '' }) {
   // Android: entrega direto ao WhatsApp (ou à folha de compartilhar, se ele não estiver instalado).
   if (P.android) {
     try { await P.whatsapp({ files: files?.length ? files : undefined, bytes: files?.length ? undefined : imageBytes }); } catch (err) { showError(err); }
@@ -349,7 +351,8 @@ export async function sendToWhatsApp({ files, preview, imageBytes, sticker = fal
   const icon = preview ? await iconFrom(preview) : null;
   const how = await P.whatsapp({}).catch(() => ({ via: 'web' }));
   const tile = h('div', { class: `wa-drag ${sticker ? 'sticker' : ''}`, draggable: 'true', title: t('wa_drag_hint') });
-  if (preview) { const im = h('img', { alt: '', draggable: 'false' }); im.src = sticker && files?.[0] ? URL.createObjectURL(new Blob([await P.fs.read(files[0])], { type: 'image/webp' })) : preview.toDataURL('image/png'); tile.append(im); }
+  if (preview) { const im = h('img', { alt: '', draggable: 'false' }); im.src = (sticker || kind === 'gif') && files?.[0] ? URL.createObjectURL(new Blob([await P.fs.read(files[0])], { type: kind === 'gif' ? 'image/gif' : 'image/webp' })) : preview.toDataURL('image/png'); tile.append(im); }
+  if (kind) tile.append(h('span', { class: 'anim-badge' }, kind === 'gif' ? 'GIF' : iconEl('play', 14)));
   else tile.append(iconEl('images', 40));
   if (files?.length > 1) tile.append(h('span', { class: 'wa-count' }, String(files.length)));
   tile.addEventListener('dragstart', (e) => { e.preventDefault(); if (files?.length) P.startDrag(files, icon); });
@@ -361,7 +364,7 @@ export async function sendToWhatsApp({ files, preview, imageBytes, sticker = fal
         h('li', {}, t(how.via === 'app' ? 'wa_step_open_app' : 'wa_step_open_web')),
         h('li', {}, t(imageBytes ? 'wa_step_paste_image' : sticker ? 'wa_step_paste_sticker' : 'wa_step_paste_files')),
         h('li', {}, t('wa_step_drag'))),
-      h('p', { class: 'hint small' }, t(sticker ? 'wa_sticker_note' : 'wa_photo_note'))),
+      h('p', { class: 'hint small' }, t(kind === 'gif' ? 'wa_gif_note' : kind === 'video' ? 'wa_video_note' : sticker ? 'wa_sticker_note' : 'wa_photo_note'))),
     footer: [
       files?.length ? btn(t('show_in_folder'), 'folder', () => P.fs.reveal(files[0]), 'ghost') : null,
       btn(t('wa_copy_again'), 'copy', async () => { if (imageBytes) await P.clip.writeImage(imageBytes); else await P.clip.writeFiles(files); toast(t('copied_image'), 'ok'); }, 'ghost'),
@@ -388,6 +391,13 @@ export async function shareImage(canvas, name = 'foto') {
 // Fotos da galeria: vão os próprios arquivos (copiados como arquivos).
 export async function shareFiles(paths, preview) {
   return sendToWhatsApp({ files: paths, preview });
+}
+
+// Figurinha animada (WebP) → GIF com fundo branco, para enviar como GIF.
+export async function webpToGif(bytes, background = '#ffffff') {
+  const { frames, delays } = await decodeAnimated(bytes, 'webp');
+  const data = frames.map((c) => { const f = makeCanvas(c.width, c.height); const x = ctx2d(f); x.fillStyle = background; x.fillRect(0, 0, f.width, f.height); x.drawImage(c, 0, 0); return x.getImageData(0, 0, f.width, f.height); });
+  return encodeGIF(data, { width: frames[0].width, height: frames[0].height, delays });
 }
 
 // ---------- diálogo da figurinha ----------
@@ -457,6 +467,20 @@ export async function stickerDialog(src, name = 'figurinha', scene = null) {
       btn(t('save_as'), 'save', () => save(), 'ghost'),
       btn(t('wa_send'), 'whatsapp', async () => {
         if (!result) return;
+        // Animada: vai como GIF (o WhatsApp mostra animado); WebP enviado como
+        // arquivo chega parado. A figurinha de verdade entra por "Adicionar".
+        if (result.animated) {
+          const b = busy(t('wa_preparing'));
+          try {
+            const gif = await webpToGif(result.bytes);
+            const file = `${shareDir()}/${slug(name)}-${stamp()}.gif`;
+            const where = await P.fs.write(file, gif);
+            b.done();
+            m.close();
+            sendToWhatsApp({ files: [typeof where === 'string' ? where : file], preview: result.canvas, kind: 'gif' });
+          } catch (err) { b.done(); showError(err); }
+          return;
+        }
         const file = `${shareDir()}/${slug(name)}-${stamp()}.webp`;
         await P.fs.write(file, result.bytes);
         m.close();

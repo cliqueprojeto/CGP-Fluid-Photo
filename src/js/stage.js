@@ -196,7 +196,7 @@ function render() {
   const d = app.doc;
   if (!d) return;
   const W = d.width, H = d.height;
-  let pv = d.preview(app.sliding ? 1100 : 0);
+  let pv = d.anim && app.animPlaying && !app.crop ? d.previewFrame(d.frameIndex(app.animTime)) : d.preview(app.sliding ? 1100 : 0);
   // Colagem: prévia rápida enquanto a página final é redesenhada.
   if (d._stale && app.collagePreview) pv = app.collagePreview;
   // Revelação: antes, dividido ou lado a lado.
@@ -230,7 +230,7 @@ function render() {
     ctx.drawImage(d._proxy || d.base, 0, 0, W, H);
     ctx.restore();
   }
-  if (app.mode === 'edit' || app.showObjectsInViewer !== false) drawAll(ctx, d.objects, pv, W, H, requestRender, k, app.animPlaying ? app.animTime : null);
+  if (app.mode === 'edit' || app.showObjectsInViewer !== false) drawAll(ctx, d.objects, pv, W, H, requestRender, k, app.animPlaying ? app.animTime : null, app.animPlaying ? d.loopSeconds() : 0);
   app.hooks.devImageOverlay?.(ctx, pv, W, H);
 
   if (app.mask && app.mode === 'edit') {
@@ -778,6 +778,8 @@ function onDown(e) {
     return;
   }
   if (app.mode !== 'edit') return;
+  // GIF tocando: para no quadro 1 para editar o que se vê (a edição vale para todos).
+  if (d.anim && app.animPlaying && e.button === 0 && !outsideImage(ix, iy, sx, sy)) app.hooks.animPreview?.(false);
   if (e.button === 0 && outsideImage(ix, iy, sx, sy)) {
     drag = { type: 'pan', sx, sy, ox: view.ox, oy: view.oy, moved: false, outside: true };
     canvas.style.cursor = 'grabbing';

@@ -20,7 +20,7 @@ export function animSection(o) {
       o.anim = patch === null ? null : { speed: 1, delay: 0, ...(o.anim || {}), ...patch };
       if (o.anim && !o.anim.type) o.anim = null;
       d.touch(); emit('doc-changed');
-      if (o.anim && !app.animPlaying) animPreview(true); else if (!anyAnim(d.objects)) animPreview(false);
+      if (o.anim && !app.animPlaying) animPreview(true); else if (!anyAnim(d.objects) && !d.anim) animPreview(false);
       requestRender(); app.hooks.renderPanel?.();
     };
     wrap.append(h('div', { class: 'anim-grid' },
@@ -31,10 +31,26 @@ export function animSection(o) {
       wrap.append(slider({ label: t('anim_delay'), min: 0, max: 100, value: Math.round((o.anim.delay || 0) * 100), format: (v) => `${v}%`, onChange: (v) => set({ delay: v / 100 }) }));
     }
   } else wrap.append(h('p', { class: 'hint' }, t('anim_pick_layer')));
-  if (anyAnim(d.objects)) {
+  if (anyAnim(d.objects) || d.anim) {
     wrap.append(h('div', { class: 'row gap wrap' },
       btn(app.animPlaying ? t('anim_stop') : t('anim_play'), app.animPlaying ? 'pause' : 'play', () => animPreview(), 'ghost grow'),
       btn(t('anim_export'), 'download', () => animExportDialog(), 'primary grow')));
   }
   return wrap;
+}
+
+// Barra sobre a foto quando ela é animada (GIF, WebP animado, APNG ou
+// camadas animadas): tocar/pausar, quadros e duração, exportar.
+export function renderAnimBar() {
+  const bar = document.getElementById('animbar');
+  if (!bar) return;
+  const d = app.doc;
+  const show = !!d && (d.anim || anyAnim(d.objects)) && (app.mode === 'viewer' || app.mode === 'edit') && !app.crop;
+  bar.hidden = !show;
+  if (!show) return;
+  const info = d.anim ? `${(d.meta.name.split('.').pop() || 'gif').toUpperCase()} · ${d.anim.frames.length} ${t('wa_frames')} · ${d.loopSeconds().toFixed(1)} s` : t('anim_title');
+  bar.replaceChildren(
+    h('button', { class: 'ab-play', type: 'button', title: app.animPlaying ? t('anim_stop') : t('anim_play'), 'aria-label': app.animPlaying ? t('anim_stop') : t('anim_play'), onclick: () => { animPreview(); renderAnimBar(); } }, iconEl(app.animPlaying ? 'pause' : 'play', 16)),
+    h('span', { class: 'ab-info' }, info),
+    h('button', { class: 'ab-go', type: 'button', title: t('anim_export'), onclick: () => animExportDialog() }, iconEl('download', 15), h('span', {}, t('anim_export'))));
 }

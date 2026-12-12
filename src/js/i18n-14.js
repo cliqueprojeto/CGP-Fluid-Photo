@@ -6,6 +6,17 @@ const ROWS = {
   sc_nav_forward: ['Avançar', 'Forward', 'Adelante'],
   nav_nothing_forward: ['Nada para avançar.', 'Nothing to go forward to.', 'Nada para avanzar.'],
 
+
+  // GIF animado e vídeo (1.4.1)
+  anim_video: ['Vídeo MP4', 'MP4 video', 'Vídeo MP4'],
+  anim_video_len: ['Duração do vídeo', 'Video length', 'Duración del vídeo'],
+  anim_one_loop: ['1 ciclo', '1 loop', '1 ciclo'],
+  anim_export_hint_gif: ['A animação da imagem e as camadas animadas tocam juntas. Ajustes, filtros e retoques valem para todos os quadros.', 'The image animation and the animated layers play together. Adjustments, filters and retouching apply to every frame.', 'La animación de la imagen y las capas animadas se reproducen juntas. Ajustes, filtros y retoques valen para todos los fotogramas.'],
+  wa_gif_note: ['Vai como GIF: no WhatsApp ele chega animado. Para figurinha de verdade, use Adicionar ao WhatsApp no celular.', 'It goes as a GIF, so it arrives animated in WhatsApp. For a real sticker, use Add to WhatsApp on your phone.', 'Va como GIF: en WhatsApp llega animado. Para un sticker de verdad, usa Añadir a WhatsApp en el móvil.'],
+  wa_video_note: ['Vai como vídeo MP4, que toca no WhatsApp e em qualquer celular.', 'It goes as an MP4 video, which plays in WhatsApp and on any phone.', 'Va como vídeo MP4, que se reproduce en WhatsApp y en cualquier móvil.'],
+  fmt_gif: ['GIF animado quando a imagem ou as camadas são animadas; senão, uma imagem GIF simples (256 cores).', 'Animated GIF when the image or its layers are animated; otherwise a plain GIF image (256 colors).', 'GIF animado cuando la imagen o las capas están animadas; si no, una imagen GIF simple (256 colores).'],
+  fmt_gif_short: ['animado, 256 cores', 'animated, 256 colors', 'animado, 256 colores'],
+
   // Formas
   quick_styles: ['Estilos rápidos', 'Quick styles', 'Estilos rápidos'],
   arrow_style: ['Tipo de seta', 'Arrow type', 'Tipo de flecha'],

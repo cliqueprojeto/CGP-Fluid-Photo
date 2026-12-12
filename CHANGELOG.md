@@ -3,6 +3,18 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.4.1] - 2026-12-12
+
+### Corrigido
+- **Animação no WhatsApp**: a animação agora chega animada. **Enviar no WhatsApp** manda um **GIF animado** (ou um **vídeo MP4**, se você escolher), nunca uma imagem parada. A figurinha animada enviada pelo botão **Enviar pelo WhatsApp** também vai como GIF; para instalar como figurinha de verdade, use **Adicionar ao WhatsApp** no celular.
+- GIFs enviados ao WhatsApp ganham fundo branco, para a transparência não virar preto.
+
+### Novidades
+- **Ver GIFs animados**: GIF, WebP animado e APNG tocam no visualizador e no editor, com uma barra para pausar, ver quadros e duração e exportar.
+- **Editar GIFs animados**: ajustes, filtros, Revelação, retoques, remoção, girar, espelhar, recortar e redimensionar valem para todos os quadros, e textos e formas (animados ou não) entram por cima. Salvar em GIF ou WebP mantém a animação.
+- **Exportar como vídeo**: a animação (do GIF, das camadas ou das duas juntas) sai em **vídeo MP4** (H.264), com duração de 1 ciclo, 5, 10 ou 15 segundos, pronto para WhatsApp e redes sociais.
+- **GIF** entrou na lista de formatos de exportação.
+
 ## [1.4.0] - 2026-12-12
 
 ### Novidades

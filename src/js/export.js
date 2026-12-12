@@ -6,6 +6,7 @@ export const FORMATS = [
   { id: 'png', ext: 'png', mime: 'image/png', alpha: true },
   { id: 'jpg', ext: 'jpg', mime: 'image/jpeg', quality: true },
   { id: 'webp', ext: 'webp', mime: 'image/webp', alpha: true, quality: true },
+  { id: 'gif', ext: 'gif', mime: 'image/gif', alpha: true },
   { id: 'avif', ext: 'avif', mime: 'image/avif', alpha: true, quality: true, maybe: true },
   { id: 'bmp', ext: 'bmp', mime: 'image/bmp' },
   { id: 'tiff', ext: 'tiff', mime: 'image/tiff', alpha: true },
@@ -126,6 +127,7 @@ export async function encode(c, fmt, { quality = 0.92, background = '#ffffff' } 
   const f = FORMATS.find((x) => x.id === fmt) || FORMATS[0];
   if (!f.alpha) c = flattenOn(c, background);
   switch (f.id) {
+    case 'gif': { const { encodeGIF } = await import('./gif.js'); return encodeGIF([ctx2d(c).getImageData(0, 0, c.width, c.height)], { width: c.width, height: c.height, delays: [100] }); }
     case 'bmp': return encodeBMP(c);
     case 'tiff': return encodeTIFF(c);
     case 'ico': return encodeICO(c);

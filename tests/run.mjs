@@ -598,5 +598,65 @@ await test('lentes: busca por palavras e números inteiros', async () => {
   assert.equal(db.cams.length, 2); assert.equal(db.lenses.length, 1);
 });
 
+console.log('GIF animado e vídeo');
+const animated = await import(path.join(JS, 'animated.js'));
+const video = await import(path.join(JS, 'video.js'));
+
+await test('GIF: leitura completa bate com o gravado (quadros, tempos e pixels)', () => {
+  const W = 10, H = 8;
+  const mk = (k) => { const data = new Uint8ClampedArray(W * H * 4); for (let p = 0; p < W * H; p++) data.set((p + k) % 5 < 2 ? [250, 200, 0, 255] : [10, 20, 30, 255], p * 4); return { data }; };
+  const fr = [mk(0), mk(1), mk(2), mk(3)];
+  const u8 = gif.encodeGIF(fr, { width: W, height: H, delays: [50, 60, 70, 80], dither: false });
+  const r = gif.decodeGIF(u8);
+  assert.equal(r.frames.length, 4);
+  assert.deepEqual(r.frames.map((f) => f.delay), [50, 60, 70, 80]);
+  r.frames.forEach((f, i) => assert.deepEqual([...f.data], [...fr[i].data]));
+});
+
+await test('GIF de outro programa: entrelaçado, transparente e com descarte', () => {
+  const u8 = new Uint8Array(fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'anim-interlaced.gif')));
+  const r = gif.decodeGIF(u8);
+  assert.equal(r.width, 60); assert.equal(r.height, 40);
+  assert.equal(r.frames.length, 6);
+  assert.deepEqual(r.frames.map((f) => f.delay), [50, 60, 70, 80, 90, 100]);
+  // A bola anda: no último quadro o canto esquerdo já está transparente.
+  const at = (f, x, y) => f.data[(y * 60 + x) * 4 + 3];
+  assert.equal(at(r.frames[0], 10, 20), 255);
+  assert.equal(at(r.frames[5], 10, 20), 0);
+  assert.equal(at(r.frames[5], 50, 20), 255);
+  assert.equal(animated.animatedKind(u8), 'gif');
+});
+
+await test('detecção de imagem animada e tempo de cada quadro', () => {
+  const one = gif.encodeGIF([{ data: new Uint8ClampedArray(4 * 4 * 4).fill(255) }], { width: 4, height: 4, delays: [100] });
+  assert.equal(animated.animatedKind(one), null);
+  const webpAnim = new Uint8Array(32); webpAnim.set([82, 73, 70, 70], 0); webpAnim.set([87, 69, 66, 80, 86, 80, 56, 88], 8); webpAnim[20] = 0x12;
+  assert.equal(animated.animatedKind(webpAnim), 'webp');
+  webpAnim[20] = 0x10;
+  assert.equal(animated.animatedKind(webpAnim), null);
+  assert.equal(animated.frameAt([100, 200, 300], 0.05), 0);
+  assert.equal(animated.frameAt([100, 200, 300], 0.25), 1);
+  assert.equal(animated.frameAt([100, 200, 300], 0.65), 0); // volta ao começo
+  assert.equal(animated.totalSeconds([100, 200, 300]), 0.6);
+  const many = Array.from({ length: 10 }, (_, i) => ({ i, delay: 50 }));
+  const thin = animated.thinFrames(many, 100, 100, 100 * 100 * 4 * 4);
+  assert.ok(thin.length <= 4);
+  assert.equal(thin.reduce((a, f) => a + f.delay, 0), 500);
+});
+
+await test('MP4: caixas na ordem certa, índice e duração', () => {
+  const samples = Array.from({ length: 30 }, (_, i) => ({ data: new Uint8Array([0, 0, 0, 2, 0x65, i]), duration: 40000, key: i % 10 === 0 }));
+  const avcC = new Uint8Array([1, 0x64, 0, 0x28, 0xff, 0xe0, 0x01, 0x00]);
+  const u = video.muxMP4({ width: 640, height: 360, avcC, samples });
+  const info = video.mp4Info(u);
+  assert.deepEqual(info.top, ['ftyp', 'moov', 'mdat']);
+  assert.equal(info.samples, 30);
+  assert.equal(info.width, 640); assert.equal(info.height, 360);
+  assert.equal(info.duration / info.timescale, 1.2);
+  // O deslocamento aponta para o primeiro dado do mdat.
+  assert.deepEqual([...u.subarray(info.chunkOffset, info.chunkOffset + 6)], [0, 0, 0, 2, 0x65, 0]);
+  assert.equal(u.length, info.chunkOffset + 30 * 6);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

@@ -55,6 +55,7 @@ final class Files {
                 {"bmp", "image/bmp"}, {"avif", "image/avif"}, {"ico", "image/x-icon"}, {"tif", "image/tiff"}, {"tiff", "image/tiff"},
                 {"apng", "image/apng"}, {"heic", "image/heic"}, {"heif", "image/heif"}, {"ttf", "font/ttf"}, {"otf", "font/otf"},
                 {"woff", "font/woff"}, {"woff2", "font/woff2"}, {"txt", "text/plain"}, {"md", "text/markdown"}, {"pdf", "application/pdf"},
+                {"mp4", "video/mp4"}, {"webm", "video/webm"},
                 {"zip", "application/zip"}, {"cbz", "application/vnd.comicbook+zip"}, {"wastickers", "application/octet-stream"},
                 {"dng", "image/x-adobe-dng"}, {"cr2", "image/x-canon-cr2"}, {"cr3", "image/x-canon-cr3"}, {"nef", "image/x-nikon-nef"},
                 {"arw", "image/x-sony-arw"}, {"raf", "image/x-fuji-raf"}, {"orf", "image/x-olympus-orf"}, {"rw2", "image/x-panasonic-rw2"},
