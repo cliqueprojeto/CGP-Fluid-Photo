@@ -1,5 +1,6 @@
 package br.com.gestaoculturalpro.gcpfluidphoto;
 
+import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -9,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.os.Build;
+import android.os.Bundle;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -182,6 +184,10 @@ final class Updates {
         params.setAppPackageName(ctx.getPackageName());
         params.setSize(apk.length());
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+        // Uma tentativa anterior que ficou sem resposta deixaria duas confirmações na tela.
+        for (PackageInstaller.SessionInfo old : installer.getMySessions()) {
+            try { installer.abandonSession(old.getSessionId()); } catch (RuntimeException ignored) { }
+        }
         int id = installer.createSession(params);
         boolean done = false;
         try (PackageInstaller.Session s = installer.openSession(id)) {
@@ -191,7 +197,19 @@ final class Updates {
                 s.fsync(out);
             }
             Intent result = new Intent(ctx, UpdateResultActivity.class);
-            PendingIntent status = PendingIntent.getActivity(ctx, 1, result, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            // Android 15+: quem cria o PendingIntent precisa autorizar a abertura da tela de
+            // confirmação (o app está visível nessa hora); sem isso o sistema bloqueia (BAL)
+            // e a atualização fica parada. Depois do sucesso o processo antigo já foi fechado
+            // e o Android não deixa reabrir o app sozinho.
+            Bundle opts = null;
+            if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions o = ActivityOptions.makeBasic();
+                o.setPendingIntentCreatorBackgroundActivityStartMode(Build.VERSION.SDK_INT >= 36
+                        ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                        : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                opts = o.toBundle();
+            }
+            PendingIntent status = PendingIntent.getActivity(ctx, 1, result, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE, opts);
             s.commit(status.getIntentSender());
             done = true;
         } finally {

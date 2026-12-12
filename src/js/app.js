@@ -1972,9 +1972,10 @@ async function installUpdate() {
   const b = busy(t('update_downloading', u.version), u.asset?.name || '');
   const off = P.update.onProgress?.(({ got, total }) => { if (total) b.progress?.(got / total, `${fmtBytes(got)} / ${fmtBytes(total)}`); });
   let r;
-  try { r = await P.update.install(); } finally { b.done(); off?.(); }
-  if (r?.ok) { toast(r.action === 'dmg' ? t('update_dmg') : t('update_restarting'), 'ok', 9000); return; }
+  try { r = await P.update.install(); } catch (e) { r = { ok: false, error: String(e?.message || e) }; } finally { b.done(); off?.(); }
+  if (r?.ok) { toast(r.action === 'dmg' ? t('update_dmg') : r.action === 'installer' ? t('update_confirm') : t('update_restarting'), 'ok', 12000); return; }
   if (r?.error === 'cancelled') { toast(t('cancelled'), 'info'); return; }
+  if (r?.error === 'permission') { toast(t('update_permission'), 'warn', 15000, [{ label: t('update_now'), onClick: () => installUpdate() }]); return; }
   toast(r?.error === 'checksum' ? t('update_checksum') : t('update_failed'), 'warn', 12000, [{ label: t('update_page'), onClick: () => P.open(u.url) }]);
 }
 

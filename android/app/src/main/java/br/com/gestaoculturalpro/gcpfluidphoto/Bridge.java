@@ -69,6 +69,26 @@ public final class Bridge {
 
     void background(Runnable r) { io.execute(r); }
 
+    /** Retoma a atualização depois que o usuário permite instalar apps por este app. */
+    void continueUpdate(final int id) {
+        io.execute(() -> {
+            try {
+                reply(id, true, updates.install(this));
+            } catch (Throwable e) {
+                Log.w(TAG, "falha na atualização", e);
+                reply(id, false, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
+        });
+    }
+
+    void replyUpdateDenied(int id) {
+        try {
+            reply(id, true, new JSONObject().put("ok", false).put("error", "permission"));
+        } catch (JSONException e) {
+            reply(id, false, "permission");
+        }
+    }
+
     void shutdown() { io.shutdownNow(); ai.abort(); }
 
     // ---------- canal da página ----------

@@ -262,7 +262,7 @@ public final class MainActivity extends Activity {
                         Uri.parse("package:" + getPackageName())), REQ_INSTALL_PERMISSION);
             } catch (ActivityNotFoundException e) {
                 waiting.remove(REQ_INSTALL_PERMISSION);
-                bridge.reply(id, true, false);
+                bridge.replyUpdateDenied(id);
             }
         });
     }
@@ -285,7 +285,9 @@ public final class MainActivity extends Activity {
         if (id == null) return;
         final int rid = id;
         if (code == REQ_INSTALL_PERMISSION) {
-            bridge.reply(rid, true, getPackageManager().canRequestPackageInstalls());
+            // Pedida só pela atualização: com a permissão dada, segue direto para o download.
+            if (getPackageManager().canRequestPackageInstalls()) bridge.continueUpdate(rid);
+            else bridge.replyUpdateDenied(rid);
             return;
         }
         if (code == REQ_TRASH) {
