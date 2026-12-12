@@ -94,9 +94,10 @@ function showArrow(dir, k) {
 function hideArrow() { if (arrow) { arrow.style.opacity = '0'; setTimeout(() => arrow?.remove(), 150); } }
 
 const isNavZone = (el) => !!el?.closest?.('#topbar') && !el.closest('input, textarea, select, .seg, .zoom-range, [contenteditable]');
-const isTwoFingerZone = (el) => !!el && !el.closest?.('#stage-wrap, canvas, input[type=range], .modal, .ctx, .wa-preview, .anim-preview');
+const isTwoFingerZone = (el) => !!el && !el.closest?.('.ss-root, #stage-wrap, canvas, input[type=range], .modal, .ctx, .wa-preview, .anim-preview');
 
 export function initTouch({ back, forward } = {}) {
+  initTouchSliders();
   const coarse = () => lastTouchAt && performance.now() - lastTouchAt < 1500;
 
   document.addEventListener('pointerdown', (e) => {
@@ -104,6 +105,7 @@ export function initTouch({ back, forward } = {}) {
     lastTouchAt = performance.now();
     if (press) { cancelPress(); return; } // segundo dedo: não é toque longo
     const el = e.target;
+    if (el?.closest?.('.ss-root')) return; // a apresentação trata o próprio toque
     // Campos de texto têm o menu do sistema (copiar, colar).
     if (el?.closest?.('input, textarea, [contenteditable]')) return;
     const p = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, target: el };
@@ -177,4 +179,79 @@ export function initTouch({ back, forward } = {}) {
   };
   document.addEventListener('pointerup', end, true);
   document.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); swipe = null; hideArrow(); }, true);
+}
+
+// ---------- controles deslizantes no toque ----------
+// No celular, rolar o painel com o dedo não pode mexer nos controles. O
+// controle ignora o toque (CSS) e quem decide é o gesto: deslizar na
+// horizontal ajusta (a partir do valor atual, sem pular), na vertical rola a
+// página, e um toque simples fora da bolinha leva o valor até ali.
+export const sliderPure = {
+  // 'drag', 'scroll' ou '' (ainda indeciso), pelo deslocamento do dedo.
+  intent(dx, dy) {
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (ay > 9 && ay >= ax * 0.9) return 'scroll';
+    if (ax > 8 && ax > ay * 1.3) return 'drag';
+    return '';
+  },
+  // Valor depois de arrastar dx px num trilho de largura w (relativo ao inicial).
+  dragValue(v0, dx, w, min, max, step) {
+    const v = v0 + (dx / Math.max(1, w)) * (max - min);
+    const st = step > 0 ? step : 1;
+    const snapped = Math.round((v - min) / st) * st + min;
+    return Math.min(max, Math.max(min, +snapped.toFixed(6)));
+  },
+};
+
+function rangeAt(x, y) {
+  let best = null, bd = Infinity;
+  for (const r of document.querySelectorAll('input[type=range]')) {
+    if (r.disabled) continue;
+    const b = r.getBoundingClientRect();
+    if (!b.width || x < b.left - 6 || x > b.right + 6 || y < b.top - 16 || y > b.bottom + 16) continue;
+    const d = Math.abs(y - (b.top + b.height / 2));
+    if (d < bd) { bd = d; best = r; }
+  }
+  return best;
+}
+
+function initTouchSliders() {
+  const root = document.documentElement;
+  const mark = () => root.classList.add('coarse');
+  if (root.classList.contains('android') || window.matchMedia?.('(pointer: coarse)').matches) mark();
+  let g = null;
+  const fire = (inp, type) => inp.dispatchEvent(new Event(type, { bubbles: true }));
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    mark();
+    if (e.target?.closest?.('.ss-root')) return;
+    const inp = rangeAt(e.clientX, e.clientY);
+    if (!inp) return;
+    g = { inp, id: e.pointerId, x0: e.clientX, y0: e.clientY, v0: +inp.value, t0: performance.now(), mode: '' };
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!g || e.pointerId !== g.id) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.mode) g.mode = sliderPure.intent(dx, dy);
+    if (g.mode !== 'drag') return;
+    const b = g.inp.getBoundingClientRect();
+    const v = sliderPure.dragValue(g.v0, dx, b.width, +g.inp.min || 0, +g.inp.max || 100, +g.inp.step || 1);
+    if (+g.inp.value !== v) { g.inp.value = v; fire(g.inp, 'input'); }
+    g.moved = true;
+  }, true);
+  const end = (e, cancel) => {
+    if (!g || e.pointerId !== g.id) return;
+    const gg = g; g = null;
+    if (gg.mode === 'drag') { if (gg.moved) fire(gg.inp, 'change'); return; }
+    if (cancel || gg.mode === 'scroll' || performance.now() - gg.t0 > 450) return;
+    // Toque simples: leva o valor até o ponto tocado (na bolinha, nada muda).
+    const inp = gg.inp, b = inp.getBoundingClientRect();
+    const min = +inp.min || 0, max = +inp.max || 100;
+    const thumbX = b.left + ((+inp.value - min) / (max - min || 1)) * b.width;
+    if (Math.abs(e.clientX - thumbX) < 18) return;
+    const v = sliderPure.dragValue(min, e.clientX - b.left, b.width, min, max, +inp.step || 1);
+    if (+inp.value !== v) { inp.value = v; fire(inp, 'input'); fire(inp, 'change'); }
+  };
+  document.addEventListener('pointerup', (e) => end(e, false), true);
+  document.addEventListener('pointercancel', (e) => end(e, true), true);
 }

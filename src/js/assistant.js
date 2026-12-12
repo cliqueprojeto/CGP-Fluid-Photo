@@ -37,7 +37,7 @@ function refreshTarget() {
 function model() { return app.settings.ai?.agent; }
 
 const QUICK = [
-  { id: 'q_enhance', icon: 'sparkles', action: 'auto_enhance' },
+  { id: 'q_enhance', icon: 'autofix', action: 'auto_enhance' },
   { id: 'q_remove_bg', icon: 'bgRemove', action: 'remove_background' },
   { id: 'q_remove_people', icon: 'users', action: 'remove_people' },
   { id: 'q_straighten', icon: 'ruler', action: 'auto_straighten' },
@@ -51,7 +51,7 @@ function render() {
   root.innerHTML = '';
   const m = model();
   const head = h('header', { class: 'as-head' },
-    h('div', { class: 'as-title' }, iconEl('sparkles', 17), h('b', {}, t('assistant'))),
+    h('div', { class: 'as-title' }, iconEl('ai', 17), h('b', {}, t('assistant'))),
     h('button', { class: 'model-chip', onclick: () => openAISetup(), title: t('configure_ai') }, iconEl(m ? 'bot' : 'key', 13), h('span', {}, m ? m.model : t('configure_ai'))),
     iconBtn('trash', t('clear_chat'), () => { history = []; conv = []; renderMessages(); }, 'sm'),
     iconBtn('x', t('close'), () => emit('toggle-assistant', false), 'sm'));
@@ -75,7 +75,7 @@ function renderMessages() {
   box.innerHTML = '';
   if (!history.filter((x) => x.role === 'user' || (x.role === 'assistant' && x.content)).length) {
     box.append(h('div', { class: 'as-empty' },
-      h('div', { class: 'as-orb' }, iconEl('sparkles', 26)),
+      h('div', { class: 'as-orb' }, iconEl('ai', 26)),
       h('b', {}, t('assistant_hello')),
       h('p', { class: 'muted' }, model() ? t('assistant_intro') : t('assistant_intro_nokey')),
       model() ? null : btn(t('configure_ai'), 'key', () => openAISetup(), 'primary')));

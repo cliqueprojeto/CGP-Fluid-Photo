@@ -26,6 +26,7 @@ import * as KM from './keymap.js';
 import { badgeSVG, svgURL, emojiURL } from './stickers.js';
 import * as ops from './ops.js';
 import { initTouch } from './touch.js';
+import { openSlideshow, slideshowOpen, closeSlideshow } from './slideshow.js';
 import { anyAnim } from './anim.js';
 import { animExportDialog, animPreview, sceneOf, isAnimated, animatedFileBytes } from './animexport.js';
 import { animatedKind, decodeAnimated } from './animated.js';
@@ -79,11 +80,12 @@ async function init() {
   // Botão/gesto de voltar do Android: fecha o que estiver aberto, um passo por vez.
   window.__gcpBack = () => {
     if (isBusy()) { cancelBusy(); return true; }
+    if (slideshowOpen()) { closeSlideshow(); return true; }
     if (closeDrawer()) return true;
     const esc = () => new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
     if (modalOpen() || !$('#ctxmenu').hidden) { document.dispatchEvent(esc()); return true; }
     document.activeElement?.blur?.();
-    if (app.mode === 'gallery' && !app.gsel.size && !slideTimer && $('#assistant').hidden) return false;
+    if (app.mode === 'gallery' && !app.gsel.size && $('#assistant').hidden) return false;
     onKey(esc());
     return true;
   };
@@ -236,7 +238,7 @@ function renderSidebar() {
       app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
         iconBtn('x', t('remove_folder'), (e) => { e.stopPropagation(); removeSource(s.path); }, 'xs hover-only')))),
     h('nav', { class: 'side-nav' },
-      navBtn('sparkles', t('ai_and_models'), () => openAISetup()),
+      navBtn('ai', t('ai_and_models'), () => openAISetup()),
       navBtn('palette', t('themes'), () => openThemes()),
       navBtn('settings', t('settings'), () => openSettings()),
       navBtn('keyboard', t('shortcuts'), () => openShortcuts()),
@@ -295,10 +297,11 @@ function renderTopbar() {
         { value: 'develop', label: t('editor_develop'), icon: 'aperture', title: t('editor_develop_hint') },
       ], app.settings.editorMode || 'simple', (v) => setEditorMode(v), 'modes editor-mode') : null),
     h('div', { class: 'tb-right' },
+      d && app.mode === 'viewer' && app.images.length > 1 ? iconBtn('slideshow', KM.withKbd(t('slideshow'), 'slideshow'), () => toggleSlideshow(true), 'ss-open') : null,
       d && app.mode !== 'gallery' ? iconBtn('whatsapp', t('wa_send_quick'), (e) => whatsappMenu(e.currentTarget), 'wa-btn') : null,
       d && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: KM.withKbd(t('print'), 'print') }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
       d ? h('button', { class: 'btn ghost tb-save', title: KM.withKbd(t('save_as'), 'save_as'), onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
-      h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: KM.withKbd(t('assistant'), 'assistant') }, iconEl('sparkles', 15), h('span', {}, t('assistant'))),
+      h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: KM.withKbd(t('assistant'), 'assistant') }, iconEl('ai', 15), h('span', {}, t('assistant'))),
       langSeg,
       iconBtn(app.themeLight ? 'moon' : 'sun', t('toggle_mode'), () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); }, 'tb-wide'),
       iconBtn('palette', t('themes'), () => openThemes(), 'tb-wide'),
@@ -397,7 +400,7 @@ function renderEmpty() {
       btn(t('paste_image'), 'paste', () => pasteImage(), 'ghost lg'),
       btn(t('new_collage'), 'layout', () => newCollage([]), 'ghost lg'),
       btn(t('qr_title'), 'qr', () => openQR(), 'ghost lg')),
-    h('div', { class: 'hero-feats' }, [['sparkles', 'feat_ai'], ['bgRemove', 'feat_remove'], ['crop', 'feat_crop'], ['pen', 'feat_draw'], ['layout', 'feat_collage'], ['balloon', 'feat_comic'], ['curve', 'feat_develop'], ['sticker', 'feat_stickers'], ['printer', 'feat_print']].map(([ic, k]) => h('div', {}, iconEl(ic, 18), h('span', {}, t(k))))),
+    h('div', { class: 'hero-feats' }, [['ai', 'feat_ai'], ['bgRemove', 'feat_remove'], ['crop', 'feat_crop'], ['pen', 'feat_draw'], ['layout', 'feat_collage'], ['balloon', 'feat_comic'], ['curve', 'feat_develop'], ['sticker', 'feat_stickers'], ['printer', 'feat_print']].map(([ic, k]) => h('div', {}, iconEl(ic, 18), h('span', {}, t(k))))),
     h('small', { class: 'muted' }, t('hero_drop'))));
 }
 
@@ -515,31 +518,169 @@ async function promptText(title, value = '', { label = t('lib_name'), ok = t('sa
     setTimeout(() => { input.focus(); input.select?.(); }, 30);
   });
 }
+// Editor do catálogo: nome, ícone e cor (com prévia). Serve para criar e editar.
+function catalogDialog(c = null, { paths = [] } = {}) {
+  return new Promise((resolve) => {
+    const st = { name: c?.name || (paths.length ? tn('lib_n_photos_default', paths.length) : ''), icon: Lib.catalogIcon(c), color: c?.color || Lib.nextCatalogColor() };
+    const input = h('input', { class: 'text', value: st.name, maxlength: 60, placeholder: t('lib_name') });
+    const preview = h('div', { class: 'cat-preview' });
+    const icons = h('div', { class: 'cat-icons' });
+    const colors = h('div', { class: 'cat-colors' });
+    const custom = h('input', { type: 'color', class: 'cat-custom', value: st.color, title: t('lib_color_custom'), oninput: (e) => { st.color = e.target.value; paint(); } });
+    const paint = () => {
+      preview.replaceChildren(h('span', { class: 'cat-badge', style: { '--cat': st.color } }, iconEl(st.icon, 22)), h('b', { class: 'ellipsis' }, input.value.trim() || t('lib_new_catalog')));
+      icons.replaceChildren(...Lib.CATALOG_ICONS.map((ic) => h('button', { class: `cat-ic ${ic === st.icon ? 'on' : ''}`, style: { '--cat': st.color }, title: ic, 'aria-pressed': ic === st.icon, onclick: () => { st.icon = ic; paint(); } }, iconEl(ic, 18))));
+      colors.replaceChildren(...Lib.CATALOG_COLORS.map((col) => h('button', { class: `cat-sw ${col === st.color ? 'on' : ''}`, style: { background: col }, title: col, 'aria-pressed': col === st.color, onclick: () => { st.color = col; custom.value = col; paint(); } })), h('label', { class: `cat-sw custom ${Lib.CATALOG_COLORS.includes(st.color) ? '' : 'on'}`, title: t('lib_color_custom') }, iconEl('pipette', 14), custom));
+    };
+    input.addEventListener('input', paint);
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      const name = input.value.trim();
+      if (ok && !name) { input.focus(); return; }
+      done = true; m.close();
+      resolve(ok ? { name, icon: st.icon, color: st.color } : null);
+    };
+    const m = modal({
+      title: c ? t('lib_edit_catalog') : t('lib_new_catalog'), cls: 'cat-modal',
+      body: h('div', { class: 'col gap' }, preview, field(t('lib_name'), input), field(t('lib_icon'), icons), field(t('lib_color'), colors)),
+      footer: [btn(t('cancel'), '', () => finish(false), 'ghost'), btn(c ? t('save') : t('lib_create'), 'check', () => finish(true), 'primary')],
+      onClose: () => finish(false),
+    });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } });
+    paint();
+    setTimeout(() => { input.focus(); input.select(); }, 30);
+  });
+}
 async function createCatalog(paths = []) {
-  const name = await promptText(t('lib_new_catalog'), paths.length ? tn('lib_n_photos_default', paths.length) : '');
-  if (!name) return null;
-  const c = Lib.newCatalog(name, paths);
+  const r = await catalogDialog(null, { paths });
+  if (!r) return null;
+  const c = Lib.newCatalog(r.name, paths, r);
   renderSidebar();
   toast(paths.length ? t('lib_catalog_created_n', c.name, paths.length) : t('lib_catalog_created', c.name), 'ok');
   return c;
 }
+async function editCatalog(c) {
+  const r = await catalogDialog(c);
+  if (!r) return;
+  Lib.updateCatalog(c.id, r);
+  renderSidebar();
+  if (app.mode === 'gallery') renderGallery();
+}
+const catBadge = (c, size = 16) => h('span', { class: 'cat-badge sm', style: { '--cat': c.color } }, iconEl(Lib.catalogIcon(c), size));
+
+// Organizar fotos em catálogos: marca vários de uma vez (cada um mostra se
+// tem todas, algumas ou nenhuma das fotos) e, dentro de um catálogo, move.
+function organizeDialog(paths) {
+  if (!paths.length) return;
+  const states = Lib.membership(paths);
+  const start = { ...states };
+  const here = app.source.startsWith('cat:') ? app.source.slice(4) : null;
+  const list = h('div', { class: 'cat-list' });
+  const paint = () => list.replaceChildren(...Lib.catalogs().map((c) => {
+    const s = states[c.id];
+    return h('button', { class: `cat-row ${s}`, role: 'checkbox', 'aria-checked': s === 'all' ? 'true' : s === 'some' ? 'mixed' : 'false',
+      onclick: () => { states[c.id] = s === 'all' ? 'none' : 'all'; paint(); } },
+      h('span', { class: 'cat-check' }, s === 'all' ? iconEl('check', 14) : s === 'some' ? iconEl('minus', 14) : null),
+      catBadge(c), h('span', { class: 'grow ellipsis' }, c.name), h('span', { class: 'count' }, c.paths.length));
+  }), h('button', { class: 'cat-row add', onclick: async () => { const c = await createCatalog([]); if (c) { states[c.id] = 'all'; start[c.id] = 'none'; paint(); } } },
+    h('span', { class: 'cat-check' }, iconEl('plus', 14)), h('span', { class: 'grow' }, t('lib_new_catalog'))));
+  paint();
+  const apply = () => {
+    const diff = {};
+    for (const [id, v] of Object.entries(states)) if (v !== start[id]) diff[id] = v;
+    const r = Lib.applyMembership(paths, diff);
+    m.close();
+    toast(t('lib_organized', r.added, r.removed), 'ok');
+    renderSidebar();
+    if (here && diff[here] === 'none') { app.gsel = new Set(); selectSource(app.source); }
+  };
+  const others = Lib.catalogs().filter((c) => c.id !== here);
+  const m = modal({
+    title: t('lib_organize'), kicker: tn('n_images', paths.length), cls: 'cat-modal',
+    body: h('div', { class: 'col gap' }, h('p', { class: 'faint small' }, t('lib_organize_hint')), list,
+      here && others.length ? h('div', { class: 'col gap-sm' }, h('div', { class: 'side-label' }, t('lib_move_to')),
+        h('div', { class: 'cat-move' }, others.map((c) => h('button', { class: 'chip', onclick: () => { m.close(); moveSelection(here, c.id, paths); } }, catBadge(c, 14), c.name)))) : null),
+    footer: [btn(t('cancel'), '', () => m.close(), 'ghost'), btn(t('apply'), 'check', apply, 'primary')],
+  });
+}
+function moveSelection(fromId, toId, paths) {
+  const to = Lib.catalogById(toId);
+  const had = new Set(to.paths);
+  Lib.moveToCatalog(fromId, toId, paths);
+  const undo = () => { Lib.addToCatalog(fromId, paths); Lib.removeFromCatalog(toId, paths.filter((p) => !had.has(p))); renderSidebar(); if (app.source === `cat:${fromId}`) selectSource(app.source); };
+  toast(t('lib_moved_n', paths.length, to.name), 'ok', 5000, [{ label: t('undo'), onClick: undo }]);
+  app.gsel = new Set();
+  renderSidebar();
+  if (app.source === `cat:${fromId}`) selectSource(app.source);
+}
+
+// Importar para dentro de um catálogo: fotos soltas ou uma pasta inteira.
+async function importToCatalog(c, folder) {
+  const picked = await P.fs.open({ title: folder ? t('lib_import_folder') : t('lib_import_photos'), folder: !!folder });
+  if (!picked?.length) return;
+  let paths = picked;
+  if (folder) {
+    const b = busy(t('reading_folder'));
+    try {
+      paths = [];
+      for (const f of picked) {
+        await addFolder(f, true);
+        paths.push(...(await P.fs.list(f, true)).map((x) => x.path));
+      }
+    } finally { b.done(); }
+  }
+  const n = Lib.addToCatalog(c.id, paths);
+  toast(n ? t('lib_added_n', n, c.name) : t('lib_already'), n ? 'ok' : 'info');
+  await selectSource(`cat:${c.id}`);
+}
+
+// Gerenciar catálogos: lista com editar, subir/descer, duplicar e apagar.
+function manageCatalogs() {
+  const body = h('div', { class: 'cat-list manage' });
+  const paint = () => {
+    const cats = Lib.catalogs();
+    body.replaceChildren(...cats.map((c, i) => h('div', { class: 'cat-row' },
+      catBadge(c), h('span', { class: 'grow ellipsis' }, c.name), h('span', { class: 'count' }, c.paths.length),
+      iconBtn('pen', t('lib_edit_catalog'), async () => { await editCatalog(c); paint(); }, 'sm'),
+      iconBtn('arrowUp', t('lib_move_up'), () => { Lib.moveCatalog(c.id, -1); paint(); renderSidebar(); }, `sm ${i ? '' : 'disabled'}`),
+      iconBtn('chevronDown', t('lib_move_down'), () => { Lib.moveCatalog(c.id, 1); paint(); renderSidebar(); }, `sm ${i < cats.length - 1 ? '' : 'disabled'}`),
+      iconBtn('copy', t('lib_duplicate'), () => { Lib.duplicateCatalog(c.id, `${c.name} (2)`); paint(); renderSidebar(); }, 'sm'),
+      iconBtn('trash', t('lib_delete_catalog'), async () => { if (await deleteCatalogAsk(c)) paint(); }, 'sm danger'))),
+    !cats.length ? h('p', { class: 'faint' }, t('lib_new_catalog_hint')) : null,
+    h('button', { class: 'cat-row add', onclick: async () => { if (await createCatalog([])) paint(); } }, h('span', { class: 'cat-check' }, iconEl('plus', 14)), h('span', { class: 'grow' }, t('lib_new_catalog'))));
+  };
+  paint();
+  modal({ title: t('lib_manage'), body, cls: 'cat-modal' });
+}
+async function deleteCatalogAsk(c) {
+  if (!(await confirmDialog(t('lib_delete_catalog'), t('lib_delete_q', c.name), t('lib_delete_catalog'), true))) return false;
+  Lib.deleteCatalog(c.id);
+  if (app.source === `cat:${c.id}`) app.source = 'all';
+  renderSidebar();
+  if (app.mode === 'gallery') renderGallery();
+  return true;
+}
 function catalogMenu(e, c) {
+  const i = Lib.catalogs().indexOf(c), last = Lib.catalogs().length - 1;
   contextMenu(e.clientX, e.clientY, [
     { head: c.name },
     { label: t('lib_open'), icon: 'eye', action: () => selectSource(`cat:${c.id}`) },
-    { label: t('rename'), icon: 'type', action: async () => { const n = await promptText(t('rename'), c.name); if (n) { Lib.updateCatalog(c.id, { name: n }); renderSidebar(); if (app.mode === 'gallery') renderGallery(); } } },
-    { label: t('lib_color'), icon: 'palette', sub: Lib.CATALOG_COLORS.map((col) => ({ label: t('lib_color'), color: col, checked: col === c.color, action: () => { Lib.updateCatalog(c.id, { color: col }); renderSidebar(); } })) },
+    { label: t('lib_edit_catalog'), icon: 'pen', action: () => editCatalog(c) },
     { label: t('lib_add_selected'), icon: 'plus', disabled: !app.gsel.size, action: () => { const n = Lib.addToCatalog(c.id, [...app.gsel]); toast(t('lib_added_n', n, c.name), 'ok'); renderSidebar(); } },
+    { label: t('lib_import_photos'), icon: 'image', action: () => importToCatalog(c, false) },
+    { label: t('lib_import_folder'), icon: 'folderPlus', action: () => importToCatalog(c, true) },
+    '-',
+    { label: t('slideshow'), icon: 'slideshow', disabled: !c.paths.length, action: async () => { await selectSource(`cat:${c.id}`); if (app.images.length) openSlideshow({ items: app.images, start: 0, onExit: (k) => openIndex(k, 'viewer') }); } },
     { label: t('collage'), icon: 'layout', action: async () => { await selectSource(`cat:${c.id}`); newCollage(app.images.slice(0, 20)); } },
     { label: t('print_contact'), icon: 'grid', action: async () => { await selectSource(`cat:${c.id}`); openContactSheet(); } },
     '-',
-    { label: t('lib_delete_catalog'), icon: 'trash', danger: true, action: async () => {
-      if (!(await confirmDialog(t('lib_delete_catalog'), t('lib_delete_q', c.name), t('lib_delete_catalog'), true))) return;
-      Lib.deleteCatalog(c.id);
-      if (app.source === `cat:${c.id}`) app.source = 'all';
-      renderSidebar();
-      if (app.mode === 'gallery') renderGallery();
-    } },
+    { label: t('lib_move_up'), icon: 'arrowUp', disabled: i <= 0, action: () => { Lib.moveCatalog(c.id, -1); renderSidebar(); } },
+    { label: t('lib_move_down'), icon: 'chevronDown', disabled: i >= last, action: () => { Lib.moveCatalog(c.id, 1); renderSidebar(); } },
+    { label: t('lib_duplicate'), icon: 'copy', action: () => { Lib.duplicateCatalog(c.id, `${c.name} (2)`); renderSidebar(); } },
+    { label: t('lib_manage'), icon: 'settings', action: () => manageCatalogs() },
+    '-',
+    { label: t('lib_delete_catalog'), icon: 'trash', danger: true, action: () => deleteCatalogAsk(c) },
   ]);
 }
 // Seção da barra lateral: catálogos (soltar fotos sobre um catálogo as adiciona)
@@ -564,8 +705,10 @@ function catalogSection(srcItem) {
     oncontextmenu: (e) => { e.preventDefault(); catalogMenu(e, c); },
   });
   return [
-    h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('lib_catalogs')), iconBtn('plus', t('lib_new_catalog'), () => createCatalog(app.gsel.size ? [...app.gsel] : []), 'xs')),
-    ...cats.map((c) => srcItem(`cat:${c.id}`, 'bookmark', c.name, c.paths.length, h('i', { class: 'cat-dot', style: { background: c.color } }), drop(c))),
+    h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('lib_catalogs')),
+      cats.length ? iconBtn('settings', t('lib_manage'), () => manageCatalogs(), 'xs') : null,
+      iconBtn('plus', t('lib_new_catalog'), () => createCatalog(app.gsel.size ? [...app.gsel] : []), 'xs')),
+    ...cats.map((c) => srcItem(`cat:${c.id}`, Lib.catalogIcon(c), c.name, c.paths.length, null, { ...drop(c), style: { '--cat': c.color }, 'data-cat': c.id })),
     !cats.length ? h('button', { class: 'nav-item faint', onclick: () => createCatalog(app.gsel.size ? [...app.gsel] : []) }, iconEl('plus', 16), h('span', { class: 'grow ellipsis' }, t('lib_new_catalog_hint'))) : null,
     picks ? srcItem('smart:picks', 'flag', t('lib_picks'), picks) : null,
     rated ? srcItem('smart:rated', 'star', t('lib_rated'), rated) : null,
@@ -631,11 +774,13 @@ function marksMenu(paths) {
     { label: t('lib_catalogs'), icon: 'bookmark', sub: [
       ...Lib.catalogs().map((c) => {
         const all = paths.every((p) => c.paths.includes(p));
-        return { label: c.name, color: c.color, checked: all, action: () => { if (all) { Lib.removeFromCatalog(c.id, paths); toast(t('lib_removed_from', c.name), 'ok'); if (app.source === `cat:${c.id}`) selectSource(app.source); } else { const n = Lib.addToCatalog(c.id, paths); toast(t('lib_added_n', n, c.name), 'ok'); } renderSidebar(); } };
+        return { label: c.name, color: c.color, icon: Lib.catalogIcon(c), checked: all, action: () => { if (all) { Lib.removeFromCatalog(c.id, paths); toast(t('lib_removed_from', c.name), 'ok'); if (app.source === `cat:${c.id}`) selectSource(app.source); } else { const n = Lib.addToCatalog(c.id, paths); toast(t('lib_added_n', n, c.name), 'ok'); } renderSidebar(); } };
       }),
       Lib.catalogs().length ? '-' : null,
+      Lib.catalogs().length ? { label: t('lib_organize'), icon: 'checkCircle', action: () => organizeDialog(paths) } : null,
       { label: t('lib_new_catalog_with'), icon: 'plus', action: () => createCatalog(paths) },
     ].filter(Boolean) },
+    app.source.startsWith('cat:') && Lib.catalogs().length > 1 ? { label: t('lib_move_to'), icon: 'arrowRight', sub: Lib.catalogs().filter((c) => `cat:${c.id}` !== app.source).map((c) => ({ label: c.name, color: c.color, icon: Lib.catalogIcon(c), action: () => moveSelection(app.source.slice(4), c.id, paths) })) } : null,
     app.source.startsWith('cat:') ? { label: t('lib_remove_here'), icon: 'minus', action: () => { const id = app.source.slice(4); Lib.removeFromCatalog(id, paths); app.gsel = new Set(); selectSource(app.source); } } : null,
   ].filter(Boolean);
 }
@@ -782,13 +927,19 @@ function renderGallery() {
   const view = app.settings.galleryView || 'grid';
   const cat = app.source.startsWith('cat:') ? Lib.catalogById(app.source.slice(4)) : null;
   const head = h('div', { class: 'gal-head' },
-    h('div', {}, h('h2', {}, cat ? h('i', { class: 'cat-dot lg', style: { background: cat.color } }) : null, title),
+    h('div', {}, h('h2', {}, cat ? h('span', { class: 'cat-badge lg', style: { '--cat': cat.color } }, iconEl(Lib.catalogIcon(cat), 18)) : null, title),
       h('small', { class: 'muted' }, tn('n_images', list.length), app.virtualMissing?.length && isVirtual(app.source) ? ` · ${tn('lib_missing', app.virtualMissing.length)}` : '')),
     h('div', { class: 'row gap' },
       segmented([{ value: 'grid', icon: 'grid', title: t('view_grid') }, { value: 'justified', icon: 'justified', title: t('view_justified') }, { value: 'list', icon: 'list', title: t('view_list') }, { value: 'compare', icon: 'splitView', title: t('view_compare') }], view, (v) => { app.settings.galleryView = v; saveSettings(); renderGallery(); }, 'icon-seg'),
       segmented([{ value: 'date', label: t('sort_date') }, { value: 'name', label: t('sort_name') }, { value: 'size', label: t('sort_size') }, { value: 'rating', label: '★', title: t('sort_rating') }], app.settings.sort, (v) => { app.settings.sort = v; saveSettings(); renderGallery(); }),
       h('input', { type: 'range', class: 'thumb-size', min: 110, max: 320, value: app.settings.thumbSize, title: t('thumb_size'), oninput: (e) => { app.settings.thumbSize = +e.target.value; g.style.setProperty('--thumb', `${e.target.value}px`); saveSettings(); } }),
-      list.length ? btn(t('slideshow'), 'play', () => { openIndex(0, 'viewer').then(() => toggleSlideshow(true)); }, 'ghost') : null,
+      cat ? btn(t('lib_import_short'), 'plus', (e) => { const r = e.currentTarget.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, [
+        { label: t('lib_import_photos'), icon: 'image', action: () => importToCatalog(cat, false) },
+        { label: t('lib_import_folder'), icon: 'folderPlus', action: () => importToCatalog(cat, true) },
+        '-',
+        { label: t('lib_edit_catalog'), icon: 'pen', action: () => editCatalog(cat) },
+        { label: t('lib_manage'), icon: 'settings', action: () => manageCatalogs() }]); }, 'ghost cat-import') : null,
+      list.length ? btn(t('slideshow'), 'slideshow', () => openSlideshow({ items: app.images, start: 0, onExit: (i) => openIndex(i, 'viewer') }), 'ghost') : null,
       list.length ? btn(t('print_short'), 'printer', () => printGallery(), 'ghost') : null,
       list.length ? btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost') : null,
       list.length ? btn(t('collage'), 'layout', () => newCollage(selItems().length ? selItems() : []), 'ghost') : null),
@@ -799,9 +950,10 @@ function renderGallery() {
   if (!list.length) {
     const filtered = Lib.filterActive(app.libFilter);
     g.replaceChildren(head, h('div', { class: 'gal-empty' }, filtered || isVirtual(app.source) ? h('div', { class: 'lib-empty' },
-      iconEl(filtered ? 'search' : 'bookmark', 28),
+      iconEl(filtered ? 'search' : cat ? Lib.catalogIcon(cat) : 'bookmark', 28),
       h('p', {}, filtered ? t('lib_filter_empty') : cat ? t('lib_catalog_empty') : t('lib_smart_empty')),
-      filtered ? btn(t('lib_filter_clear'), 'x', () => { app.libFilter = { ...Lib.EMPTY_FILTER }; renderGallery(); }, 'ghost sm') : null) : null));
+      filtered ? btn(t('lib_filter_clear'), 'x', () => { app.libFilter = { ...Lib.EMPTY_FILTER }; renderGallery(); }, 'ghost sm') : null,
+      !filtered && cat ? h('div', { class: 'row gap wrap center' }, btn(t('lib_import_photos'), 'image', () => importToCatalog(cat, false), 'primary sm'), btn(t('lib_import_folder'), 'folderPlus', () => importToCatalog(cat, true), 'ghost sm')) : null) : null));
     updateEmpty();
     return;
   }
@@ -970,7 +1122,9 @@ function selectionBar() {
     btn(t('wa_send'), 'whatsapp', () => shareSelection(), 'ghost sm wa-sm'),
     btn(t('print_short'), 'printer', () => printGallery(), 'ghost sm'),
     btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost sm'),
-    btn(t('collage'), 'layout', () => newCollage(selItems()), 'primary sm'));
+    btn(t('collage'), 'layout', () => newCollage(selItems()), 'primary sm'),
+    app.gsel.size >= 2 ? btn(t('slideshow'), 'slideshow', () => { const items = selItems(); openSlideshow({ items, start: 0, onExit: (i) => { const k = app.images.indexOf(items[i]); if (k >= 0) openIndex(k, 'viewer'); } }); }, 'ghost sm') : null,
+    btn(t('move_to_trash'), 'trash', () => trashPaths([...app.gsel]), 'ghost sm danger sel-trash'));
 }
 
 // ---------- QR Code ----------
@@ -1049,7 +1203,7 @@ function tileMenu(e, i) {
     { label: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('wa_send')} (${app.gsel.size})` : t('wa_send'), icon: 'whatsapp', action: () => (app.gsel.size > 1 && app.gsel.has(it.path) ? shareSelection() : shareSelection([it.path])) },
     { label: t('wa_make_sticker'), icon: 'sticker', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); WApp.stickerDialog(c, it.name); } },
     '-',
-    { label: t('move_to_trash'), icon: 'trash', danger: true, action: () => trashItem(i) },
+    { label: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('move_to_trash')} (${app.gsel.size})` : t('move_to_trash'), icon: 'trash', danger: true, action: () => (app.gsel.size > 1 && app.gsel.has(it.path) ? trashPaths([...app.gsel]) : trashItem(i)) },
   ]);
 }
 
@@ -1156,36 +1310,57 @@ async function navigate(dir) {
   await openIndex((app.index + dir + n) % n, app.mode === 'gallery' ? 'viewer' : app.mode);
 }
 
-let slideTimer = null;
+// Apresentação: tela própria com controles (slideshow.js). Começa na foto
+// aberta (ou na primeira) e, ao sair, deixa aberta a última foto mostrada.
 function toggleSlideshow(force) {
-  const on2 = force ?? !slideTimer;
-  clearInterval(slideTimer);
-  slideTimer = null;
-  if (on2) {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-    slideTimer = setInterval(() => { if (app.mode !== 'viewer' || modalOpen()) return toggleSlideshow(false); navigate(1); }, 4000);
-    toast(t('slideshow_on'), 'info');
-  }
+  if (slideshowOpen()) { if (force !== true) closeSlideshow(); return; }
+  if (force === false || !app.images.length) return;
+  const start = app.mode === 'gallery' && !app.doc ? 0 : Math.max(0, app.index);
+  openSlideshow({ items: app.images, start, onExit: (i) => { if (i !== app.index || app.mode === 'gallery') openIndex(i, 'viewer'); } });
 }
 
 async function trashItem(i) {
   const it = app.images[i];
-  if (!it) return;
-  if (!(await confirmDialog(t('move_to_trash'), t('trash_q', it.name), t('move_to_trash'), true))) return;
+  if (it) await trashPaths([it.path]);
+}
+
+// Lixeira de uma ou várias fotos (seleção da galeria): uma confirmação só.
+// No Android, as fotos da galeria pedem uma única confirmação do sistema.
+async function trashPaths(paths) {
+  paths = [...new Set(paths)].filter(Boolean);
+  if (!paths.length) return;
+  const first = app.images.find((x) => x.path === paths[0]);
+  const q = paths.length === 1 ? t('trash_q', first?.name || baseName(paths[0])) : t('trash_many_q', paths.length);
+  if (!(await confirmDialog(t('move_to_trash'), q, paths.length === 1 ? t('move_to_trash') : tn('trash_n', paths.length), true))) return;
+  const idx = app.images.findIndex((x) => x.path === paths[0]);
+  const b = paths.length > 1 ? busy(t('trashing')) : null;
+  const gone = [];
   try {
-    await P.fs.trash(it.path);
-    for (const s of app.sources) s.items = s.items.filter((x) => x.path !== it.path);
-    Lib.movePath(it.path, null);
-    if (app.virtualItems) app.virtualItems = app.virtualItems.filter((x) => x.path !== it.path);
-    app.images = currentList();
-    if (app.doc?.meta.path === it.path) {
-      app.doc = null;
-      if (app.images.length) await openIndex(Math.min(i, app.images.length - 1), app.mode);
-      else setMode('gallery');
-    } else if (app.mode === 'gallery') renderGallery();
-    renderSidebar();
-    toast(t('moved_to_trash'), 'ok');
-  } catch (err) { showError(err); }
+    if (P.fs.trashMany && paths.length > 1) {
+      if ((await P.fs.trashMany(paths)) === false) return;
+      gone.push(...paths);
+    } else {
+      for (const p of paths) {
+        try { if ((await P.fs.trash(p)) !== false) gone.push(p); } catch (err) { if (paths.length === 1) throw err; console.warn('trash', p, err); }
+      }
+    }
+  } catch (err) { showError(err); return; } finally { b?.done(); }
+  if (!gone.length) return;
+  const set = new Set(gone);
+  for (const s of app.sources) s.items = s.items.filter((x) => !set.has(x.path));
+  for (const p of gone) Lib.movePath(p, null);
+  if (app.virtualItems) app.virtualItems = app.virtualItems.filter((x) => !set.has(x.path));
+  for (const p of gone) app.gsel.delete(p);
+  app.images = currentList();
+  if (app.doc && set.has(app.doc.meta.path)) {
+    if (app.animPlaying) animPreview(false);
+    app.doc = null;
+    if (app.images.length && app.mode !== 'gallery') await openIndex(Math.max(0, Math.min(idx, app.images.length - 1)), app.mode);
+    else setMode('gallery');
+  }
+  if (app.mode === 'gallery') renderGallery();
+  renderSidebar();
+  toast(gone.length === 1 ? t('moved_to_trash') : tn('moved_n_to_trash', gone.length), 'ok');
 }
 
 // ---------------------------------------------------------------- salvar e exportar
@@ -1854,7 +2029,7 @@ function stageMenu(e) {
       { label: t('tab_crop'), icon: 'crop', action: go('crop') },
     ] } : null,
     !d.collage ? { label: t('ctx_adjust'), icon: 'sliders', sub: [
-      { label: t('auto_enhance'), icon: 'sparkles', action: () => { setMode('edit'); execTool('auto_enhance'); } },
+      { label: t('auto_enhance'), icon: 'autofix', action: () => { setMode('edit'); execTool('auto_enhance'); } },
       { label: t('tab_adjust'), icon: 'sliders', action: go('adjust') },
       { label: t('tab_filters'), icon: 'aperture', action: go('filters') },
       { label: t('editor_develop'), icon: 'aperture', action: () => { setMode('edit'); setEditorMode('develop'); } },
@@ -1862,7 +2037,7 @@ function stageMenu(e) {
       app.mode === 'edit' ? { label: t('copy_settings'), icon: 'copy', kbd: KM.kbd('copy_settings'), action: () => copySettings() } : null,
       app.mode === 'edit' ? { label: t('paste_settings'), icon: 'paste', kbd: KM.kbd('paste_settings'), action: () => pasteSettings() } : null,
     ] } : null,
-    !d.collage ? { label: t('ctx_ai'), icon: 'wandSparkle', sub: [
+    !d.collage ? { label: t('ctx_ai'), icon: 'ai', sub: [
       { label: t('rm_bg'), icon: 'bgRemove', action: () => { setMode('edit'); openPanel('remove'); ops.removeBackground({}).then(() => toast(t('bg_removed'), 'ok')).catch((err) => reportError(err)); } },
       { label: t('rm_object'), icon: 'objectRemove', action: go('remove') },
     ] } : null,
@@ -1878,6 +2053,7 @@ function stageMenu(e) {
     { label: t('fit'), icon: 'fit', kbd: KM.kbd('fit'), action: () => fit() },
     { label: '100%', icon: 'zoomIn', kbd: KM.kbd('zoom100'), action: () => zoom100() },
     { label: t('zoom_custom'), icon: 'search', action: () => { const el = $('.zoom-val'); if (el) zoomPopover(el); } },
+    app.images.length > 1 ? { label: t('slideshow'), icon: 'slideshow', kbd: KM.kbd('slideshow'), action: () => toggleSlideshow(true) } : null,
     '-',
     { head: t('ctx_output') },
     { label: t('save'), icon: 'save', kbd: KM.kbd('save'), action: () => quickSave() },
@@ -1940,7 +2116,7 @@ const KEY_ACTIONS = {
   slideshow: () => toggleSlideshow(),
   info: () => toggleInfo(),
   rotate: () => { rotate90(app.doc, 1); fit(); emit('doc-changed'); },
-  trash: () => trashItem(app.index),
+  trash: () => (app.mode === 'gallery' && app.gsel.size ? trashPaths([...app.gsel]) : trashItem(app.index)),
   crop: () => openPanel('crop'),
   duplicate: () => duplicateSelected(),
   ba_side: () => app.hooks.devAction?.('ba_side') || false,
@@ -2000,7 +2176,6 @@ function onKey(e) {
   }
   if (k === 'Escape' && !ctrl) {
     if (app.hooks.devKey?.(e)) return;
-    if (slideTimer) return toggleSlideshow(false);
     if (app.mode === 'gallery' && app.gsel.size) return setSelection([]);
     if (app.detections.some((x) => x.on)) { for (const x of app.detections) x.on = false; requestRender(); renderFloatbar(); return; }
     if (app.crop && app.mode === 'edit') { enterCrop(); renderPanel(); return; }

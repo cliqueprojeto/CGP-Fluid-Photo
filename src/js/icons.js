@@ -31,8 +31,12 @@ export const ICONS = {
   fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/>',
-  wand: '<path d="m21.6 2.4-1.2-1.2a1.2 1.2 0 0 0-1.7 0L2.4 17.5a1.2 1.2 0 0 0 0 1.7l1.2 1.2a1.2 1.2 0 0 0 1.7 0L21.6 4.1a1.2 1.2 0 0 0 0-1.7Z"/><path d="m14 7 3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/>',
+  wand: '<path d="M4 20 14.5 9.5"/><path d="m13 6 2.6-2.6a1.4 1.4 0 0 1 2 0l3 3a1.4 1.4 0 0 1 0 2L18 11l-5-5Z"/><path d="M6 4v3M4.5 5.5h3"/>',
   sparkles: '<path d="M9.9 15.5a2 2 0 0 0-1.4-1.4L2.4 12.5a.5.5 0 0 1 0-1l6.1-1.6a2 2 0 0 0 1.4-1.4l1.6-6.1a.5.5 0 0 1 1 0l1.6 6.1a2 2 0 0 0 1.4 1.4l6.1 1.6a.5.5 0 0 1 0 1l-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1a.5.5 0 0 1-1 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/>',
+  // IA: um chip com "AI" (moderno, sem estrelinhas).
+  ai: '<rect x="5" y="5" width="14" height="14" rx="3.2"/><path d="M8.6 15 10.6 9h.8l2 6M9.3 13h3.4M15.6 9v6M9 2.5V5M15 2.5V5M9 19v2.5M15 19v2.5M2.5 9H5M2.5 15H5M19 9h2.5M19 15h2.5"/>',
+  // Aprimorar automaticamente: varinha limpa.
+  autofix: '<path d="M4 20 14.5 9.5"/><path d="m13 6 2.6-2.6a1.4 1.4 0 0 1 2 0l3 3a1.4 1.4 0 0 1 0 2L18 11l-5-5Z"/>',
   crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
   rotateCcw: '<path d="M3 12a9 9 0 1 0 9-9 9.8 9.8 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/>',
   rotateCw: '<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8"/><path d="M21 3v5h-5"/>',
@@ -177,6 +181,9 @@ export const ICONS = {
   objectRemove: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="m9 9 6 6M15 9l-6 6"/>',
   bgRemove: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><circle cx="12" cy="10" r="3"/><path d="M7 19a5 5 0 0 1 10 0"/>',
   pdf: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h1.5a1.5 1.5 0 0 1 0 3H8v-5M14 11v5"/>',
+  shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',
   slideshow: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="m10 7 5 3-5 3zM8 21h8M12 17v4"/>',
   wavy: '<path d="M2 12c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/>',
   face: '<path d="M12 3c-4 0-7 3.2-7 7.6 0 4.9 3.3 10.4 7 10.4s7-5.5 7-10.4C19 6.2 16 3 12 3Z"/><path d="M9 10h.01M15 10h.01M9.5 15.5c1.4 1 3.6 1 5 0"/>',

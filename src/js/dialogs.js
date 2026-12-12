@@ -181,7 +181,7 @@ function freeKeysGuide() {
       h('span', {}, t(`free_${p.id}`))));
   const hasKey = PROVIDERS.some((p) => !p.special && app.keys[p.id]);
   return h('details', { class: 'free-keys', open: !hasKey },
-    h('summary', {}, iconEl('sparkles', 15), h('span', {}, t('free_keys_title'))),
+    h('summary', {}, iconEl('ai', 15), h('span', {}, t('free_keys_title'))),
     h('p', { class: 'muted' }, t('free_keys_intro')),
     h('ol', { class: 'fk-list' }, rows),
     h('p', { class: 'fk-note' }, iconEl('shield', 13), h('span', {}, t('free_keys_privacy'))),

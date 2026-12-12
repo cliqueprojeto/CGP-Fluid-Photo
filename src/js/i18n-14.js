@@ -17,6 +17,49 @@ const ROWS = {
   fmt_gif: ['GIF animado quando a imagem ou as camadas são animadas; senão, uma imagem GIF simples (256 cores).', 'Animated GIF when the image or its layers are animated; otherwise a plain GIF image (256 colors).', 'GIF animado cuando la imagen o las capas están animadas; si no, una imagen GIF simple (256 colores).'],
   fmt_gif_short: ['animado, 256 cores', 'animated, 256 colors', 'animado, 256 colores'],
 
+
+  // Galeria: lixeira em lote (1.4.2)
+  trash_many_q: ['Mover as {0} fotos selecionadas para a lixeira?', 'Move the {0} selected photos to the trash?', '¿Mover las {0} fotos seleccionadas a la papelera?'],
+  lib_edit_catalog: ['Editar catálogo (nome, ícone e cor)', 'Edit catalog (name, icon and color)', 'Editar catálogo (nombre, icono y color)'],
+  lib_icon: ['Ícone', 'Icon', 'Icono'],
+  lib_color_custom: ['Outra cor', 'Custom color', 'Otro color'],
+  lib_create: ['Criar', 'Create', 'Crear'],
+  lib_organize: ['Organizar em catálogos…', 'Organize into catalogs…', 'Organizar en catálogos…'],
+  lib_organize_hint: ['Marque todos os catálogos em que estas fotos devem ficar. O traço indica que só algumas já estão nele.', 'Check every catalog these photos should be in. A dash means only some of them are already there.', 'Marca todos los catálogos en los que deben estar estas fotos. El guion indica que solo algunas ya están.'],
+  lib_organized: ['Catálogos atualizados: {0} entrada(s), {1} saída(s)', 'Catalogs updated: {0} added, {1} removed', 'Catálogos actualizados: {0} añadida(s), {1} quitada(s)'],
+  lib_move_to: ['Mover para o catálogo', 'Move to catalog', 'Mover al catálogo'],
+  lib_moved_n: ['{0} foto(s) movida(s) para "{1}"', '{0} photo(s) moved to "{1}"', '{0} foto(s) movida(s) a "{1}"'],
+  lib_import_photos: ['Importar fotos para este catálogo…', 'Import photos into this catalog…', 'Importar fotos a este catálogo…'],
+  lib_import_folder: ['Importar pasta para este catálogo…', 'Import folder into this catalog…', 'Importar carpeta a este catálogo…'],
+  lib_import_short: ['Importar', 'Import', 'Importar'],
+  lib_manage: ['Gerenciar catálogos', 'Manage catalogs', 'Gestionar catálogos'],
+  lib_move_up: ['Subir', 'Move up', 'Subir'],
+  lib_move_down: ['Descer', 'Move down', 'Bajar'],
+  lib_duplicate: ['Duplicar', 'Duplicate', 'Duplicar'],
+  ss_play: ['Tocar', 'Play', 'Reproducir'],
+  ss_pause: ['Pausar', 'Pause', 'Pausar'],
+  ss_stop: ['Parar e sair', 'Stop and exit', 'Detener y salir'],
+  ss_exit: ['Sair da apresentação (Esc)', 'Exit slideshow (Esc)', 'Salir de la presentación (Esc)'],
+  ss_loop: ['Repetir do início', 'Loop', 'Repetir desde el inicio'],
+  ss_shuffle: ['Ordem aleatória', 'Shuffle', 'Orden aleatorio'],
+  ss_fullscreen: ['Tela cheia (F)', 'Full screen (F)', 'Pantalla completa (F)'],
+  ss_interval: ['Tempo por foto', 'Time per photo', 'Tiempo por foto'],
+  ss_transition: ['Transição', 'Transition', 'Transición'],
+  ss_tr_fade: ['Esmaecer', 'Fade', 'Desvanecer'],
+  ss_tr_slide: ['Deslizar', 'Slide', 'Deslizar'],
+  ss_tr_push: ['Empurrar', 'Push', 'Empujar'],
+  ss_tr_zoom: ['Zoom', 'Zoom', 'Zoom'],
+  ss_tr_kenburns: ['Panorâmica suave', 'Ken Burns', 'Panorámica suave'],
+  ss_tr_dissolve: ['Dissolver com desfoque', 'Blur dissolve', 'Disolver con desenfoque'],
+  ss_tr_flip: ['Virar', 'Flip', 'Girar'],
+  ss_tr_wipe: ['Cortina', 'Wipe', 'Cortina'],
+  ss_tr_circle: ['Círculo', 'Circle', 'Círculo'],
+  ss_tr_cube: ['Cubo', 'Cube', 'Cubo'],
+  ss_tr_none: ['Sem transição', 'None', 'Sin transición'],
+  ss_tr_random: ['Aleatória', 'Random', 'Aleatoria'],
+  ss_hint: ['Toque para mostrar ou esconder os controles · deslize para trocar · deslize para baixo para sair', 'Tap to show or hide controls · swipe to change · swipe down to exit', 'Toca para mostrar u ocultar los controles · desliza para cambiar · desliza hacia abajo para salir'],
+  trashing: ['Movendo para a lixeira…', 'Moving to the trash…', 'Moviendo a la papelera…'],
+
   // Formas
   quick_styles: ['Estilos rápidos', 'Quick styles', 'Estilos rápidos'],
   arrow_style: ['Tipo de seta', 'Arrow type', 'Tipo de flecha'],
@@ -96,7 +139,10 @@ const ROWS = {
   lens_online_date: ['Atualizado pela internet em {0}', 'Updated from the internet on {0}', 'Actualizado por internet el {0}'],
 };
 
-const PLURALS = {};
+const PLURALS = {
+  trash_n: { one: ['Mover {n} foto', 'Move {n} photo', 'Mover {n} foto'], other: ['Mover {n} fotos', 'Move {n} photos', 'Mover {n} fotos'] },
+  moved_n_to_trash: { one: ['{n} foto foi para a lixeira', '{n} photo moved to the trash', '{n} foto movida a la papelera'], other: ['{n} fotos foram para a lixeira', '{n} photos moved to the trash', '{n} fotos movidas a la papelera'] },
+};
 
 function build(i) {
   const out = {};

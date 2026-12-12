@@ -115,6 +115,7 @@
       list: call('fs.list'),
       write: call('fs.write'),
       trash: call('fs.trash'),
+      trashMany: call('fs.trashMany'),
       reveal: call('fs.reveal'),
       exists: call('fs.exists'),
     },

@@ -149,7 +149,7 @@ export function contextMenu(x, y, items) {
       hide(); it.action();
     } },
       // color: bolinha no lugar do ícone (rótulos, catálogos); checked: marca de escolha.
-      it.color ? h('i', { class: 'ctx-dot', style: { background: it.color } }) : iconEl(it.icon || 'chevronRight', 15), h('span', {}, it.label), it.checked ? iconEl('check', 14) : null, it.kbd ? h('kbd', {}, it.kbd) : null, it.sub ? iconEl('chevronRight', 13) : null)));
+      it.color && it.icon ? h('span', { class: 'ctx-cat', style: { color: it.color } }, iconEl(it.icon, 15)) : it.color ? h('i', { class: 'ctx-dot', style: { background: it.color } }) : iconEl(it.icon || 'chevronRight', 15), h('span', {}, it.label), it.checked ? iconEl('check', 14) : null, it.kbd ? h('kbd', {}, it.kbd) : null, it.sub ? iconEl('chevronRight', 13) : null)));
   root.append(menu);
   root.hidden = false;
   const r = menu.getBoundingClientRect();

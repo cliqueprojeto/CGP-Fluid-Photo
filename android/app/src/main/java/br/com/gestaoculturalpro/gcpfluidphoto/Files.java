@@ -379,6 +379,24 @@ final class Files {
         throw new IOException("trash");
     }
 
+    /** Vários arquivos de uma vez: uma só confirmação do Android para os da galeria. */
+    IntentSender trashMany(org.json.JSONArray list) throws IOException {
+        java.util.ArrayList<Uri> media = new java.util.ArrayList<>();
+        int failed = 0;
+        for (int i = 0; i < list.length(); i++) {
+            String p = list.optString(i);
+            try {
+                if (isContent(p)) { if (!DocumentsContract.deleteDocument(cr, contentUri(p))) failed++; continue; }
+                Uri m = mediaUri(p);
+                if (m != null) { media.add(m); continue; }
+                if (!new File(p).delete()) failed++;
+            } catch (Exception e) { failed++; }
+        }
+        if (!media.isEmpty()) return MediaStore.createTrashRequest(cr, media, true).getIntentSender();
+        if (failed == list.length() && failed > 0) throw new IOException("trash");
+        return null;
+    }
+
     void view(String p) {
         try {
             Uri u = isContent(p) ? contentUri(p) : mediaUri(p);

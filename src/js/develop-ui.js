@@ -466,7 +466,7 @@ export function developPanel(el) {
   // Luz.
   el.append(fold('light', t('grp_light'),
     h('div', { class: 'row gap' },
-      btn(t('auto_tone'), 'sparkles', () => {
+      btn(t('auto_tone'), 'autofix', () => {
         d.checkpoint('auto');
         const a = autoEnhance(canvasData(scaledCanvas(d.base, 800)));
         for (const k of ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks']) A[k] = a[k];

@@ -33,7 +33,7 @@ const TABS = [
   { id: 'draw', icon: 'pen' },
   { id: 'stickers', icon: 'sticker' },
   { id: 'comic', icon: 'balloon' },
-  { id: 'remove', icon: 'wand' },
+  { id: 'remove', icon: 'bgRemove' },
   { id: 'retouch', icon: 'face' },
   { id: 'export', icon: 'download' },
 ];
@@ -146,7 +146,7 @@ function adjustPanel(el) {
   const fb = filterBanner();
   if (fb) el.append(fb);
   el.append(h('div', { class: 'row gap' },
-    btn(t('auto_enhance'), 'sparkles', () => {
+    btn(t('auto_enhance'), 'autofix', () => {
       d.checkpoint('auto');
       const small = scaledCanvas(d.base, 800);
       d.adjust = { ...d.adjust, ...autoEnhance(canvasData(small)) };
@@ -266,11 +266,13 @@ function filtersPanel(el) {
   step();
   if (d.filter !== 'none') {
     const cur = FILTERS.find((f) => f.id === d.filter);
-    el.append(h('div', { class: 'sticky-actions col' }, slider({ label: `${t('intensity')} · ${cur?.name || t(`flt_${d.filter}`)}`, min: 0, max: 100, value: d.filterStrength, reset: 100,
+    const cmp = compareButton(); cmp.classList.add('compact');
+    const rm = btn(t('remove_filter'), 'x', () => { d.checkpoint('filter'); d.filter = 'none'; d.touch(); requestRender(); emit('doc-changed'); renderPanel(); }, 'ghost grow compact');
+    rm.title = t('remove_filter');
+    el.append(h('div', { class: 'sticky-actions col filter-actions' }, slider({ label: `${t('intensity')} · ${cur?.name || t(`flt_${d.filter}`)}`, min: 0, max: 100, value: d.filterStrength, reset: 100,
       onInput: (v) => { if (!sliding) { d.checkpoint('filter-strength'); sliding = true; } d.filterStrength = v; d.touch(); requestRender(); },
       onChange: () => { sliding = false; emit('doc-changed'); } }),
-    btn(t('filter_customize'), 'sliders', () => customizeFilter(), 'primary full'),
-    h('div', { class: 'row gap' }, compareButton(), btn(t('remove_filter'), 'x', () => { d.checkpoint('filter'); d.filter = 'none'; d.touch(); requestRender(); emit('doc-changed'); renderPanel(); }, 'ghost grow'))));
+    h('div', { class: 'row gap fa-row' }, btn(t('filter_customize'), 'sliders', () => customizeFilter(), 'primary grow'), cmp, rm)));
   } else el.append(h('div', { class: 'row gap' }, compareButton()));
 }
 
@@ -381,7 +383,7 @@ function cropPanel(el) {
   const nudge = (dv) => { setAngle(cr.angle + dv); angle.set(cr.angle); angleOut.value = cr.angle; syncNums(); };
   el.append(section(t('angle'), angle,
     h('div', { class: 'row gap' }, iconBtn('chevronLeft', '-1°', () => nudge(-1)), btn(`-${(0.1).toLocaleString(document.documentElement.lang)}°`, null, () => nudge(-0.1), 'ghost sm'), angleOut, btn(`+${(0.1).toLocaleString(document.documentElement.lang)}°`, null, () => nudge(0.1), 'ghost sm'), iconBtn('chevronRight', '+1°', () => nudge(1))),
-    btn(t('auto_straighten'), 'wandSparkle', () => { const a = detectTilt(d.base); setAngle(a); angle.set(cr.angle); angleOut.value = cr.angle; syncNums(); toast(t('tilt_found', `${cr.angle.toFixed(1)}°`), 'ok'); }, 'ghost full')));
+    btn(t('auto_straighten'), 'autofix', () => { const a = detectTilt(d.base); setAngle(a); angle.set(cr.angle); angleOut.value = cr.angle; syncNums(); toast(t('tilt_found', `${cr.angle.toFixed(1)}°`), 'ok'); }, 'ghost full')));
 
   el.append(section(t('rotate_flip'), h('div', { class: 'row gap' },
     btn(t('rotate_left'), 'rotateCcw', () => { rotate90(d, -1); enterCrop(); renderPanel(); emit('doc-changed'); }, 'ghost grow'),
@@ -945,7 +947,7 @@ function skyPanel(el) {
 function redEyePanel(el) {
   el.append(h('div', { class: 'callout' }, iconEl('eye', 16), h('span', {}, t('redeye_hint'))));
   el.append(h('div', { class: 'col gap' },
-    btn(t('redeye_auto'), 'sparkles', () => run(() => ops.fixRedEyes(), t('redeye_done')), 'primary full'),
+    btn(t('redeye_auto'), 'autofix', () => run(() => ops.fixRedEyes(), t('redeye_done')), 'primary full'),
     slider({ label: t('redeye_size'), min: 4, max: 200, value: app.redeyeSize ?? 40, format: (v) => `${v}px`, reset: 40, onInput: (v) => { app.redeyeSize = v; } }),
     h('p', { class: 'hint' }, ops.detectRole() ? t('redeye_ai') : t('redeye_local')),
     btn(t('done'), 'check', () => { app.tool = 'select'; updateCursor(); renderPanel(); }, 'ghost full')));
@@ -1085,7 +1087,7 @@ on('detections-to-mask', () => run(detectionsToMask));
 
 function maskPanel(el) {
   const d = app.doc;
-  const tools = [...(app.maskKeep ? [] : [{ value: 'magic', icon: 'sparkles', label: t('mt_magic') }]), { value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
+  const tools = [...(app.maskKeep ? [] : [{ value: 'magic', icon: 'ai', label: t('mt_magic') }]), { value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
   el.append(h('div', { class: 'callout' }, iconEl('info', 16), h('span', {}, t(`mt_${app.maskTool}_hint`))));
   el.append(segmented(tools, app.maskTool, (v) => { app.maskTool = v; app.samPoints = []; updateCursor(); renderPanel(); requestRender(); }, tools.length > 5 ? 'tools6' : 'tools5'));
   if ((app.maskTool === 'sam' || app.maskTool === 'box') && !ops.segModel()) el.append(h('p', { class: 'hint' }, iconEl('cloud', 12), ' ', t(app.maskTool === 'sam' ? 'need_seg' : 'box_no_cloud')));

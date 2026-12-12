@@ -228,6 +228,12 @@ public final class Bridge {
                 act.trash(id, s);
                 return DEFER;
             }
+            case "fs.trashMany": {
+                android.content.IntentSender s = files.trashMany(a.optJSONArray(0) == null ? new JSONArray() : a.optJSONArray(0));
+                if (s == null) return true;
+                act.trash(id, s);
+                return DEFER;
+            }
             case "fs.reveal": files.view(a.optString(0)); return true;
             case "log.error": logError(a.optJSONObject(0)); return true;
             case "clip.readImage": return clipRead();

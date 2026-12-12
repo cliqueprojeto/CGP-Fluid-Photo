@@ -3,6 +3,25 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.5.0] - 2026-12-12
+
+### Novidades
+- **Apresentação nova**: tela própria com barra de **tocar/pausar**, **anterior**, **próxima** e **parar**, contador de fotos, linha de progresso, **tempo por foto** (2 a 30 segundos), **repetir**, **ordem aleatória** e **tela cheia**. Os controles **somem sozinhos** e voltam com um toque na tela ou ao mexer o mouse, para não atrapalhar a foto; pausada no celular, a tela também fica limpa, com um selo discreto de pausa.
+- **11 transições de slide**: esmaecer, deslizar, empurrar, zoom, panorâmica suave, dissolver com desfoque, virar, cortina, círculo, cubo e sem transição, além de **aleatória**.
+- **Apresentação no celular**: tocar no meio mostra ou esconde os controles, tocar nas bordas ou deslizar para os lados troca a foto, deslizar para baixo ou o botão voltar do Android sai. No computador: Espaço pausa, ← → trocam, + e − mudam o tempo, T troca a transição, F tela cheia e Esc sai.
+- Apresentação também das **fotos selecionadas** na galeria e de um **catálogo** inteiro.
+- **Catálogos com ícone e cor**: escolha entre 36 ícones e 12 cores (ou qualquer outra cor), com prévia, para separar os catálogos de relance na barra lateral.
+- **Organizar em catálogos**: coloque as fotos selecionadas em **vários catálogos de uma vez** (o traço indica onde só algumas já estão) e **mova** fotos de um catálogo para outro, com **Desfazer**.
+- **Importar direto num catálogo**: fotos soltas ou uma pasta inteira entram já dentro do catálogo escolhido.
+- **Gerenciar catálogos**: editar, subir e descer na lista, duplicar e apagar em um só lugar.
+- **Excluir fotos em lote**: selecione fotos na galeria e mova todas para a lixeira de uma vez, com uma única confirmação (no Android, uma única confirmação do sistema). A tecla Delete também vale para a seleção.
+- **Novo ícone de IA**, mais moderno, nas funções de inteligência artificial, e ícones sem estrelinhas no app e na página do projeto.
+
+### Corrigido
+- **QR Code no Android**: a janela não fica mais cortada para o lado; prévia em cima e opções embaixo, na largura da tela.
+- **Filtros no celular**: as miniaturas aparecem inteiras, com o nome sobre a imagem, em fileiras que correm de lado, e os botões do filtro ocupam uma linha só.
+- **Rolar sem mudar controles**: ao rolar os painéis com o dedo, os controles deslizantes não mudam mais de valor; eles só respondem ao arrastar para os lados.
+
 ## [1.4.1] - 2026-12-12
 
 ### Corrigido

@@ -81,7 +81,7 @@ export function lensSection() {
   const info = [ex.Make && ex.Model ? (ex.Model.toLowerCase().includes(ex.Make.split(' ')[0].toLowerCase()) ? ex.Model : `${ex.Make} ${ex.Model}`) : '', ex.LensModel, ex.FocalLength ? `${Math.round(ex.FocalLength)} mm` : '', ex.FNumber ? `f/${ex.FNumber}` : ''].filter(Boolean).join(' · ');
   wrap.append(h('div', { class: 'callout' }, iconEl('aperture', 16), h('span', {}, info ? t('lens_photo_data', info) : t('lens_no_exif_short'))));
   wrap.append(h('div', { class: 'row gap' },
-    btn(t('lens_auto'), 'sparkles', () => autoLens().catch(showError), 'primary grow'),
+    btn(t('lens_auto'), 'autofix', () => autoLens().catch(showError), 'primary grow'),
     btn(t('lens_import'), 'upload', importProfile, 'ghost grow')));
 
   // Busca rápida: câmera ou lente pelo nome, sem navegar pelas listas.

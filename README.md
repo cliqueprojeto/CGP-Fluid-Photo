@@ -16,7 +16,7 @@ Livre · Gratuito · Linux, Windows, macOS e **Android**
 [![Baixar para Windows, macOS e Linux](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-8b9cff?style=for-the-badge)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest)
 [![Baixar para Android](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Android%20(APK)-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk)
 
-**[⬇️ Baixar](#️-download-e-instalação)** · **[📱 Android](#-android-celulares-tablets-e-chromebooks)** · **[✨ Recursos](#-recursos)** · **[🖼️ Telas](#️-telas)** · **[📜 Versões](CHANGELOG.md)** · **[❤️ Apoie](#️-apoie-o-projeto)**
+**[⬇️ Baixar](#️-download-e-instalação)** · **[📱 Android](#-android-celulares-tablets-e-chromebooks)** · **[🧰 Recursos](#-recursos)** · **[🖼️ Telas](#️-telas)** · **[📜 Versões](CHANGELOG.md)** · **[❤️ Apoie](#️-apoie-o-projeto)**
 
 🇧🇷 Português · [🇺🇸 English](#-english) · [🇪🇸 Español](#-español)
 
@@ -34,11 +34,11 @@ O **GCP-Fluid Photo** faz parte da série de aplicativos **GCP** da [Gestão Cul
 
 A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Ajustes, filtros, RAW, lentes, vinhetas, camadas, colagens e boa parte das correções funcionam **sem internet e sem IA**.
 
-## ✨ Recursos
+## 🧰 Recursos
 
 | | Ferramenta | Destaques |
 |---|---|---|
-| 🖼️ | **Galeria e visualizador** | Abre pelo "Abrir com" (a pasta vira a galeria) · grade, mosaico, lista e comparação de 2 a 4 fotos · catálogos, estrelas, bandeiras, rótulos de cor e legendas · apresentação, folha de contatos e busca |
+| 🖼️ | **Galeria e visualizador** | Abre pelo "Abrir com" (a pasta vira a galeria) · grade, mosaico, lista e comparação de 2 a 4 fotos · **catálogos com ícone e cor**, fotos em vários catálogos de uma vez, mover entre catálogos e importar fotos ou pastas direto num catálogo · estrelas, bandeiras, rótulos de cor e legendas · **excluir em lote** pela seleção · **apresentação** com barra de controles que some sozinha, tempo por foto e 11 transições · folha de contatos e busca |
 | 📷 | **RAW (negativo digital)** | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW e outros, em resolução total, com o LibRaw embutido · miniaturas pela prévia do arquivo · a cópia editada sai em JPEG |
 | 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · **busca por nome e atualização pela internet** · detecção automática pelo EXIF (câmera, lente, focal e abertura) · distorção, vinheta da lente, aberração cromática e franjas roxas e verdes · importa perfis `.xml` e `.lcp` |
 | 🎚️ | **Ajustes e Revelação** | Modo *Simples* e modo *Revelação*: histograma com cortes, balanço de branco com conta-gotas, curva de tons por regiões ou pontos, mixer de cores, gradação de cores, textura, clareza, remover névoa, nitidez, redução de ruído, ajustes locais e 18 predefinições |
@@ -54,7 +54,7 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 | 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · no Android, **Adicionar ao WhatsApp** instala o pacote como figurinhas · envio rápido da foto e do GIF animado |
 | 🔳 | **QR Code** | Link, texto, Wi-Fi, Pix, WhatsApp, contato, e-mail, telefone, SMS, localização e evento · estilos, degradê e logotipo · PNG, JPG ou SVG |
 | 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, GIF, AVIF, BMP, TIFF, ICO, SVG e PDF |
-| ✨ | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto (ou só a camada ativa) e faz as edições pedidas em linguagem natural · [chaves grátis](#-ia-grátis-como-conseguir-uma-chave) |
+| 🧠 | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto (ou só a camada ativa) e faz as edições pedidas em linguagem natural · [chaves grátis](#-ia-grátis-como-conseguir-uma-chave) |
 
 ### Interface
 
@@ -209,7 +209,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 | Ctrl+J | Assistente |
 | G · E · Enter | Galeria · editar · visualizar |
 | ← → | Imagem anterior / próxima |
-| Espaço | Apresentação |
+| Espaço | Apresentação (dentro dela: Espaço pausa, ← → trocam, + − mudam o tempo, T troca a transição, F tela cheia, Esc sai) |
 | F / F11 | Tela cheia |
 | 0 · 1 · + · − | Ajustar · tamanho real · zoom |
 | \\ | Comparar com o original |
@@ -225,13 +225,14 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 | Arrastar fora da imagem | Mover a tela (o cursor vira uma mão) |
 | C | Cortar |
 | V H P M L A R E T N B X S I | Ferramentas de desenho |
-| Del | Mover para a lixeira (visualizador) ou excluir objeto (editor) |
+| Del | Mover para a lixeira (visualizador, ou as fotos selecionadas na galeria) ou excluir objeto (editor) |
 | ? / F1 | Todos os atalhos |
 
 ## 📜 Histórico de versões
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **1.5.0** (12/12/2026) | 💻 Desktop · 📱 Android | Apresentação nova (controles que somem sozinhos, tempo por foto, 11 transições, repetir e aleatório); catálogos com ícone e cor, em vários de uma vez, mover entre eles e importar fotos ou pastas direto num catálogo; excluir fotos em lote; QR Code e filtros ajustados ao celular; controles deslizantes não mudam ao rolar; novo ícone de IA. |
 | **1.4.1** (12/12/2026) | 💻 Desktop · 📱 Android | Animação chega animada no WhatsApp (GIF ou vídeo MP4); GIFs animados tocam no visualizador e podem ser editados sem perder a animação; exportação em vídeo MP4. |
 | **1.4.0** (12/12/2026) | 💻 Desktop · 📱 Android | Textos e formas animados, exportação em GIF, WebP e figurinha animada; figurinhas instaladas direto no WhatsApp; setas e formas premium com contorno e brilho; formas editáveis com um clique; busca e atualização online de perfis de lente; Remover mais simples e preciso; gestos e toque longo no Android. |
 | **1.3.2** (12/12/2026) | 💻 Desktop · 📱 Android | Correções com IA sem o erro `GFP-APP-4350`; a camada ativa vira o alvo das edições e da IA; navegação com Alt, Ctrl e Shift + rolagem e mão para arrastar; atalhos personalizáveis com volta ao padrão; guia de chaves de IA grátis. |
@@ -331,7 +332,7 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 
 **GCP-Fluid Photo** is a free, premium **image editor and viewer** for Linux, Windows, macOS (Apple Silicon and Intel) and **Android** (phones, tablets and Chromebooks). Your originals are never modified.
 
-- **Gallery and viewer:** opens from "Open with" (the whole folder becomes the gallery), catalogs, ratings, flags, color labels, captions, slideshow and contact sheets.
+- **Gallery and viewer:** opens from "Open with" (the whole folder becomes the gallery), catalogs with icon and color (photos in several catalogs at once, move between catalogs, import photos or folders straight into a catalog), ratings, flags, color labels, captions, batch delete from the selection, slideshow with auto-hiding controls, time per photo and 11 transitions, and contact sheets.
 - **RAW files:** DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 and more, at full resolution, with LibRaw built in.
 - **Lens corrections:** **1,062 cameras and 1,579 lens profiles**, search by name and online updates, automatic detection from EXIF, distortion, lens vignetting, chromatic aberration and fringe removal; imports `.xml` and `.lcp` profiles.
 - **Simple and Develop modes:** histogram, white balance, tone curve, color mixer, color grading, texture, clarity, dehaze, sharpening, noise reduction, local adjustments and masks.
@@ -353,7 +354,7 @@ As marcas citadas (WhatsApp, Pix, nomes de câmeras, lentes e filmes etc.) perte
 
 **GCP-Fluid Photo** es un **editor y visor de imágenes** premium y gratuito para Linux, Windows, macOS (Apple Silicon e Intel) y **Android** (teléfonos, tabletas y Chromebooks). Los originales nunca se modifican.
 
-- **Galería y visor:** se abre desde "Abrir con" (la carpeta entera se convierte en la galería), catálogos, estrellas, banderas, etiquetas de color, leyendas, presentación y hojas de contactos.
+- **Galería y visor:** se abre desde "Abrir con" (la carpeta entera se convierte en la galería), catálogos con icono y color (fotos en varios catálogos a la vez, mover entre catálogos, importar fotos o carpetas directamente a un catálogo), estrellas, banderas, etiquetas de color, leyendas, borrado en lote desde la selección, presentación con controles que se ocultan solos, tiempo por foto y 11 transiciones, y hojas de contactos.
 - **Archivos RAW:** DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 y más, en resolución completa, con LibRaw incluido.
 - **Correcciones de lente:** **1.062 cámaras y 1.579 perfiles de lente**, búsqueda por nombre y actualización por internet, detección automática por EXIF, distorsión, viñeteo de la lente, aberración cromática y franjas; importa perfiles `.xml` y `.lcp`.
 - **Modos Simple y Revelado:** histograma, balance de blancos, curva de tonos, mezclador de color, gradación, textura, claridad, eliminar neblina, nitidez, reducción de ruido, ajustes locales y máscaras.

@@ -11,7 +11,12 @@ export const LABELS = [
   { id: 'blue', key: '9', hex: '#0a84ff' },
   { id: 'purple', key: '', hex: '#bf5af2' },
 ];
-export const CATALOG_COLORS = ['#8b9cff', '#ff9f0a', '#30d158', '#ff375f', '#64d2ff', '#bf5af2', '#ffd60a', '#a2845e'];
+export const CATALOG_COLORS = ['#8b9cff', '#ff9f0a', '#30d158', '#ff375f', '#64d2ff', '#bf5af2', '#ffd60a', '#a2845e', '#2dd4bf', '#f472b6', '#ff6b35', '#94a3b8'];
+// Ícones para distinguir catálogos de relance (nomes de icons.js).
+export const CATALOG_ICONS = ['bookmark', 'heart', 'star', 'camera', 'users', 'user', 'home', 'briefcase', 'plane', 'car', 'mapPin', 'calendar',
+  'cake', 'gift', 'music', 'theater', 'film', 'mic', 'trophy', 'award', 'book', 'graduation', 'leaf', 'sun2',
+  'snowflake', 'umbrella', 'paw', 'coffee', 'pizza', 'flag', 'crown', 'diamond', 'ticket', 'palette', 'lightbulb', 'rocket'];
+export const catalogIcon = (c) => (CATALOG_ICONS.includes(c?.icon) ? c.icon : 'bookmark');
 
 export function lib() {
   const l = (app.settings.library ||= {});
@@ -35,9 +40,9 @@ export function setMeta(paths, patch) {
 const uid = () => Math.random().toString(36).slice(2, 10);
 export const catalogs = () => lib().catalogs;
 export const catalogById = (id) => catalogs().find((c) => c.id === id);
-export function newCatalog(name, paths = []) {
-  const used = new Set(catalogs().map((c) => c.color));
-  const c = { id: uid(), name: name.trim().slice(0, 60), color: CATALOG_COLORS.find((x) => !used.has(x)) || CATALOG_COLORS[catalogs().length % CATALOG_COLORS.length], paths: [...new Set(paths)], created: Date.now() };
+export const nextCatalogColor = () => { const used = new Set(catalogs().map((c) => c.color)); return CATALOG_COLORS.find((x) => !used.has(x)) || CATALOG_COLORS[catalogs().length % CATALOG_COLORS.length]; };
+export function newCatalog(name, paths = [], { color, icon } = {}) {
+  const c = { id: uid(), name: name.trim().slice(0, 60), color: color || nextCatalogColor(), icon: CATALOG_ICONS.includes(icon) ? icon : 'bookmark', paths: [...new Set(paths)], created: Date.now() };
   catalogs().push(c);
   saveSettings();
   return c;
@@ -62,6 +67,51 @@ export function removeFromCatalog(id, paths) {
   saveSettings();
 }
 export const catalogsOf = (path) => catalogs().filter((c) => c.paths.includes(path));
+
+// Tira as fotos de um catálogo e põe em outro. Devolve quantas entraram no destino.
+export function moveToCatalog(fromId, toId, paths) {
+  if (fromId === toId) return 0;
+  const n = addToCatalog(toId, paths);
+  removeFromCatalog(fromId, paths);
+  return n;
+}
+// Estado de cada catálogo para um grupo de fotos: 'all', 'some' ou 'none'.
+export function membership(paths) {
+  const out = {};
+  for (const c of catalogs()) {
+    const set = new Set(c.paths);
+    const k = paths.filter((p) => set.has(p)).length;
+    out[c.id] = !k ? 'none' : k === paths.length ? 'all' : 'some';
+  }
+  return out;
+}
+// Aplica vários catálogos de uma vez: 'all' põe todas, 'none' tira todas e
+// 'some' (ou ausente) deixa como está.
+export function applyMembership(paths, states) {
+  let added = 0, removed = 0;
+  for (const c of catalogs()) {
+    const st = states[c.id];
+    const set = new Set(c.paths);
+    if (st === 'all') for (const p of paths) { if (!set.has(p)) { set.add(p); added++; } }
+    else if (st === 'none') for (const p of paths) { if (set.delete(p)) removed++; }
+    c.paths = [...set];
+  }
+  saveSettings();
+  return { added, removed };
+}
+// Reordena: dir -1 sobe, +1 desce.
+export function moveCatalog(id, dir) {
+  const l = lib();
+  const i = l.catalogs.findIndex((c) => c.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= l.catalogs.length) return false;
+  [l.catalogs[i], l.catalogs[j]] = [l.catalogs[j], l.catalogs[i]];
+  saveSettings();
+  return true;
+}
+export function duplicateCatalog(id, name) {
+  const c = catalogById(id);
+  return c ? newCatalog(name, c.paths, { color: nextCatalogColor(), icon: c.icon }) : null;
+}
 
 // Quando um arquivo é renomeado ou vai para a lixeira, as marcações seguem.
 export function movePath(from, to) {

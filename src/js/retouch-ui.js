@@ -9,7 +9,7 @@ import { autoLens } from './lens-ui.js';
 import { saveSettings } from './state.js';
 import { updateCursor, requestRender } from './stage.js';
 
-const SKIN = [['beautify', 'sparkles'], ['smooth', 'skinSmooth'], ['pimples', 'pimple'], ['spots', 'spots']];
+const SKIN = [['beautify', 'autofix'], ['smooth', 'skinSmooth'], ['pimples', 'pimple'], ['spots', 'spots']];
 const TONE = [['tone_even', 'skin'], ['tone_light', 'sun'], ['tone_tan', 'sun2'], ['tone_rosy', 'heart'], ['tone_warm', 'thermometer'], ['tone_cool', 'snowflake']];
 const EYES = [['eyes_bright', 'eye'], ['eyes_big', 'eyeBig'], ['dark_circles', 'darkCircles'], ['eye_color', 'eyeColor']];
 const BROWS = [['brow_define', 'brow'], ['brow_lift', 'browUp']];

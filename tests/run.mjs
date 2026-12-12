@@ -658,5 +658,53 @@ await test('MP4: caixas na ordem certa, índice e duração', () => {
   assert.equal(u.length, info.chunkOffset + 30 * 6);
 });
 
+await test('Apresentação: ordem, repetição e transições', async () => {
+  const sp = await import(path.join(JS, 'slideplan.js'));
+  assert.equal(sp.stepIndex(2, 1, 5, false), 3);
+  assert.equal(sp.stepIndex(4, 1, 5, false), -1);
+  assert.equal(sp.stepIndex(4, 1, 5, true), 0);
+  assert.equal(sp.stepIndex(0, -1, 5, true), 4);
+  const o = sp.shuffled(8, 3, () => 0.42);
+  assert.equal(o[0], 3);
+  assert.deepEqual([...o].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(sp.pickTransition('zoom'), 'zoom');
+  assert.equal(sp.pickTransition('nada'), 'fade');
+  for (let i = 0; i < 40; i++) {
+    const r = sp.pickTransition('random', 'fade');
+    assert.ok(sp.TRANSITIONS.includes(r) && !['random', 'none', 'fade'].includes(r));
+  }
+  // Cada transição tem nome nos três idiomas.
+  const i18n = fs.readFileSync(path.join(JS, 'i18n-14.js'), 'utf8');
+  for (const tr of sp.TRANSITIONS) assert.ok(i18n.includes(`ss_tr_${tr}:`), tr);
+});
+
+await test('Catálogos: ícone, cor, mover entre catálogos e aplicar em vários', async () => {
+  globalThis.window ||= {};
+  window.prisma ||= { settings: { set() {} } };
+  const { app } = await import(path.join(JS, 'state.js'));
+  app.settings ||= {};
+  app.settings.library = { catalogs: [], meta: {} };
+  const L = await import(path.join(JS, 'library.js'));
+  const a = L.newCatalog('Viagem', ['/a', '/b'], { icon: 'plane', color: '#123456' });
+  const b = L.newCatalog('Família', ['/c'], { icon: 'nao-existe' });
+  assert.equal(L.catalogIcon(a), 'plane');
+  assert.equal(L.catalogIcon(b), 'bookmark');
+  assert.equal(a.color, '#123456');
+  assert.notEqual(b.color, a.color);
+  assert.equal(L.moveToCatalog(a.id, b.id, ['/a']), 1);
+  assert.deepEqual(a.paths, ['/b']);
+  assert.deepEqual(b.paths, ['/c', '/a']);
+  const m = L.membership(['/a', '/b']);
+  assert.equal(m[a.id], 'some'); assert.equal(m[b.id], 'some');
+  const r = L.applyMembership(['/a', '/b'], { [a.id]: 'all', [b.id]: 'none' });
+  assert.deepEqual(r, { added: 1, removed: 1 });
+  assert.deepEqual(L.membership(['/a', '/b']), { [a.id]: 'all', [b.id]: 'none' });
+  assert.ok(L.moveCatalog(b.id, -1));
+  assert.equal(L.catalogs()[0].id, b.id);
+  assert.equal(L.moveCatalog(b.id, -1), false);
+  const d = L.duplicateCatalog(a.id, 'Viagem (2)');
+  assert.deepEqual(d.paths, a.paths); assert.equal(d.icon, 'plane');
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);
