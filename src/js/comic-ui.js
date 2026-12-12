@@ -5,7 +5,8 @@ import { t } from './i18n.js';
 import { h, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast } from './ui.js';
 import { requestRender, insertPoint, editText } from './stage.js';
 import { FONTS, BALLOON_KINDS, newId, drawObject, measureText } from './objects.js';
-import { makeCanvas } from './doc.js';
+import { makeCanvas, canvasData, dataToCanvas, scaledCanvas } from './doc.js';
+import { applyAdjustments, COMIC_FX } from './adjust.js';
 
 export const SFX = ['POW!', 'BAM!', 'BOOM!', 'CABUM!', 'ZAP!', 'WHAM!', 'CRASH!', 'SPLASH!', 'BANG!', 'WOW!', 'UAU!', 'ZZZ...', 'VRUUM!', 'CLICK!', 'SPLAT!', 'HAHA!', 'KAPOW!', 'THUD!', 'SOC!', 'TCHAU!'];
 
@@ -158,19 +159,54 @@ export function comicPanel(el) {
     h('div', { class: 'style-grid' }, TEXT_STYLES.map((st) => h('button', { class: 'style-card', title: t(`style_${st.id}`), onclick: () => { if (!applyStyleToSelected(st.id)) addStyledText(st.id); } },
       h('img', { src: styleThumb(st), alt: '' }), h('span', {}, t(`style_${st.id}`)))))));
 
-  // Filtros de quadrinhos na foto (ou em todos os quadros da colagem).
-  const comicFx = ['comic', 'popart', 'manga', 'halftone', 'ink', 'noirred'];
+  // Efeitos de quadrinhos na foto (ou em todos os quadros da colagem), com
+  // miniatura de cada um e controles de intensidade, traço e retícula.
   const cur = d.collage ? d.collage.style.filter : d.filter;
-  el.append(section(t('comic_filters'),
-    h('div', { class: 'chips wrap' },
-      comicFx.map((id) => h('button', { class: `chip ${cur === id ? 'on' : ''}`, onclick: () => applyComicFx(id) }, t(`flt_${id}`))),
-      cur && cur !== 'none' && comicFx.includes(cur) ? h('button', { class: 'chip clear', onclick: () => applyComicFx('none') }, iconEl('x', 12), t('remove_filter')) : null),
-    d.collage ? h('p', { class: 'hint small' }, t('comic_filters_collage')) : null));
+  const on2 = cur && cur !== 'none' && COMIC_FX.includes(cur);
+  const grid = h('div', { class: 'comic-fx-grid' }, COMIC_FX.map((id) => {
+    const cv = h('canvas', { width: 96, height: 96 });
+    fxThumb(d, id, cv);
+    return h('button', { class: `comic-fx ${cur === id ? 'on' : ''}`, type: 'button', title: t(`flt_${id}`), 'aria-pressed': cur === id, onclick: () => applyComicFx(id) }, cv, h('span', {}, t(`flt_${id}`)));
+  }));
+  const cm = d.adjust?.comic || {};
+  let sliding = false;
+  const live = (fn) => (v) => { if (!sliding) { d.checkpoint('comic-fx-tune'); sliding = true; } fn(v); d.touch(); requestRender(); };
+  const done = () => { sliding = false; emit('doc-changed'); };
+  const setComic = (key) => live((v) => { d.adjust = { ...d.adjust, comic: { ...(d.adjust?.comic || {}), [key]: v } }; });
+  el.append(section(t('comic_filters'), grid,
+    on2 && !d.collage ? h('div', { class: 'col gap comic-tune' },
+      slider({ label: t('comic_strength'), min: 0, max: 100, value: d.filterStrength ?? 100, format: (v) => `${v}%`, reset: 100, onInput: live((v) => { d.filterStrength = v; }), onChange: done }),
+      slider({ label: t('comic_lines'), min: 0, max: 100, value: cm.lines ?? 50, reset: 50, onInput: setComic('lines'), onChange: done }),
+      slider({ label: t('comic_dots'), min: 0, max: 100, value: cm.dots ?? 50, reset: 50, onInput: setComic('dots'), onChange: done }),
+      btn(t('remove_filter'), 'x', () => applyComicFx('none'), 'ghost sm')) : null,
+    on2 && d.collage ? btn(t('remove_filter'), 'x', () => applyComicFx('none'), 'ghost sm') : null,
+    d.collage ? h('p', { class: 'hint small' }, t('comic_filters_collage')) : h('p', { class: 'hint small' }, t('comic_fx_hint'))));
 
   el.append(section(t('comic_pages'),
     btn(t('comic_new_page'), 'layout', () => app.hooks.newCollage?.({ design: 'comic', family: 'comic', n: 5 }), 'ghost full'),
     btn(t('comic_new_cover'), 'star', () => app.hooks.newCollage?.({ design: 'comiccover', family: 'hero', n: 3 }), 'ghost full'),
     h('p', { class: 'hint small' }, t('comic_pages_hint'))));
+}
+
+// Miniaturas dos efeitos: feitas sob demanda e guardadas por foto.
+const fxCache = new Map();
+let fxKey = '';
+function fxThumb(d, id, cv) {
+  const key = `${d.baseVersion}|${d.width}x${d.height}`;
+  if (key !== fxKey) { fxCache.clear(); fxKey = key; }
+  const draw = (c) => { const x = cv.getContext('2d'); x.drawImage(c, 0, 0, cv.width, cv.height); };
+  if (fxCache.has(id)) return draw(fxCache.get(id));
+  setTimeout(() => {
+    if (!cv.isConnected && fxCache.has(id)) return;
+    let src = fxCache.get('_src');
+    if (!src) {
+      const b = d.base, s2 = Math.min(b.width, b.height);
+      const sq = makeCanvas(s2, s2); sq.getContext('2d').drawImage(b, (b.width - s2) / 2, (b.height - s2) / 2, s2, s2, 0, 0, s2, s2);
+      src = scaledCanvas(sq, 192); fxCache.set('_src', src);
+    }
+    const c = dataToCanvas(applyAdjustments(canvasData(src), {}, id, 100, src.width / 1400));
+    fxCache.set(id, c); draw(c);
+  }, 0);
 }
 
 function applyComicFx(id) {

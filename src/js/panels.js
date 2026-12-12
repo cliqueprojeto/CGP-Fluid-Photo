@@ -4,6 +4,7 @@ import { t, tn } from './i18n.js';
 import { h, $, iconEl, btn, iconBtn, slider, segmented, select, toggle, colorRow, field, toast, busy, confirmDialog, isCancel, contextMenu, modal, showError } from './ui.js';
 import { ADJUST_GROUPS, ADJUST_RANGES, ADJUST_DEFAULTS, FILTERS, FILTER_CATS, applyAdjustments, autoEnhance, isIdentity } from './adjust.js';
 import { canvasData, dataToCanvas, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc, makeCanvas, ctx2d } from './doc.js';
+import { wandApply } from './stage.js';
 import { requestRender, fit, ensureMask, maskChanged, insertPoint, shrinkToFit, cropInside, updateCursor, view } from './stage.js';
 import { FONTS, newId, bbox, primeRaster, isImageLayer, rasterOf, QUICK_STYLES, applyQuickStyle, drawObject } from './objects.js';
 import { target, toTarget, maskToTarget, maskToDoc, activeLayer, setActiveLayer } from './target.js';
@@ -822,6 +823,7 @@ function removePanel(el) {
   if (app.skyEdit) return skyPanel(el);
   if (app.tool === 'redeye') return redEyePanel(el);
   const selTool = () => (ops.segModel() ? 'sam' : 'brush');
+  detectBlock(el);
 
   const card = (ic, title, desc, onClick, cls = '') => h('button', { class: `rcard ${cls}`, onclick: onClick }, h('span', { class: 'rcard-ic' }, iconEl(ic, 20)), h('span', { class: 'rcard-txt' }, h('b', {}, title), h('small', {}, desc)));
   const cut = (invert) => run(() => ops.removeBackground({ subject: app.bgSubject || 'auto', replace: invert ? null : app.bgReplace || null, feather: app.bgFeather ?? 1, invert }), t(invert ? 'subject_removed' : 'bg_removed'));
@@ -887,7 +889,7 @@ export async function magicErase() {
   if (maskArea(m) < 4) return;
   const tm = maskToTarget(m);
   if (maskArea(tm) < 4) { toast(t('outside_layer'), 'info'); return; }
-  await run(() => ops.fillMask(tm, 'magic-erase'));
+  await run(() => ops.fillMask(tm, 'magic-erase', undefined, { strength: (app.rmStrength ?? 100) / 100 }));
   if (app.maskActive) { ensureMask(); maskChanged(); }
   requestRender();
   return d;
@@ -1085,16 +1087,57 @@ async function detectionsToMask() {
 }
 on('detections-to-mask', () => run(detectionsToMask));
 
+// Detecção prévia: vem antes de tudo. A foto é mapeada em elementos (no
+// aparelho ou pela IA); tocar num elemento marca, e a máscara do que foi
+// marcado aparece para conferir e ajustar antes de aplicar.
+function detectBlock(el) {
+  const dets = app.detections || [];
+  const marked = dets.filter((x) => x.on);
+  const q = h('input', { class: 'text', placeholder: t('detect_placeholder'), value: app.detQuery || '', oninput: (e) => { app.detQuery = e.target.value; } });
+  const ai = !!ops.detectRole();
+  const toMask = () => run(async () => {
+    if (!app.maskActive) { app.maskActive = true; app.maskKeep = false; app.maskTool = 'brush'; app.maskInverted = false; ensureMask(); updateCursor(); }
+    await detectionsToMask();
+    renderPanel();
+  });
+  const list = dets.length ? h('div', { class: 'det-chips' }, dets.map((det) => h('button', { class: `det-chip ${det.on ? 'on' : ''}`, type: 'button', 'aria-pressed': det.on,
+    onclick: () => { det.on = !det.on; requestRender(); emit('detections'); } },
+    h('span', { class: 'det-n' }, det.id), h('span', { class: 'ellipsis' }, det.label)))) : null;
+  el.append(h('section', { class: 'psec det-block' },
+    h('h4', {}, iconEl('scan', 14), ' ', t('det_title')),
+    h('p', { class: 'hint' }, dets.length ? t('det_tap_hint') : t('det_hint')),
+    h('div', { class: 'row gap' },
+      btn(t('det_local'), 'scan', () => run(async () => { await ops.detectLocal(); renderPanel(); }), `${dets.length && dets[0].local ? 'ghost' : 'primary'} grow`),
+      btn(t('det_ai'), 'ai', () => { if (!ai) return toast(t('need_ai_vision'), 'info'); run(async () => { await ops.detectObjects((app.detQuery || '').trim()); renderPanel(); }); }, `ghost grow ${ai ? '' : 'disabled'}`)),
+    ai ? q : null,
+    list,
+    dets.length ? h('div', { class: 'row gap wrap' },
+      btn(t('det_all'), 'checkCircle', () => { for (const x of dets) x.on = !x.bg; requestRender(); emit('detections'); }, 'ghost sm'),
+      btn(t('unmark'), 'x', () => { for (const x of dets) x.on = false; requestRender(); emit('detections'); }, 'ghost sm'),
+      btn(t('det_clear'), 'trash', () => { app.detections = []; requestRender(); emit('detections'); }, 'ghost sm')) : null,
+    dets.length ? btn(marked.length ? `${t(app.maskActive ? 'add_to_selection' : 'det_make_mask')} (${marked.length})` : t('det_pick_first'), 'target', toMask, `primary full ${marked.length ? '' : 'disabled'}`) : null));
+}
+
 function maskPanel(el) {
   const d = app.doc;
+  detectBlock(el);
   const tools = [...(app.maskKeep ? [] : [{ value: 'magic', icon: 'ai', label: t('mt_magic') }]), { value: 'sam', icon: 'target', label: t('mt_sam') }, { value: 'brush', icon: 'brush', label: t('mt_brush') }, { value: 'erase', icon: 'eraser', label: t('mt_erase') }, { value: 'box', icon: 'scan', label: t('mt_box') }, { value: 'wand', icon: 'wand', label: t('mt_wand') }];
   el.append(h('div', { class: 'callout' }, iconEl('info', 16), h('span', {}, t(`mt_${app.maskTool}_hint`))));
   el.append(segmented(tools, app.maskTool, (v) => { app.maskTool = v; app.samPoints = []; updateCursor(); renderPanel(); requestRender(); }, tools.length > 5 ? 'tools6' : 'tools5'));
   if ((app.maskTool === 'sam' || app.maskTool === 'box') && !ops.segModel()) el.append(h('p', { class: 'hint' }, iconEl('cloud', 12), ' ', t(app.maskTool === 'sam' ? 'need_seg' : 'box_no_cloud')));
   if (app.maskTool === 'brush' || app.maskTool === 'erase' || app.maskTool === 'magic') el.append(section(t('brush_tip_title'), brushSliders()));
   if (app.maskTool === 'wand') {
-    el.append(slider({ label: t('tolerance'), min: 1, max: 100, value: app.wandTolerance ?? 32, onInput: (v) => { app.wandTolerance = v; } }));
-    el.append(toggle(t('contiguous'), app.wandContiguous !== false, (v) => { app.wandContiguous = v; }));
+    // Mexer em qualquer opção refaz o último clique na hora: dá para ver a
+    // seleção crescer ou encolher antes de aplicar.
+    const live = (k) => (v) => { app[k] = v; wandApply(true); };
+    const done2 = () => { wandApply(); };
+    el.append(section(t('wand_opts'),
+      slider({ label: t('tolerance'), min: 1, max: 100, value: app.wandTolerance ?? 32, reset: 32, onInput: live('wandTolerance'), onChange: done2 }),
+      slider({ label: t('wand_softness'), min: 0, max: 100, value: app.wandSoftness ?? 35, format: (v) => `${v}%`, reset: 35, onInput: live('wandSoftness'), onChange: done2 }),
+      field(t('wand_sample'), segmented([{ value: 0, label: t('wand_sample_pt') }, { value: 1, label: '3×3' }, { value: 2, label: '5×5' }], app.wandSample ?? 1, (v) => { app.wandSample = v; wandApply(); })),
+      toggle(t('contiguous'), app.wandContiguous !== false, (v) => { app.wandContiguous = v; wandApply(); }),
+      toggle(t('wand_edges'), app.wandEdges !== false, (v) => { app.wandEdges = v; wandApply(); }, t('wand_edges_hint')),
+      app.wandLast ? h('p', { class: 'hint' }, iconEl('info', 12), ' ', t('wand_live_hint')) : null));
   }
   const area = app.mask ? maskArea(app.mask.data) : 0;
   const pct = area ? ((area / (d.width * d.height)) * 100).toFixed(1) : '0';
@@ -1109,32 +1152,24 @@ function maskPanel(el) {
       btn(t('clear'), 'x', () => mOp((m) => m.fill(0)), 'ghost sm'),
       btn(t('new_object'), 'plus', () => { app.samPoints = []; renderPanel(); }, 'ghost sm'))));
 
-  // Detecção por IA.
-  const q = h('input', { class: 'text', placeholder: t('detect_placeholder') });
-  const detList = h('div', { class: 'det-list' });
-  const renderDets = () => {
-    detList.innerHTML = '';
-    for (const det of app.detections) {
-      detList.append(h('label', { class: `det ${det.on ? 'on' : ''}` }, h('input', { type: 'checkbox', checked: det.on, onchange: (e) => { det.on = e.target.checked; requestRender(); renderDets(); } }), h('span', {}, `${det.id}. ${det.label}`)));
-    }
-    if (app.detections.length) detList.append(btn(t('add_to_selection'), 'plus', () => run(detectionsToMask), 'ghost full'));
-  };
-  renderDets();
-  el.append(section(t('detect_ai'), h('div', { class: 'row gap' }, q, btn(t('detect'), 'scan', () => run(async () => { await ops.detectObjects(q.value.trim()); renderDets(); }), 'ghost')), detList,
-    ops.detectRole() ? null : h('p', { class: 'hint' }, t('need_ai_vision'))));
-
   // Depois de selecionar: o que fazer com a seleção, em cartões com o resultado escrito.
   const has = area > 0;
-  const feathered = () => maskToTarget(featherMask(app.mask.data, d.width, d.height, 1));
+  const strength = () => (app.rmStrength ?? 100) / 100;
+  const feathered = () => maskToTarget(featherMask(app.mask.data, d.width, d.height, app.rmFeather ?? 1));
+  // Intensidade e borda: valem para o que for aplicado a seguir.
+  el.append(section(t('rm_tuning'),
+    slider({ label: t('rm_strength'), min: 10, max: 100, value: app.rmStrength ?? 100, format: (v) => `${v}%`, reset: 100, onInput: (v) => { app.rmStrength = v; } }),
+    slider({ label: t('edge_softness'), min: 0, max: 12, value: app.rmFeather ?? 1, reset: 1, onInput: (v) => { app.rmFeather = v; } }),
+    h('p', { class: 'hint' }, t('rm_tuning_hint'))));
   const outcome = (ic, title, desc, fn, primary = false) => h('button', { class: `outcome ${primary ? 'on' : ''}`, type: 'button', disabled: !has, onclick: fn }, h('b', {}, iconEl(ic, 14), title), h('small', {}, desc));
   el.append(h('div', { class: 'sticky-actions col' },
     h('div', { class: 'sel-preview' }, iconEl(app.maskInverted ? 'contrast' : 'target', 14),
-      h('span', { class: 'grow' }, has ? t(app.maskInverted ? 'sel_is_inverted' : 'sel_is_normal', pct) : t('mask_empty')),
+      h('span', { class: 'grow' }, has ? t(app.maskInverted ? 'sel_is_inverted' : 'sel_is_normal', `${pct}%`) : t('mask_empty')),
       btn(t('invert'), 'contrast', () => { if (!app.mask) return; app.mask.data = invertMask(app.mask.data); app.maskInverted = !app.maskInverted; app.samPoints = []; maskChanged(); renderPanel(); }, `ghost xs ${app.maskInverted ? 'active' : ''}`)),
     h('div', { class: 'outcomes' },
-      app.maskKeep ? null : outcome('wand', t('remove_fill'), t('oc_fill_desc'), () => run(async () => { const m = maskToTarget(app.mask.data); exitMask(); app.maskKeep = false; app.maskInverted = false; if (maskArea(m) < 4) throw new Error(t('outside_layer')); await ops.fillMask(m); }, t('object_removed')), !app.maskKeep),
-      outcome('scissors', t('keep_selection'), t('oc_keep_desc'), () => { const m = feathered(); exitMask(); app.maskKeep = false; app.maskInverted = false; ops.cutoutMask(m, true); renderPanel(); toast(t('cutout_done'), 'ok'); }, app.maskKeep),
-      outcome('eraser', t('make_transparent'), t('oc_clear_desc'), () => { const m = feathered(); exitMask(); app.maskInverted = false; ops.cutoutMask(m, false); renderPanel(); }),
+      app.maskKeep ? null : outcome('wand', t('remove_fill'), t('oc_fill_desc'), () => run(async () => { const m = maskToTarget(app.mask.data); exitMask(); app.maskKeep = false; app.maskInverted = false; if (maskArea(m) < 4) throw new Error(t('outside_layer')); await ops.fillMask((app.rmFeather ?? 1) > 1 ? featherMask(m, target().width, target().height, (app.rmFeather ?? 1) - 1) : m, 'remove', undefined, { strength: strength() }); }, t('object_removed')), !app.maskKeep),
+      outcome('scissors', t('keep_selection'), t('oc_keep_desc'), () => { const m = feathered(); exitMask(); app.maskKeep = false; app.maskInverted = false; ops.cutoutMask(m, true, { strength: strength() }); renderPanel(); toast(t('cutout_done'), 'ok'); }, app.maskKeep),
+      outcome('eraser', t('make_transparent'), t('oc_clear_desc'), () => { const m = feathered(); exitMask(); app.maskInverted = false; ops.cutoutMask(m, false, { strength: strength() }); renderPanel(); }),
       outcome('layers', t('layer_from_sel'), t('oc_layer_desc'), () => { layerFromSelection(); exitMask(); app.maskKeep = false; app.maskInverted = false; renderPanel(); requestRender(); })),
     btn(t('cancel'), 'x', () => { exitMask(); app.maskKeep = false; app.maskInverted = false; app.detections = []; renderPanel(); requestRender(); }, 'ghost full')));
 }

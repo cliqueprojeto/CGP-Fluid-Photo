@@ -2,7 +2,8 @@
 // conforme a ferramenta ativa.
 import { app, emit } from './state.js';
 import { drawAll, hitTest, bbox, translate, resizeTo, newId, BOX_TYPES, measureText, fontCSS } from './objects.js';
-import { magicWand, unionMask, subtractMask } from './removal.js';
+import { unionMask, subtractMask } from './removal.js';
+import { magicWandPro } from './detect-local.js';
 import { stampMask, stampSpacing, normBrush } from './brush.js';
 import { makeCanvas, ctx2d, canvasData } from './doc.js';
 import { t } from './i18n.js';
@@ -379,14 +380,58 @@ function drawLoupe() {
   ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
 }
 
+// Pintura de um elemento mapeado (cache por estado marcado/desmarcado).
+const HUES = [210, 140, 35, 280, 0, 180, 60, 320, 100, 250, 20, 160, 300, 80];
+function tintOf(det) {
+  const key = det.on ? 'on' : 'off';
+  det._tint ||= {};
+  if (det._tint[key]) return det._tint[key];
+  const { data, w, h } = det.lmask;
+  const c = makeCanvas(w, h), x = ctx2d(c), id = x.createImageData(w, h);
+  const hue = HUES[(det.id - 1) % HUES.length];
+  const [r, g, b] = det.on ? [239, 68, 68] : hsl(hue, 0.85, 0.55);
+  for (let p = 0; p < w * h; p++) {
+    if (data[p] < 128) continue;
+    const px = p % w, py = (p / w) | 0;
+    const edge = px === 0 || py === 0 || px === w - 1 || py === h - 1 || data[p - 1] < 128 || data[p + 1] < 128 || data[p - w] < 128 || data[p + w] < 128;
+    id.data[p * 4] = r; id.data[p * 4 + 1] = g; id.data[p * 4 + 2] = b;
+    id.data[p * 4 + 3] = edge ? 235 : det.on ? 120 : 70;
+  }
+  x.putImageData(id, 0, 0);
+  return (det._tint[key] = c);
+}
+function hsl(hh, s2, l) {
+  const k = (n) => (n + hh / 30) % 12, a = s2 * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return [f(0) * 255, f(8) * 255, f(4) * 255].map(Math.round);
+}
+
 function drawDetections() {
   if (!app.detections?.length) return;
   const acc = css('--accent');
   ctx.font = '600 12px Inter, system-ui, sans-serif';
+  const T = target();
+  const local = !T.isLayer;
   app.detections.forEach((det, i) => {
     const b = det.px;
     const [x, y] = toScreen(b.x, b.y);
     const w = b.w * view.zoom, hh = b.h * view.zoom;
+    if (det.lmask && local) {
+      // Mapeamento: o formato do elemento pintado por cima, com contorno.
+      const [ox, oy] = toScreen(0, 0);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(tintOf(det), ox, oy, app.doc.width * view.zoom, app.doc.height * view.zoom);
+      ctx.restore();
+      const label = `${i + 1}. ${det.label}`;
+      ctx.font = '600 12px Inter, system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 12;
+      ctx.fillStyle = det.on ? css('--red') || '#ef4444' : 'rgba(0,0,0,.6)';
+      ctx.fillRect(x, Math.max(0, y - 20), tw, 20);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(label, x + 6, Math.max(0, y - 20) + 14);
+      return;
+    }
     ctx.lineWidth = det.on ? 2.5 : 1.5;
     ctx.strokeStyle = det.on ? css('--red') || '#ef4444' : acc;
     ctx.setLineDash(det.on ? [] : [5, 4]);
@@ -401,7 +446,22 @@ function drawDetections() {
   });
 }
 
+// Varinha: aplica (ou refaz, com as opções atuais) o último clique.
+export function wandApply(quiet = false) {
+  const L = app.wandLast;
+  if (!L || !app.mask) return;
+  const m = maskToDoc(magicWandPro(L.img, L.tx, L.ty, { tolerance: app.wandTolerance ?? 32, contiguous: app.wandContiguous !== false, sample: app.wandSample ?? 1, softness: app.wandSoftness ?? 35, edgeStop: app.wandEdges !== false }));
+  app.mask.data = L.sub ? subtractMask(L.before, m) : unionMask(L.before, m);
+  maskChanged();
+  if (!quiet) emit('mask-updated');
+}
+
 // Caixa detectada sob o ponteiro: a etiqueta sempre vale; o interior, se inside.
+function lmaskAt(det, ix, iy) {
+  const [tx, ty] = toTarget(ix, iy), T = target(), m = det.lmask;
+  const x = Math.floor((tx / T.width) * m.w), y = Math.floor((ty / T.height) * m.h);
+  return x >= 0 && y >= 0 && x < m.w && y < m.h && m.data[y * m.w + x] > 127;
+}
 function detectionAt(sx, sy, ix, iy, inside) {
   let best = null;
   ctx.font = '600 12px Inter, system-ui, sans-serif';
@@ -410,10 +470,13 @@ function detectionAt(sx, sy, ix, iy, inside) {
     const [x, y] = toScreen(b.x, b.y);
     const tw = ctx.measureText(`${i + 1}. ${det.label}`).width + 12;
     const onTag = sx >= x && sx <= x + tw && sy >= Math.max(0, y - 20) && sy <= Math.max(0, y - 20) + 20;
-    const onBox = inside && ix >= b.x && ix <= b.x + b.w && iy >= b.y && iy <= b.y + b.h;
-    if ((onTag || onBox) && (!best || b.w * b.h < best.px.w * best.px.h || onTag)) best = det;
+    let onBox = inside && ix >= b.x && ix <= b.x + b.w && iy >= b.y && iy <= b.y + b.h;
+    // Elemento mapeado localmente: vale o formato dele, não a caixa.
+    if (onBox && det.lmask) onBox = lmaskAt(det, ix, iy);
+    const size = det.lmask ? det.area : (b.w * b.h) / ((app.doc.width * app.doc.height) || 1);
+    if ((onTag || onBox) && (!best || size < best.size || onTag)) best = { det, size };
   });
-  return best;
+  return best?.det || null;
 }
 
 // ---------- seleção de objetos ----------
@@ -803,7 +866,8 @@ function onDown(e) {
   // Objetos detectados: clique dentro da caixa marca/desmarca (Delete remove).
   // Pincel e borracha só marcam pela etiqueta, para não atrapalhar a pintura.
   if (app.detections?.length && e.button === 0) {
-    const det = detectionAt(sx, sy, ix, iy, !(isMaskTool() && (app.maskTool === 'brush' || app.maskTool === 'erase')));
+    // Com uma ferramenta de máscara ativa, a foto é dela: os elementos se marcam pela etiqueta ou pela lista.
+    const det = detectionAt(sx, sy, ix, iy, !isMaskTool());
     if (det) {
       if (!e.shiftKey && !e.ctrlKey && !det.on) for (const x of app.detections) x.on = false;
       det.on = !det.on;
@@ -830,10 +894,10 @@ function onDown(e) {
       const T = target();
       const [tx, ty] = toTarget(ix, iy);
       if (tx < 0 || ty < 0 || tx >= T.width || ty >= T.height) return;
-      const m = maskToDoc(magicWand(canvasData(T.base), Math.floor(tx), Math.floor(ty), app.wandTolerance ?? 32, app.wandContiguous !== false));
-      app.mask.data = e.altKey ? subtractMask(app.mask.data, m) : unionMask(app.mask.data, m);
-      maskChanged();
-      emit('mask-updated');
+      // Guarda o clique e a seleção de antes: mexer na tolerância depois
+      // refaz este último clique na hora (prévia ao vivo).
+      app.wandLast = { tx: Math.floor(tx), ty: Math.floor(ty), before: app.mask.data.slice(), sub: e.altKey, img: canvasData(T.base) };
+      wandApply();
     }
     return;
   }

@@ -3,6 +3,20 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.6.0] - 2026-12-12
+
+### Novidades
+- **Detecção prévia de elementos (Remover)**: agora é o primeiro passo do painel. **Mapear (no aparelho)** divide a foto em elementos sem precisar de IA nem de internet; **Detectar com IA** encontra objetos pelo nome. Cada elemento aparece pintado sobre a foto: toque nos que quer tirar (ou marque na lista) e **crie a máscara** para conferir e ajustar antes de aplicar.
+- **Intensidade da remoção**: de 10% a 100% (abaixo de 100%, o original continua aparecendo um pouco) e **suavidade da borda**, valendo para remover e preencher, deixar transparente e manter só a seleção.
+- **Varinha mágica precisa**: compara as cores como o olho vê (Lab), usa a média de 3×3 ou 5×5 pixels para o ruído da foto não atrapalhar, **para nos contornos fortes**, tem **borda suave** ajustável e preenche pontinhos de brilho. Mexer na tolerância **refaz o último clique na hora**, mostrando a seleção crescer ou encolher antes de aplicar. Alt + clique tira da seleção.
+- **7 efeitos novos de HQ**: animação, lápis, HQ antiga, risografia, aquarela, gravura e neon, somando 13 efeitos, todos com miniatura no painel HQ.
+- **Controles dos efeitos de HQ**: **intensidade do efeito**, **traço** (mais ou menos contornos e mais grossos) e **retícula e textura**.
+
+### Melhorias
+- **Objetos detectados pela IA mais precisos**: sem um modelo de contorno, a caixa da IA vira o contorno real do objeto, calculado pelas cores da foto (antes valia a caixa inteira). Com contorno pela nuvem, se ela falhar num objeto, o cálculo local entra no lugar.
+- Com uma ferramenta de máscara ativa, tocar na foto usa a ferramenta; os elementos detectados continuam marcáveis pela etiqueta ou pela lista.
+- A porcentagem da área selecionada aparece com o símbolo de %.
+
 ## [1.5.0] - 2026-12-12
 
 ### Novidades

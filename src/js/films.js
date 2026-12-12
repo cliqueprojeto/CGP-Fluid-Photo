@@ -111,6 +111,13 @@ export const FILM_FILTERS = [
   { id: 'halftone', cat: 'comic', fx: 'halftone', a: { saturation: 10 } },
   { id: 'ink', cat: 'comic', fx: 'ink' },
   { id: 'noirred', cat: 'comic', fx: 'noirred', a: { contrast: 30, clarity: 18 } },
+  { id: 'cel', cat: 'comic', fx: 'cel', a: { saturation: 18, clarity: 10 } },
+  { id: 'sketch', cat: 'comic', fx: 'sketch' },
+  { id: 'retro', cat: 'comic', fx: 'retro', a: { contrast: 8 } },
+  { id: 'risograph', cat: 'comic', fx: 'risograph' },
+  { id: 'watercolor', cat: 'comic', fx: 'watercolor', a: { saturation: 12 } },
+  { id: 'woodcut', cat: 'comic', fx: 'woodcut', a: { contrast: 12 } },
+  { id: 'neon', cat: 'comic', fx: 'neon', a: { saturation: 30 } },
 ];
 
 // Categoria dos filtros originais.

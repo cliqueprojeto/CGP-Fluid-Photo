@@ -108,7 +108,7 @@ export function effectiveParams(adjust, filterId, strength = 100) {
 
 export function isIdentity(adjust, filterId) {
   if (filterId && filterId !== 'none') return false;
-  return Object.entries(adjust || {}).every(([k, v]) => (k === 'dev' ? isDevNeutral(v) : k === 'vig' ? true : !v));
+  return Object.entries(adjust || {}).every(([k, v]) => (k === 'dev' ? isDevNeutral(v) : k === 'vig' || k === 'comic' ? true : !v));
 }
 
 // Tabelas por canal: exposição, brilho, contraste, brancos/pretos, desbotar.
@@ -326,7 +326,7 @@ export function applyAdjustments(img, adjust, filterId, strength = 100, scale = 
   if (vigCfg && p.vignette) applyVignette(result, p.vignette, vigCfg, scale, gaussianRGBA);
   if (film?.halation) halation(result, film.halation * film.k);
   if (film?.leak) lightLeak(result, film.leak, film.k);
-  if (film?.fx) result = comicFX(result, film.fx, film.k);
+  if (film?.fx) result = comicFX(result, film.fx, film.k, p.comic);
   if (p.blur > 0) result = gaussianRGBA(result, (p.blur / 100) * 24 * scale);
   return result;
 }
@@ -412,7 +412,7 @@ function lightLeak(img, leak, k) {
 function lumaOf(d, N) { const L = new Float32Array(N); for (let p = 0; p < N; p++) L[p] = (0.299 * d[p * 4] + 0.587 * d[p * 4 + 1] + 0.114 * d[p * 4 + 2]) / 255; return L; }
 
 // Contornos de tinta: Sobel na luminância suavizada, engrossados pela escala da imagem.
-function inkLines(L, w, h, thr, D) {
+function inkLines(L, w, h, thr, D, thick = 1) {
   const N = w * h;
   const sm = new Float32Array(N), tmp = new Float32Array(N);
   const r = Math.max(1, Math.round(D / 700));
@@ -428,7 +428,7 @@ function inkLines(L, w, h, thr, D) {
     }
   }
   // Engrossa o traço (máximo numa janela pequena).
-  const t = Math.max(0, Math.round(D / 1100));
+  const t = Math.max(0, Math.round((D / 1100) * thick));
   if (!t) return e;
   const out = new Float32Array(N);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -449,15 +449,24 @@ function dot(x, y, cov, cell, ang) {
   return clamp01(R - d + 0.5);
 }
 
-export function comicFX(img, fx, k = 1) {
+// Efeitos de HQ. k = intensidade (0–1). opts.lines (0–100): quanto traço
+// (mais contornos e mais grossos); opts.dots (0–100): tamanho da retícula.
+export const COMIC_FX = ['comic', 'popart', 'manga', 'halftone', 'ink', 'noirred', 'cel', 'sketch', 'retro', 'risograph', 'watercolor', 'woodcut', 'neon'];
+export function comicFX(img, fx, k = 1, opts = {}) {
   const { width: w, height: h, data } = img;
   const N = w * h;
   const D = Math.max(w, h);
   const out = new Uint8ClampedArray(data);
   const L = lumaOf(data, N);
-  const cell = Math.max(3, Math.round(D / 150));
+  const lq = clamp01((opts?.lines ?? 50) / 100), dq = clamp01((opts?.dots ?? 50) / 100);
+  // Mais traço = limiar menor e linha mais grossa; retícula de 0,5× a 2×.
+  const thrK = 1.7 - lq * 1.4, thick = 0.4 + lq * 1.6;
+  const cell = Math.max(3, Math.round((D / 150) * (0.5 + dq * 1.5)));
+  const lines0 = inkLines;
+  // eslint-disable-next-line no-shadow
+  const inkLinesK = (L2, w2, h2, thr, D2) => lines0(L2, w2, h2, thr * thrK, D2, thick);
   if (fx === 'comic' || fx === 'popart' || fx === 'noirred') {
-    const lines = inkLines(L, w, h, fx === 'popart' ? 0.22 : 0.3, D);
+    const lines = inkLinesK(L, w, h, fx === 'popart' ? 0.22 : 0.3, D);
     const lv = fx === 'popart' ? 3 : 5;
     for (let p = 0; p < N; p++) {
       const i = p * 4, x = p % w, y = (p / w) | 0;
@@ -485,7 +494,7 @@ export function comicFX(img, fx, k = 1) {
       out[i + 2] = data[i + 2] + (b * ln * 255 - data[i + 2]) * k;
     }
   } else if (fx === 'manga') {
-    const lines = inkLines(L, w, h, 0.26, D);
+    const lines = inkLinesK(L, w, h, 0.26, D);
     for (let p = 0; p < N; p++) {
       const i = p * 4, x = p % w, y = (p / w) | 0;
       const l = L[p];
@@ -507,7 +516,7 @@ export function comicFX(img, fx, k = 1) {
       out[i + 2] = data[i + 2] + (B * 238 - data[i + 2]) * k;
     }
   } else if (fx === 'ink') {
-    const lines = inkLines(L, w, h, 0.2, D);
+    const lines = inkLinesK(L, w, h, 0.2, D);
     const sp = Math.max(3, Math.round(D / 220));
     for (let p = 0; p < N; p++) {
       const i = p * 4, x = p % w, y = (p / w) | 0;
@@ -518,6 +527,113 @@ export function comicFX(img, fx, k = 1) {
       out[i] = data[i] + (v * 250 - data[i]) * k;
       out[i + 1] = data[i + 1] + (v * 246 - data[i + 1]) * k;
       out[i + 2] = data[i + 2] + (v * 236 - data[i + 2]) * k;
+    }
+  } else if (fx === 'cel') {
+    // Animação (cel shading): poucas faixas de luz, cor preservada, contorno forte.
+    const lines = inkLinesK(L, w, h, 0.26, D);
+    const bands = 4;
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, l = Math.max(0.02, L[p]);
+      const q = Math.min(1, (Math.floor(l * bands) + 0.6) / bands);
+      const f = q / l, ln = 1 - lines[p];
+      for (let c = 0; c < 3; c++) {
+        const v = clamp01((data[i + c] / 255) * f);
+        // Mais saturação: afasta do cinza.
+        const sv = clamp01(q + (v - q) * 1.35);
+        out[i + c] = data[i + c] + (sv * ln * 255 - data[i + c]) * k;
+      }
+    }
+  } else if (fx === 'sketch') {
+    // Lápis: "subexposição" da luminância com a versão invertida desfocada.
+    const inv = new Float32Array(N), bl = new Float32Array(N);
+    for (let p = 0; p < N; p++) inv[p] = 1 - L[p];
+    boxBlurChannel(inv, bl, w, h, Math.max(2, Math.round((D / 160) * (0.5 + lq))));
+    for (let p = 0; p < N; p++) {
+      const i = p * 4;
+      let v = clamp01(L[p] / Math.max(0.02, 1 - bl[p]));
+      v = v ** (1.2 + lq);
+      out[i] = data[i] + (v * 248 - data[i]) * k;
+      out[i + 1] = data[i + 1] + (v * 246 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + (v * 240 - data[i + 2]) * k;
+    }
+  } else if (fx === 'retro') {
+    // HQ antiga: papel amarelado, cores gastas, retícula e registro desalinhado.
+    const lines = inkLinesK(L, w, h, 0.3, D);
+    const off = Math.max(1, Math.round(D / 600));
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      const j = (y * w + Math.min(w - 1, x + off)) * 4;
+      let r = data[j] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+      const m = (r + g + b) / 3;
+      r = m + (r - m) * 0.7; g = m + (g - m) * 0.7; b = m + (b - m) * 0.6;
+      r = Math.round(r * 4) / 4; g = Math.round(g * 4) / 4; b = Math.round(b * 4) / 4;
+      const ink = dot(x, y, clamp01((0.7 - L[p]) * 1.2), cell, Math.PI / 4) * 0.4;
+      const ln = 1 - lines[p];
+      r = (0.94 * (1 - ink) * r + 0.06) * ln; g = (0.9 * (1 - ink) * g + 0.07) * ln; b = (0.74 * (1 - ink) * b + 0.06) * ln;
+      out[i] = data[i] + (r * 255 - data[i]) * k;
+      out[i + 1] = data[i + 1] + (g * 255 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + (b * 255 - data[i + 2]) * k;
+    }
+  } else if (fx === 'risograph') {
+    // Risografia: duas tintas (rosa e azul) em retículas, levemente desalinhadas.
+    const off = Math.max(1, Math.round(D / 500));
+    const pink = [1, 0.28, 0.69], blue = [0, 0.47, 0.75];
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      const r = data[i] / 255, b = data[i + 2] / 255;
+      const lp = L[Math.min(N - 1, p + off)];
+      const covP = clamp01((1 - lp) * 0.9 + (r - b) * 0.4), covB = clamp01((1 - L[p]) * 0.9 + (b - r) * 0.4);
+      const dp = dot(x + off, y, covP, cell * 0.8, 0.26), db = dot(x, y, covB, cell * 0.8, 1.31);
+      for (let c = 0; c < 3; c++) {
+        const v = (1 - dp * (1 - pink[c])) * (1 - db * (1 - blue[c])) * 0.97 + 0.02;
+        out[i + c] = data[i + c] + (v * 255 - data[i + c]) * k;
+      }
+    }
+  } else if (fx === 'watercolor') {
+    // Aquarela: cor desfocada em poucas manchas, borda mais escura e papel.
+    const R2 = new Float32Array(N), G2 = new Float32Array(N), B2 = new Float32Array(N), t1 = new Float32Array(N);
+    for (let p = 0; p < N; p++) { R2[p] = data[p * 4]; G2[p] = data[p * 4 + 1]; B2[p] = data[p * 4 + 2]; }
+    const rad = Math.max(1, Math.round((D / 320) * (0.6 + dq)));
+    boxBlurChannel(R2, t1, w, h, rad); R2.set(t1); boxBlurChannel(G2, t1, w, h, rad); G2.set(t1); boxBlurChannel(B2, t1, w, h, rad); B2.set(t1);
+    const lines = inkLinesK(L, w, h, 0.34, D);
+    let seed = 9; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const lv = 7;
+    for (let p = 0; p < N; p++) {
+      const i = p * 4;
+      const paper = 0.96 + rnd() * 0.04, edge = 1 - lines[p] * 0.35;
+      const q = (v) => (Math.round((v / 255) * (lv - 1)) / (lv - 1)) * 0.85 + (v / 255) * 0.15;
+      out[i] = data[i] + (clamp01(q(R2[p]) * edge * paper + 0.03) * 255 - data[i]) * k;
+      out[i + 1] = data[i + 1] + (clamp01(q(G2[p]) * edge * paper + 0.03) * 255 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + (clamp01(q(B2[p]) * edge * paper + 0.02) * 255 - data[i + 2]) * k;
+    }
+  } else if (fx === 'woodcut') {
+    // Gravura: linhas paralelas que engrossam nas sombras, em preto sobre papel.
+    const lines = inkLinesK(L, w, h, 0.24, D);
+    const per = Math.max(3, cell * 0.9);
+    for (let p = 0; p < N; p++) {
+      const i = p * 4, x = p % w, y = (p / w) | 0;
+      const wave = Math.sin((y + Math.sin(x / (per * 6)) * per * 0.8) * (Math.PI * 2 / per)) * 0.5 + 0.5;
+      let v = wave < L[p] * 1.1 - 0.05 ? 1 : 0;
+      v = Math.min(v, 1 - lines[p]);
+      out[i] = data[i] + ((v * 0.92 + 0.04) * 248 - data[i]) * k;
+      out[i + 1] = data[i + 1] + ((v * 0.92 + 0.04) * 240 - data[i + 1]) * k;
+      out[i + 2] = data[i + 2] + ((v * 0.92 + 0.04) * 226 - data[i + 2]) * k;
+    }
+  } else if (fx === 'neon') {
+    // Neon: fundo escuro e contornos que brilham na cor de cada lugar.
+    const lines = inkLinesK(L, w, h, 0.18, D);
+    const glow = new Float32Array(N);
+    boxBlurChannel(lines, glow, w, h, Math.max(2, Math.round(D / 300)));
+    for (let p = 0; p < N; p++) {
+      const i = p * 4;
+      const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+      const mx = Math.max(r, g, b, 0.05);
+      const e = clamp01(lines[p] * 1.2 + glow[p] * 1.6);
+      for (let c = 0; c < 3; c++) {
+        const hue = [r, g, b][c] / mx;
+        const v = clamp01(([r, g, b][c] * 0.12) + e * (0.35 + hue * 0.75));
+        out[i + c] = data[i + c] + (v * 255 - data[i + c]) * k;
+      }
     }
   }
   return { width: w, height: h, data: out };

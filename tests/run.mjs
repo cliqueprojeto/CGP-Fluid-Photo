@@ -706,5 +706,40 @@ await test('Catálogos: ícone, cor, mover entre catálogos e aplicar em vários
   assert.deepEqual(d.paths, a.paths); assert.equal(d.icon, 'plane');
 });
 
+await test('Detecção local: varinha precisa, caixa até o contorno e mapa de elementos', async () => {
+  const D = await import(path.join(JS, 'detect-local.js'));
+  const w = 120, h = 80, data = new Uint8ClampedArray(w * h * 4);
+  let sd = 3; const rnd = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4; let r = 60 + y * 0.4, g = 110 + y * 0.3, b = 200;
+    if ((x - 60) ** 2 + (y - 40) ** 2 < 15 ** 2) { r = 210; g = 40; b = 40; }
+    if (x > 90 && x < 110 && y > 10 && y < 30) { r = 40; g = 180; b = 60; }
+    const n = (rnd() - 0.5) * 16;
+    data[i] = r + n; data[i + 1] = g + n; data[i + 2] = b + n; data[i + 3] = 255;
+  }
+  const img = { width: w, height: h, data };
+  const area = (m) => m.reduce((a, v) => a + (v > 127), 0);
+  const circle = Math.PI * 15 * 15;
+  // Varinha no círculo (com ruído): pega o círculo e não vaza para o fundo.
+  const wand = D.magicWandPro(img, 60, 40, { tolerance: 20 });
+  assert.ok(Math.abs(area(wand) - circle) < circle * 0.06, `varinha ${area(wand)}`);
+  // Tolerância maior não atravessa o contorno forte.
+  assert.ok(area(D.magicWandPro(img, 60, 40, { tolerance: 45 })) < circle * 1.1);
+  // Fundo com degradê e ruído: uma área só, sem o círculo e o quadrado.
+  const bg = D.magicWandPro(img, 5, 5, { tolerance: 25 });
+  assert.ok(area(bg) > (w * h - circle - 19 * 19) * 0.97 && bg[40 * w + 60] < 128);
+  // Caixa folgada em volta do círculo vira o contorno do círculo.
+  const box = D.refineBoxMask(img, { x: 40, y: 20, w: 40, h: 40 });
+  assert.ok(Math.abs(area(box) - circle) < circle * 0.1, `caixa ${area(box)}`);
+  assert.equal(box[22 * w + 42] > 127, false); // canto da caixa é fundo
+  // Mapa: círculo vermelho, quadrado verde e o fundo azul.
+  const segs = D.localSegments(img);
+  assert.equal(D.segmentAt(segs, 0.5, 0.5).color, 'red');
+  assert.equal(D.segmentAt(segs, 100 / 120, 20 / 80).color, 'green');
+  const bgSeg = D.segmentAt(segs, 0.05, 0.05);
+  assert.equal(bgSeg.color, 'blue'); assert.ok(bgSeg.bg);
+  assert.equal(D.colorName(D.rgbToLab(240, 220, 40)), 'yellow');
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

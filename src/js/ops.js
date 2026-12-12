@@ -6,6 +6,8 @@
 import { app, emit } from './state.js';
 import { makeCanvas, ctx2d, canvasData, dataToCanvas, scaledCanvas, cloneCanvas } from './doc.js';
 import * as AI from './ai.js';
+import { refineBoxMask, localSegments, segmentAt } from './detect-local.js';
+import { colorBandRefine } from './removal.js';
 import { signatureCutout, borderBackgroundMask, applyAlphaMask, featherMask, growMask, maskBounds, inpaintFast, compositeInMask, decontaminate, unionMask, subtractMask, maskArea, trimTransparent, skyInBox } from './removal.js';
 import { busy, toast } from './ui.js';
 import { errorLine } from './errors.js';
@@ -26,6 +28,12 @@ function maskToCanvas(mask, w, h) {
   for (let p = 0; p < mask.length; p++) { id.data[p * 4 + 3] = mask[p]; }
   ctx2d(c).putImageData(id, 0, 0);
   return c;
+}
+
+export function mixImages(a, b, k) {
+  const out = new Uint8ClampedArray(a.data.length);
+  for (let i = 0; i < out.length; i++) out[i] = a.data[i] + (b.data[i] - a.data[i]) * k;
+  return { width: a.width, height: a.height, data: out };
 }
 
 export function resizeMask(mask, w, h, W, H) {
@@ -324,8 +332,64 @@ export async function masksForDetections(dets) {
   const d = target();
   const W = d.width, H = d.height;
   const inT = dets.map((det) => ({ ...det, px: det.lpx || det.px }));
-  const masks = await pool(inT, 3, async (det) => (segModel() ? (await cropSegment(det)).mask : rectMask(det.px, W, H)));
+  const masks = await pool(inT, 3, async (det) => {
+    if (det.lmask) return localDetMask(det);
+    if (segModel()) {
+      try { const r = await cropSegment(det); if (r?.mask && maskArea(r.mask) > 8) return r.mask; } catch (err) { if (isCancel(err)) throw err; }
+    }
+    return refinedBoxMask(det.px);
+  });
   return masks.reduce((m, x) => unionMask(m, x), new Uint8Array(W * H));
+}
+
+// Imagem de trabalho (até ~1400 px) para os cálculos locais de contorno: a
+// máscara volta na resolução do alvo.
+function workImage(maxSide = 1400) {
+  const d = target();
+  const c = scaledCanvas(d.base, maxSide);
+  return { img: canvasData(c), k: c.width / d.width, W: d.width, H: d.height };
+}
+// Caixa (da IA ou desenhada) → contorno do objeto pelas cores, sem nuvem.
+export function refinedBoxMask(box) {
+  const { img, k, W, H } = workImage();
+  const m = refineBoxMask(img, { x: box.x * k, y: box.y * k, w: box.w * k, h: box.h * k });
+  return resizeMask(m, img.width, img.height, W, H);
+}
+// Elemento do mapeamento local: a máscara pequena cresce e a borda é
+// reclassificada pelas cores reais da foto, para seguir o contorno.
+function localDetMask(det) {
+  const { img, W, H } = workImage();
+  let m = resizeMask(det.lmask.data, det.lmask.w, det.lmask.h, img.width, img.height);
+  m = m.map((v) => (v > 127 ? 255 : 0));
+  const band = Math.max(2, Math.round((img.width / det.lmask.w) * 1.5));
+  try { m = colorBandRefine(img, m, band); } catch { /* fica a máscara ampliada */ }
+  m = featherMask(m, img.width, img.height, 1);
+  return resizeMask(m, img.width, img.height, W, H);
+}
+
+// Mapeia a foto (ou a camada ativa) em elementos, sem IA: cada um com a sua
+// máscara, para tocar e marcar antes de remover.
+export async function detectLocal() {
+  const d = target();
+  const b = busy(t('detecting'), t('det_local_engine'));
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    const small = canvasData(scaledCanvas(d.base, 224));
+    const segs = localSegments(small);
+    app.detections = segs.map((s, i) => {
+      const lpx = { x: s.box.x * d.width, y: s.box.y * d.height, w: s.box.w * d.width, h: s.box.h * d.height };
+      return { id: i + 1, label: `${t('det_area')} ${t(`col_${s.color}`)}${s.bg ? ` · ${t('det_bg')}` : ''}`, box: s.box, on: false, lpx, px: boxToDoc(lpx), local: true, bg: s.bg, area: s.area, lmask: { data: s.mask, w: s.w, h: s.h } };
+    });
+    requestRender();
+    emit('detections');
+    return app.detections.map((x) => ({ id: x.id, label: x.label, box: x.box }));
+  } finally { b.done(); }
+}
+// Elemento local sob um ponto da foto (coordenadas do alvo).
+export function localDetectionAt(tx, ty) {
+  const d = target();
+  const segs = app.detections.filter((x) => x.lmask).map((x) => ({ ...x.lmask, mask: x.lmask.data, area: x.area, det: x }));
+  return segmentAt(segs, tx / d.width, ty / d.height)?.det || null;
 }
 function overlap(a, b) {
   const iw = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), ih = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
@@ -424,7 +488,7 @@ async function fillContent(d, r, rmask) {
 }
 
 // Remove o conteúdo da máscara preenchendo com o fundo.
-export async function fillMask(mask, label = 'remove', engineOverride) {
+export async function fillMask(mask, label = 'remove', engineOverride, { strength = 1 } = {}) {
   const d = target();
   const auto = !engineOverride && (app.settings.ai?.fillEngine || 'auto') === 'auto';
   let engine = engineOverride || fillEngine();
@@ -450,7 +514,9 @@ export async function fillMask(mask, label = 'remove', engineOverride) {
     else if (engine !== 'cloud') patchFull = dataToCanvas(inpaintFast(canvasData(region), rmask));
     check();
     // Junta só dentro da máscara (suavizada): o resto fica idêntico.
-    const merged = compositeInMask(canvasData(region), canvasData(patchFull), rmask, Math.max(2, Math.round(Math.max(r.w, r.h) / 300)));
+    let merged = compositeInMask(canvasData(region), canvasData(patchFull), rmask, Math.max(2, Math.round(Math.max(r.w, r.h) / 300)));
+    // Intensidade abaixo de 100%: o original aparece por baixo, na proporção.
+    if (strength < 1) merged = mixImages(canvasData(region), merged, Math.max(0, strength));
     const out = pasteRegion(d.base, dataToCanvas(merged), r);
     d.setBase(out, label);
     emit('doc-changed');
@@ -603,8 +669,10 @@ export async function keepOnly(query) {
 }
 
 // Aplica a máscara como transparência (manter ou apagar a seleção).
-export function cutoutMask(mask, keep = true) {
+export function cutoutMask(mask, keep = true, { strength = 1 } = {}) {
   const d = target();
+  // Intensidade: com menos de 100%, o que sai fica só mais transparente.
+  if (strength < 1) mask = keep ? mask.map((v) => 255 - Math.round((255 - v) * strength)) : mask.map((v) => Math.round(v * strength));
   const out = dataToCanvas(decontaminate(applyAlphaMask(canvasData(d.base), mask, keep), 2));
   app.refineSource = d.base;
   d.setBase(out, keep ? 'keep-selection' : 'erase-selection');
