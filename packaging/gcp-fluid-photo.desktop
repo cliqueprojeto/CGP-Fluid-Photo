@@ -1,28 +1,28 @@
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=GCP-Fluid Photo
-GenericName=Image Editor
-GenericName[pt_BR]=Editor de imagens
-GenericName[pt]=Editor de imagens
-GenericName[es]=Editor de imágenes
-Comment=View and edit images with precise AI removal, drawing, stickers and printing
-Comment[pt_BR]=Visualize e edite imagens com remoção precisa por IA, desenho, figurinhas e impressão
-Comment[pt]=Visualize e edite imagens com remoção precisa por IA, desenho, figurinhas e impressão
-Comment[es]=Visualiza y edita imágenes con eliminación precisa por IA, dibujo, stickers e impresión
+Name=GCP-Fluid Mídia
+GenericName=Media Hub & Editor
+GenericName[pt_BR]=Central de Mídias e Editor
+GenericName[pt]=Central de Mídias e Editor
+GenericName[es]=Central de Medios y Editor
+Comment=Photos, videos and music hub with timeline video editor, Karaoke player, chords, RAW and AI
+Comment[pt_BR]=Central completa de fotos, vídeos e músicas com editor de vídeo, player Karaokê, cifras, RAW e IA
+Comment[pt]=Central completa de fotos, vídeos e músicas com editor de vídeo, player Karaokê, cifras, RAW e IA
+Comment[es]=Central completa de fotos, vídeos y música con editor de vídeo, reproductor Karaoke, acordes, RAW e IA
 Exec=gcp-fluid-photo %F
 TryExec=gcp-fluid-photo
 Icon=gcp-fluid-photo
 Terminal=false
 StartupNotify=true
 StartupWMClass=gcp-fluid-photo
-Categories=Graphics;2DGraphics;RasterGraphics;Viewer;Photography;
-Keywords=fluid;prisma;collage;comic;film;develop;colagem;quadrinhos;hq;filme;revelação;image;photo;picture;editor;viewer;crop;background;remove;sticker;print;imagem;foto;editar;recortar;fundo;figurinha;imprimir;imagen;editar;recortar;fondo;
-MimeType=image/png;image/jpeg;image/webp;image/gif;image/bmp;image/avif;image/tiff;image/x-icon;image/vnd.microsoft.icon;image/svg+xml;
+Categories=AudioVideo;Graphics;2DGraphics;RasterGraphics;Viewer;Photography;Player;
+Keywords=fluid;midia;media;photo;video;music;karaoke;chords;cifra;editor;viewer;raw;imagem;foto;musica;filme;
+MimeType=image/png;image/jpeg;image/webp;image/gif;image/bmp;image/avif;image/tiff;image/x-icon;image/vnd.microsoft.icon;image/svg+xml;video/mp4;video/webm;video/quicktime;video/x-matroska;audio/mpeg;audio/flac;audio/wav;audio/ogg;audio/mp4;audio/aac;audio/opus;
 Actions=new-window;
 
 [Desktop Action new-window]
-Name=Open images
-Name[pt_BR]=Abrir imagens
-Name[es]=Abrir imágenes
+Name=Open File
+Name[pt_BR]=Abrir Arquivo
+Name[es]=Abrir Archivo
 Exec=gcp-fluid-photo

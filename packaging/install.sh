@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala o GCP-Fluid Photo para o usuário atual (sem tocar em arquivos do sistema,
+# Instala o GCP-Fluid Mídia para o usuário atual (sem tocar em arquivos do sistema,
 # exceto o pacote "electron", que vem do gerenciador de pacotes da distribuição).
 #   ./install.sh            instala ou atualiza
 #   ./install.sh --no-launch não abre o app ao terminar
@@ -14,7 +14,7 @@ LAUNCH=1
 [[ "${1:-}" == "--no-launch" ]] && LAUNCH=0
 
 say() { printf '\033[1;36m▸\033[0m %s\n' "$*"; }
-notify() { command -v notify-send >/dev/null && notify-send -a "GCP-Fluid Photo" -i "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" "GCP-Fluid Photo" "$1" || true; }
+notify() { command -v notify-send >/dev/null && notify-send -a "GCP-Fluid Mídia" -i "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" "GCP-Fluid Mídia" "$1" || true; }
 
 find_electron() {
   for c in electron electron44 electron43 electron42 electron41 electron40; do
@@ -31,7 +31,7 @@ if ! find_electron >/dev/null; then
     # Copia o pacote para um lugar que sobrevive à limpeza da pasta temporária.
     STAGE="${XDG_CACHE_HOME:-$HOME/.cache}/gcp-fluid-photo-install"
     if [[ "$SRC" != "$STAGE" ]]; then rm -rf "$STAGE"; mkdir -p "$STAGE"; cp -r "$SRC/." "$STAGE/"; fi
-    xdg-terminal-exec --title="Instalar GCP-Fluid Photo" -- bash "$STAGE/install.sh" "$@" &
+    xdg-terminal-exec --title="Instalar GCP-Fluid Mídia" -- bash "$STAGE/install.sh" "$@" &
     exit 0
   fi
   if command -v omarchy-pkg-add >/dev/null; then omarchy-pkg-add electron
@@ -55,12 +55,12 @@ rm -rf "$DEST.old"
 mkdir -p "$BIN"
 cat > "$BIN/$APP_ID" <<LAUNCHER
 #!/usr/bin/env bash
-# Inicia o GCP-Fluid Photo com o Electron do sistema.
+# Inicia o GCP-Fluid Mídia com o Electron do sistema.
 APP="\${XDG_DATA_HOME:-\$HOME/.local/share}/$APP_ID/app"
 for c in electron electron44 electron43 electron42 electron41 electron40; do
   command -v "\$c" >/dev/null 2>&1 && exec "\$c" "\$APP" --ozone-platform-hint=auto "\$@"
 done
-notify-send -a "GCP-Fluid Photo" "GCP-Fluid Photo" "Electron não encontrado. Rode o instalador de novo." 2>/dev/null
+notify-send -a "GCP-Fluid Mídia" "GCP-Fluid Mídia" "Electron não encontrado. Rode o instalador de novo." 2>/dev/null
 exit 1
 LAUNCHER
 chmod +x "$BIN/$APP_ID"
@@ -97,7 +97,7 @@ command -v update-desktop-database >/dev/null && update-desktop-database "$DATA/
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$DATA/icons/hicolor" >/dev/null 2>&1 || true
 
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$DEST/package.json" | head -1)"
-say "GCP-Fluid Photo $VERSION instalado."
+say "GCP-Fluid Mídia $VERSION instalado."
 notify "Instalado. Está no menu de aplicativos (Super + Espaço)."
 STAGE="${XDG_CACHE_HOME:-$HOME/.cache}/gcp-fluid-photo-install"
 [[ "$SRC" == "$STAGE" ]] && rm -rf "$STAGE"

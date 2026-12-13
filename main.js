@@ -386,7 +386,7 @@ function createWindow() {
     minHeight: 360,
     show: false,
     backgroundColor: readOmarchyTheme()?.colors.background || '#0f1117',
-    title: 'GCP-Fluid Photo',
+    title: 'GCP-Fluid Mídia',
     icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -518,7 +518,7 @@ const updater = new Updater({ send: (ch, data) => { try { win?.webContents.send(
 handle('update:check', () => updater.check());
 handle('update:install', () => updater.install());
 handle('net:fetch-json', async (url) => {
-  try { const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Photo' } }); return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null }; }
+  try { const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Midia/2.1 (https://github.com/cliqueprojeto/GCP-Fluid-Midia)' } }); return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null }; }
   catch (e) { return { ok: false, error: String(e) }; }
 });
 
@@ -528,10 +528,105 @@ handle('net:fetch-text', async (url) => {
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:' || !TEXT_HOSTS.has(u.hostname)) return { ok: false, error: 'host' };
-    const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Photo' } });
+    const r = await fetch(url, { headers: { 'User-Agent': 'GCP-Fluid-Midia/2.1' } });
     const text = r.ok ? await r.text() : null;
     return { ok: r.ok, status: r.status, text: text && text.length < 16e6 ? text : null };
   } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+// Busca aberta na web (para cifras, tablaturas e letras in-app sem abrir sites externos).
+handle('net:search-web', async (query) => {
+  try {
+    const q = String(query || '').trim();
+    if (!q) return { ok: false, results: [] };
+    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+    const r = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+      },
+    });
+    if (!r.ok) return { ok: false, results: [] };
+    const html = await r.text();
+    const results = [];
+    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = re.exec(html)) && results.length < 12) {
+      let href = m[1].replace(/&amp;/g, '&');
+      const uddg = /[?&]uddg=([^&]+)/.exec(href);
+      if (uddg) href = decodeURIComponent(uddg[1]);
+      if (!/^https?:\/\//i.test(href)) continue;
+      const title = m[2].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').trim();
+      let host = '';
+      try { host = new URL(href).hostname.replace(/^www\./, ''); } catch { /* segue */ }
+      results.push({ title, url: href, host });
+    }
+    return { ok: true, results };
+  } catch (e) { return { ok: false, error: String(e), results: [] }; }
+});
+
+// Baixa o HTML/texto de uma URL pública para extrair cifra ou letra diretamente no player.
+handle('net:fetch-page', async (url) => {
+  try {
+    const u = new URL(String(url || ''));
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return { ok: false, error: 'proto' };
+    const r = await fetch(u.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+      },
+    });
+    if (!r.ok) return { ok: false, status: r.status };
+    const text = await r.text();
+    return { ok: true, text: text.slice(0, 2_000_000) };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
+// Separação vocal IA local (compatível com Demucs / GCP-Yt-Rebalance se instalado no sistema).
+function findLocalDemucs() {
+  const candidates = process.platform === 'win32'
+    ? ['demucs.exe', 'demucs']
+    : ['demucs', path.join(os.homedir(), '.local/bin/demucs'), '/usr/local/bin/demucs', '/opt/homebrew/bin/demucs'];
+  for (const cmd of candidates) {
+    try {
+      const r = cp.spawnSync(cmd, ['--help'], { timeout: 3000, stdio: 'ignore' });
+      if (r.status === 0) return { cmd, args: [] };
+    } catch { /* tenta próximo */ }
+  }
+  const pys = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  for (const py of pys) {
+    try {
+      const r = cp.spawnSync(py, ['-m', 'demucs', '--help'], { timeout: 4000, stdio: 'ignore' });
+      if (r.status === 0) return { cmd: py, args: ['-m', 'demucs'] };
+    } catch { /* tenta próximo */ }
+  }
+  return null;
+}
+
+handle('audio:has-ai', () => !!findLocalDemucs());
+
+handle('audio:separate-ai', async (filePath) => {
+  const bin = findLocalDemucs();
+  if (!bin) return { ok: false, reason: 'not-installed' };
+  try {
+    const outRoot = path.join(os.tmpdir(), 'gcp-fluid-midia-stems');
+    await fsp.mkdir(outRoot, { recursive: true });
+    const stem = path.basename(filePath, path.extname(filePath));
+    const expectedNoVocals = path.join(outRoot, 'htdemucs', stem, 'no_vocals.wav');
+    const expectedVocals = path.join(outRoot, 'htdemucs', stem, 'vocals.wav');
+    if (fs.existsSync(expectedNoVocals)) {
+      return { ok: true, instrumental: expectedNoVocals, vocals: fs.existsSync(expectedVocals) ? expectedVocals : null };
+    }
+    await new Promise((resolve, reject) => {
+      const proc = cp.spawn(bin.cmd, [...bin.args, '--two-stems=vocals', '-n', 'htdemucs', '-o', outRoot, filePath], { stdio: 'ignore' });
+      proc.on('error', reject);
+      proc.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`demucs exit ${code}`))));
+    });
+    if (!fs.existsSync(expectedNoVocals)) return { ok: false, reason: 'output-missing' };
+    return { ok: true, instrumental: expectedNoVocals, vocals: fs.existsSync(expectedVocals) ? expectedVocals : null };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
 });
 
 handle('theme:omarchy', () => readOmarchyTheme());

@@ -1,5 +1,5 @@
 /*
- * Instalador de dois cliques do GCP-Fluid Photo.
+ * Instalador de dois cliques do GCP-Fluid Mídia.
  *
  * Este executável leva o aplicativo anexado ao próprio final:
  *   [este programa][pacote tar.gz][8 bytes: início do pacote][8 bytes: "GCPPRSM1"]
@@ -21,14 +21,14 @@ static const char MAGIC[8] = {'G', 'C', 'P', 'P', 'R', 'S', 'M', '1'};
 static void notify(const char *msg) {
   pid_t p = fork();
   if (p == 0) {
-    execlp("notify-send", "notify-send", "-a", "GCP-Fluid Photo", "GCP-Fluid Photo", msg, (char *)NULL);
+    execlp("notify-send", "notify-send", "-a", "GCP-Fluid Mídia", "GCP-Fluid Mídia", msg, (char *)NULL);
     _exit(127);
   }
   if (p > 0) waitpid(p, NULL, 0);
 }
 
 static int fail(const char *msg) {
-  fprintf(stderr, "GCP-Fluid Photo: %s\n", msg);
+  fprintf(stderr, "GCP-Fluid Mídia: %s\n", msg);
   notify(msg);
   return 1;
 }

@@ -3,6 +3,27 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.0] - 2026-12-13
+
+### Editor de Vídeo Premium
+- **Reprodução contínua após cortes corrigida**: ao cortar o vídeo e tocar a timeline completa, a reprodução agora flui continuamente por todos os clipes sem parar no final do trecho cortado.
+- **Régua de tempo e timecode na agulha**: régua graduada no topo da timeline e etiqueta ao vivo com o tempo exato na ponta da agulha vermelha.
+- **Transições de Entrada e Saída + Fade rápido pelas bordas**: controles independentes de transição de entrada e saída por clipe, além de alças visuais nos cantos superiores de cada clipe para aplicar **Fade-in** e **Fade-out** arrastando com o mouse ou dedo.
+- **Aumentar e diminuir tamanho dos vídeos pelas bordas**: alças de redimensionamento (*trim*) nas bordas esquerda e direita de cada clipe e de cada texto.
+- **Canal separado de Textos Sobrepostos + prévia ao vivo das animações**: trilha dedicada **`T · Textos`** acima da trilha de vídeo, com controle de tamanho da fonte, duração arrastável na timeline e todas as 7 animações funcionando ao vivo na prévia.
+- **Banco visual de Cor e Filtros**: todos os 12 filtros agora exibem cartões com a **prévia real** do vídeo antes de aplicar.
+- **Menu rápido (botão direito e toque longo multitouch)**: acesso imediato a cortar na agulha, velocidade por trecho (`0.5×` / `1×` / `1.5×` / `2×`), Fade-in/Fade-out 1s, silenciar trecho, duplicar e excluir.
+
+### Central de Músicas, Karaokê HD, Buscas Inteligentes e Metadados
+- **Biblioteca organizada em Pastas, Artistas, Álbuns, Faixas e Playlists**: navegue pelas pastas exatas onde as músicas foram importadas, por artista, álbum ou lista, e atualize capas e metadados em lote automaticamente.
+- **Janelas de edição de metadados, busca e acordes sempre na frente**: corrigido o empilhamento de camadas (`z-index`) para que nenhum diálogo abra atrás do player expandido.
+- **Correspondência rigorosa de capas e metadados**: inferência automática de artista/álbum pelas pastas pai e validação por título, artista e duração — evitando puxar capas ou dados de artistas incorretos.
+- **Busca inteligente de Cifras e Letras 100% dentro do player**: pesquise cifras e tablaturas na internet aberta e letras sincronizadas diretamente no aplicativo, visualize os resultados e importe com um clique (sem abrir sites externos).
+- **Motor Karaokê HD (Local + suporte IA)**: novo pré-processamento espectral local (**STFT com compensação de pan e máscara Wiener**) que remove a voz preservando graves, agudos e imagem estéreo dos instrumentos — com troca instantânea sincronizada, exportação em `.wav` e integração opcional com separação neural local (**HTDemucs**).
+
+### Identidade Unificada: GCP-Fluid Mídia
+- Nome atualizado para **GCP-Fluid Mídia** em todos os locais internos, atalhos do sistema (`.desktop`), instaladores, diálogos, Sobre e Configurações.
+
 ## [2.0.0] - 2026-12-13
 
 ### Nova Identidade: GCP-Fluid Mídia

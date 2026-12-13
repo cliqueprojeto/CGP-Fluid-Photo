@@ -69,7 +69,7 @@ public final class StickerProvider extends ContentProvider {
         JSONObject meta = new JSONObject()
                 .put("id", id)
                 .put("name", clip(pack.optString("name", "GCP-Fluid Photo"), 128))
-                .put("publisher", clip(pack.optString("publisher", "GCP-Fluid Photo"), 128))
+                .put("publisher", clip(pack.optString("publisher", "GCP-Fluid Mídia"), 128))
                 .put("animated", pack.optBoolean("animated", false))
                 .put("version", String.valueOf(pack.optLong("version", System.currentTimeMillis())))
                 .put("stickers", list);

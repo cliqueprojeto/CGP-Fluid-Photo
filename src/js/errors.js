@@ -63,7 +63,7 @@ export function errorLine(err, context = '') {
 // Bloco para "Copiar detalhes": versão, código, contexto e texto técnico.
 export function errorDetails(e, err) {
   const lines = [
-    `GCP-Fluid Photo ${appVersion}`.trim(),
+    `GCP-Fluid Mídia ${appVersion}`.trim(),
     `${t('err_code')}: ${e.code}`,
     e.context ? `${t('err_where')}: ${e.context}` : '',
     `${t('err_message')}: ${e.raw}`,

@@ -1158,7 +1158,7 @@ function renderGallery() {
     }));
     return;
   }
-  if (app.source === 'view:music') {
+  if (app.source === 'view:music' || app.source === 'media:audio') {
     const allItems = allLibraryItems();
     g.replaceChildren(head, Music.renderMusicLibrary(allItems, {
       onRefresh: () => { renderSidebar(); renderGallery(); },

@@ -896,5 +896,57 @@ await test('Conversor WAV PCM 16-bit, Organizador de Pastas e Retirar sem apagar
   assert.equal(L.isHidden('/a/x.mp3'), false);
 });
 
+console.log('Versão 2.1: Editor de Vídeo Premium, Karaokê HD STFT e Busca Inteligente');
+
+await test('Vídeo 2.1: trim nas bordas, fade-in/out, transições e animação de texto', async () => {
+  const M = await import(path.join(JS, 'media.js'));
+  const clips = M.makeInitialClips(20);
+  M.trimClipEdge(clips[0], 'left', 2, 20);
+  assert.equal(clips[0].start, 2);
+  M.trimClipEdge(clips[0], 'right', -3, 20);
+  assert.equal(clips[0].end, 17);
+  M.setClipFade(clips[0], 'out', 1.5);
+  assert.equal(clips[0].fadeOut, 1.5);
+  const trEnd = M.computeClipTransition(clips[0], 14.25, 15);
+  assert.ok(trEnd.alpha < 0.6 && trEnd.alpha > 0.4);
+  const ti = M.makeTitleItem('Olá Mundo', 2, 6, { style: 'typewriter', size: 48 });
+  const fr = M.computeTitleFrame(ti, 2.8);
+  assert.ok(fr && fr.visibleText.length > 0 && fr.visibleText.length < 'Olá Mundo'.length);
+  assert.equal(M.computeTitleFrame(ti, 7), null);
+});
+
+await test('Música 2.1: correspondência rigorosa, inferência de pasta, extração de cifra e STFT Karaokê', async () => {
+  const A = await import(path.join(JS, 'audio-meta.js'));
+  const inf = A.inferFromPath('/home/user/Música/Arnaldo Baptista/Lóki/04 - Desculpe.mp3');
+  assert.equal(inf.artist, 'Arnaldo Baptista');
+  assert.equal(inf.album, 'Lóki');
+  const good = A.scoreTrackMatch({ title: 'Desculpe', artist: 'Arnaldo Baptista', duration: 191 }, { title: 'Desculpe', artist: 'Arnaldo Baptista', duration: 192 });
+  const wrongArtist = A.scoreTrackMatch({ title: 'Desculpe', artist: 'Arnaldo Baptista', duration: 191 }, { title: 'Desculpe', artist: 'Djavan', duration: 191 });
+  assert.ok(good >= 90, `good=${good}`);
+  assert.equal(wrongArtist, 0);
+  const extracted = A.extractChordsFromHTML('<html><pre>C      G      Am     F\nQuando o sol nascer outra vez\nC      G      C\nTudo vai melhorar</pre></html>');
+  assert.ok(extracted.includes('C      G      Am     F'));
+
+  const V = await import(path.join(JS, 'vocal-engine.js'));
+  const sr = 44100, N = 4096;
+  const L = new Float32Array(N), R = new Float32Array(N);
+  // Voz central (1000 Hz igual em L e R) + instrumento lateral (600 Hz só no canal L)
+  for (let i = 0; i < N; i++) {
+    const voice = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    const guitarL = 0.4 * Math.sin((2 * Math.PI * 600 * i) / sr);
+    L[i] = voice + guitarL;
+    R[i] = voice;
+  }
+  const out = V.separateInstrumentalPCM(L, R, sr, { strength: 0.95 });
+  assert.equal(out.left.length, N);
+  // O sinal lateral (L - R) deve ser preservado enquanto a energia central é drasticamente reduzida
+  let inE = 0, outE = 0;
+  for (let i = 1024; i < 3072; i++) {
+    inE += (L[i] + R[i]) ** 2;
+    outE += (out.left[i] + out.right[i]) ** 2;
+  }
+  assert.ok(outE < inE * 0.25, `center energy reduced: ${outE} vs ${inE}`);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

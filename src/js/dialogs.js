@@ -72,7 +72,7 @@ export function openSettings() {
       h('p', { class: 'hint' }, t('mac_perm_hint')),
       btn(t('mac_perm_open'), 'shield', () => openMacPermissions(), 'ghost')) : null,
   );
-  modal({ title: t('settings'), kicker: 'GCP-Fluid Photo', body });
+  modal({ title: t('settings'), kicker: 'GCP-Fluid Mídia', body });
 }
 
 // ---------- permissões rápidas no macOS ----------
@@ -260,7 +260,7 @@ export function openSupport() {
 // ---------- sobre ----------
 export function openAbout() {
   modal({
-    kicker: t('about'), title: 'GCP-Fluid Photo', cls: 'about-modal',
+    kicker: t('about'), title: 'GCP-Fluid Mídia', cls: 'about-modal',
     body: h('div', { class: 'about' },
       h('img', { class: 'about-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
       h('p', { class: 'lead' }, t('about_lead')),
@@ -269,7 +269,7 @@ export function openAbout() {
       creditCard(),
       h('p', { class: 'hint' }, t('licenses_note')),
       h('p', { class: 'hint' }, t('about_third_party')),
-      h('p', { class: 'hint' }, h('a', { href: '#', onclick: ext('https://github.com/cliqueprojeto/CGP-Fluid-Photo') }, t('about_source')))),
+      h('p', { class: 'hint' }, h('a', { href: '#', onclick: ext('https://github.com/cliqueprojeto/GCP-Fluid-Midia') }, t('about_source')))),
     footer: [btn(t('support'), 'heart', () => openSupport(), 'love'), btn(t('shortcuts'), 'keyboard', () => openShortcuts(), 'ghost')],
   });
 }

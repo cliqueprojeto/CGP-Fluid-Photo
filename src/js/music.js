@@ -1,14 +1,16 @@
 // Central de Músicas & Player Premium do GCP-Fluid Mídia:
+// - Biblioteca organizada por Faixas, Pastas (de origem), Artistas, Álbuns e Playlists
+// - Auto-preenchimento inteligente de metadados e capas com correspondência rigorosa
 // - Player persistente + Tela expandida com espectro de áudio e equalizador 5 bandas
-// - Modo Karaokê em tempo real (remoção vocal Mid/Side preservando graves)
-// - Letras sincronizadas (LRCLIB) estilo Spotify + Tradução ao vivo
-// - Cifras e Tablaturas estilo Cifra Club (dicionário de acordes SVG, transposição e rolagem automática)
-// - Capas online (iTunes Search), edição de metadados e Playlists
-import { readAudioMeta, parseLRC, CHORD_RE, isChordLine, transposeChordSheet, chordSVG } from './audio-meta.js';
+// - Modo Karaokê HD: pré-processamento espectral local (STFT) + suporte IA local (HTDemucs) + tempo real 3 bandas
+// - Busca inteligente in-app de Letras sincronizadas (LRCLIB + Lyrics.ovh) + Tradução ao vivo
+// - Busca inteligente in-app de Cifras e Tablaturas na internet aberta + Dicionário SVG + Transposição + Auto-scroll
+import { readAudioMeta, parseLRC, CHORD_RE, isChordLine, transposeChordSheet, chordSVG, scoreTrackMatch, extractChordsFromHTML } from './audio-meta.js';
+import { processKaraokeLocal } from './vocal-engine.js';
 import { fmtDuration, isAudio } from './media.js';
 import * as Lib from './library.js';
 import { t, tn, lang } from './i18n.js';
-import { h, $, iconEl, iconBtn, btn, modal, field, toast, slider, segmented } from './ui.js';
+import { h, $, iconEl, iconBtn, btn, modal, field, toast, busy, slider, segmented } from './ui.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -23,7 +25,7 @@ export function musicDB() {
 }
 export function trackMeta(item) {
   const db = musicDB();
-  return db.musicMeta[item.path] || readAudioMeta(null, item.name);
+  return db.musicMeta[item.path] || readAudioMeta(null, item.name, item.path);
 }
 export async function ensureTrackMeta(item) {
   const db = musicDB();
@@ -31,12 +33,12 @@ export async function ensureTrackMeta(item) {
   try {
     const P = window.prisma;
     const head = P.fs.readHead ? await P.fs.readHead(item.path, 131072) : await P.fs.read(item.path);
-    const parsed = readAudioMeta(head, item.name);
+    const parsed = readAudioMeta(head, item.name, item.path);
     db.musicMeta[item.path] = parsed;
     Lib.saveLib();
     return parsed;
   } catch {
-    return readAudioMeta(null, item.name);
+    return readAudioMeta(null, item.name, item.path);
   }
 }
 
@@ -63,7 +65,11 @@ export function deletePlaylist(id) {
   Lib.saveLib();
 }
 
-// ---------- Motor de Áudio (Web Audio API: EQ 5 bandas + Karaokê Mid/Side + Analyser) ----------
+// ---------- Cache de faixas instrumentais pré-processadas (STFT Local / IA HTDemucs) ----------
+// path -> { url, mode: 'stft' | 'ai', wavBytes?: Uint8Array, filePath?: string }
+const karaokeCache = new Map();
+
+// ---------- Motor de Áudio (Web Audio API: EQ 5 bandas + Karaokê 3 bandas estéreo + Analyser) ----------
 const EQ_FREQS = [60, 230, 910, 3600, 14000];
 export const EQ_PRESETS = {
   flat: [0, 0, 0, 0, 0],
@@ -88,7 +94,8 @@ const player = {
   repeat: 'off', // off | all | one
   volume: 0.9,
   karaoke: false,
-  karaokeStrength: 100, // 0..100
+  karaokeStrength: 95, // 0..100
+  usingStem: false, // true quando o <audio> está tocando o WAV instrumental pré-processado
   eq: [0, 0, 0, 0, 0],
   eqPreset: 'flat',
   expanded: false,
@@ -97,7 +104,7 @@ const player = {
   showTranslation: false,
   chordTranspose: 0,
   autoScroll: false,
-  scrollSpeed: 28, // px/sec
+  scrollSpeed: 28,
   scrollRaf: 0,
   vizRaf: 0,
 };
@@ -135,40 +142,60 @@ function ensureWebAudioGraph() {
     let chain = src;
     for (const n of eqNodes) { chain.connect(n); chain = n; }
 
-    // Caminho Dry (normal)
+    // Caminho Dry (normal / quando tocando stem pré-processado)
     const dryGain = ctx.createGain();
     dryGain.gain.value = 1;
     chain.connect(dryGain);
 
-    // Caminho Karaokê em tempo real (Mid/Side cancelamento vocal + preservação de sub-graves < 160 Hz)
+    // Caminho Karaokê em tempo real 3 bandas (preserva graves <190Hz e agudos >5.5kHz em estéreo real!)
     const karaokeGain = ctx.createGain();
     karaokeGain.gain.value = 0;
 
-    // 1) Preserva graves (baixo/bumbo) abaixo de 160 Hz
-    const bassLP = ctx.createBiquadFilter();
-    bassLP.type = 'lowpass';
-    bassLP.frequency.value = 160;
-    const bassGain = ctx.createGain();
-    bassGain.gain.value = 0.85;
-    chain.connect(bassLP);
-    bassLP.connect(bassGain);
-    bassGain.connect(karaokeGain);
+    // Banda 1: Graves (< 190 Hz) intactos em estéreo
+    const lowLP = ctx.createBiquadFilter();
+    lowLP.type = 'lowpass';
+    lowLP.frequency.value = 190;
+    chain.connect(lowLP);
+    lowLP.connect(karaokeGain);
 
-    // 2) Extrai Side (L - R) na faixa vocal (>= 160 Hz) para remover voz central
-    const vocalHP = ctx.createBiquadFilter();
-    vocalHP.type = 'highpass';
-    vocalHP.frequency.value = 160;
-    const splitter = ctx.createChannelSplitter(2);
-    const invR = ctx.createGain();
-    invR.gain.value = -1;
-    const sideSum = ctx.createGain();
-    sideSum.gain.value = 1.15;
-    chain.connect(vocalHP);
-    vocalHP.connect(splitter);
-    splitter.connect(sideSum, 0);
-    splitter.connect(invR, 1);
-    invR.connect(sideSum);
-    sideSum.connect(karaokeGain);
+    // Banda 3: Agudos (> 5500 Hz — pratos/chimbal/brilho) intactos em estéreo
+    const highHP = ctx.createBiquadFilter();
+    highHP.type = 'highpass';
+    highHP.frequency.value = 5500;
+    const highGain = ctx.createGain();
+    highGain.gain.value = 0.85;
+    chain.connect(highHP);
+    highHP.connect(highGain);
+    highGain.connect(karaokeGain);
+
+    // Banda 2: Faixa vocal (190 Hz – 5500 Hz) com subtração estéreo preservando canais L e R separados!
+    const midHP = ctx.createBiquadFilter();
+    midHP.type = 'highpass';
+    midHP.frequency.value = 190;
+    const midLP = ctx.createBiquadFilter();
+    midLP.type = 'lowpass';
+    midLP.frequency.value = 5500;
+    chain.connect(midHP);
+    midHP.connect(midLP);
+
+    const split = ctx.createChannelSplitter(2);
+    const merge = ctx.createChannelMerger(2);
+    const lPos = ctx.createGain(); lPos.gain.value = 1;
+    const rNeg = ctx.createGain(); rNeg.gain.value = -0.95;
+    const rPos = ctx.createGain(); rPos.gain.value = 1;
+    const lNeg = ctx.createGain(); lNeg.gain.value = -0.95;
+    midLP.connect(split);
+    // Canal esquerdo = L - 0.95*R (mantém instrumentos da esquerda)
+    split.connect(lPos, 0);
+    split.connect(rNeg, 1);
+    lPos.connect(merge, 0, 0);
+    rNeg.connect(merge, 0, 0);
+    // Canal direito = R - 0.95*L (mantém instrumentos da direita)
+    split.connect(rPos, 1);
+    split.connect(lNeg, 0);
+    rPos.connect(merge, 0, 1);
+    lNeg.connect(merge, 0, 1);
+    merge.connect(karaokeGain);
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 128;
@@ -190,12 +217,77 @@ function ensureWebAudioGraph() {
 function applyAudioDSP() {
   if (player.ctx && player.ctx.state === 'suspended') player.ctx.resume().catch(() => {});
   if (player.dryGain && player.karaokeGain) {
-    const k = player.karaoke ? Math.max(0, Math.min(1, player.karaokeStrength / 100)) : 0;
+    // Se estiver tocando o stem pré-processado (HD/IA), usa 100% dry (já é o instrumental limpo!)
+    const useRealtime = player.karaoke && !player.usingStem;
+    const k = useRealtime ? Math.max(0, Math.min(1, player.karaokeStrength / 100)) : 0;
     player.dryGain.gain.value = 1 - k * 0.92;
     player.karaokeGain.gain.value = k;
   }
   for (let i = 0; i < player.eqNodes.length; i++) {
     player.eqNodes[i].gain.value = player.eq[i] || 0;
+  }
+}
+
+// Alterna o <audio> entre o arquivo original e o stem instrumental pré-processado no mesmo segundo exato!
+function syncAudioSource(tr) {
+  if (!tr || !player.audio) return;
+  const cached = karaokeCache.get(tr.path);
+  const wantStem = player.karaoke && !!cached;
+  const targetUrl = wantStem ? cached.url : window.prisma.mediaURL(tr.path);
+  const currentSrc = player.audio.getAttribute('data-src-url') || '';
+  player.usingStem = wantStem;
+  if (currentSrc !== targetUrl) {
+    const pos = player.audio.currentTime || 0;
+    const wasPlaying = !player.audio.paused;
+    player.audio.setAttribute('data-src-url', targetUrl);
+    player.audio.src = targetUrl;
+    const restore = () => {
+      try { if (pos > 0.05) player.audio.currentTime = pos; } catch { /* segue */ }
+      if (wasPlaying) player.audio.play().catch(() => {});
+      player.audio.removeEventListener('loadedmetadata', restore);
+    };
+    player.audio.addEventListener('loadedmetadata', restore);
+    player.audio.load();
+  }
+  applyAudioDSP();
+}
+
+export async function runKaraokeHD(tr, useAI = false) {
+  if (!tr) return;
+  const b = busy(
+    useAI ? t('mus_karaoke_ai_running') : t('mus_karaoke_hd_running'),
+    trackMeta(tr).title,
+  );
+  try {
+    if (useAI && window.prisma.audio?.separateAI) {
+      const res = await window.prisma.audio.separateAI(tr.path);
+      if (res?.ok && res.instrumental) {
+        karaokeCache.set(tr.path, { url: window.prisma.mediaURL(res.instrumental), mode: 'ai', filePath: res.instrumental });
+        player.karaoke = true;
+        syncAudioSource(tr);
+        toast(t('mus_karaoke_hd_ready'), 'ok');
+        renderBars();
+        if (player.expanded) renderOverlay();
+        return;
+      }
+      if (res?.reason === 'not-installed') {
+        toast(t('mus_karaoke_ai_fallback'), 'info', 4500);
+      }
+    }
+    const res = await processKaraokeLocal(tr.path, {
+      strength: Math.max(0.7, (player.karaokeStrength || 95) / 100),
+      onProgress: (p) => b.progress(p),
+    });
+    karaokeCache.set(tr.path, { url: res.url, mode: 'stft', wavBytes: res.wavBytes });
+    player.karaoke = true;
+    syncAudioSource(tr);
+    toast(t('mus_karaoke_hd_ready'), 'ok');
+    renderBars();
+    if (player.expanded) renderOverlay();
+  } catch (err) {
+    toast(err?.message || t('mus_karaoke_fail'), 'err');
+  } finally {
+    b.close();
   }
 }
 
@@ -218,13 +310,17 @@ export async function playTrack(item, queue = null) {
   if (!tr) return;
   await ensureTrackMeta(tr);
   player.chordTranspose = 0;
-  player.audio.src = window.prisma.mediaURL(tr.path);
+  const cached = karaokeCache.get(tr.path);
+  const wantStem = player.karaoke && !!cached;
+  player.usingStem = wantStem;
+  const targetUrl = wantStem ? cached.url : window.prisma.mediaURL(tr.path);
+  player.audio.setAttribute('data-src-url', targetUrl);
+  player.audio.src = targetUrl;
   player.audio.volume = player.volume;
   applyAudioDSP();
   player.audio.play().catch(() => {});
   renderBars();
   if (player.expanded) renderOverlay();
-  // Busca letra/capa em segundo plano se ainda não houver.
   autoFetchCoverIfMissing(tr);
   autoFetchLyricsIfMissing(tr);
 }
@@ -263,7 +359,7 @@ function onTrackEnded() {
   }
 }
 
-// ---------- Busca online de Capas (iTunes), Letras Sincronizadas (LRCLIB) e Tradução ----------
+// ---------- Busca online inteligente com validação rigorosa (Capas, Metadados, Letras, Cifras) ----------
 async function fetchJSON(url) {
   try {
     const r = await window.prisma.fetchJSON(url);
@@ -271,24 +367,44 @@ async function fetchJSON(url) {
   } catch { return null; }
 }
 
-export async function downloadCoverOnline(item, { quiet = false } = {}) {
+export async function downloadCoverOnline(item, { quiet = false, overwriteMeta = false } = {}) {
   const m = await ensureTrackMeta(item);
+  const dur = currentTrack()?.path === item.path && Number.isFinite(player.audio?.duration) ? player.audio.duration : (item.duration || 0);
   const q = [m.artist, m.title].filter(Boolean).join(' ') || item.name.replace(/\.[^.]+$/, '');
-  const json = await fetchJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=3`);
-  const hit = json?.results?.[0];
-  if (!hit?.artworkUrl100) {
+  const json = await fetchJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=10`);
+  const candidates = (json?.results || []).map((r) => ({
+    raw: r,
+    title: r.trackName || '',
+    artist: r.artistName || '',
+    album: r.collectionName || '',
+    year: r.releaseDate ? r.releaseDate.slice(0, 4) : '',
+    genre: r.primaryGenreName || '',
+    duration: r.trackTimeMillis ? r.trackTimeMillis / 1000 : 0,
+    cover: r.artworkUrl100 ? r.artworkUrl100.replace('100x100bb', '600x600bb') : '',
+  }));
+
+  // Pontua cada candidato e só aceita se realmente corresponder à música e ao artista!
+  let best = null, bestScore = 0;
+  for (const c of candidates) {
+    const sc = scoreTrackMatch({ title: m.title, artist: m.artist, duration: dur }, c);
+    if (sc > bestScore) { bestScore = sc; best = c; }
+  }
+
+  // Limite mínimo de confiança: 52 (quando há artista, exige artista compatível!)
+  if (!best || bestScore < 52 || !best.cover) {
     if (!quiet) toast(t('mus_cover_not_found'), 'info');
     return false;
   }
-  const cover = hit.artworkUrl100.replace('100x100bb', '600x600bb');
+
   const db = musicDB();
   db.musicMeta[item.path] = {
     ...m,
-    cover,
-    artist: m.artist || hit.artistName || '',
-    album: m.album || hit.collectionName || '',
-    year: m.year || (hit.releaseDate ? hit.releaseDate.slice(0, 4) : ''),
-    genre: m.genre || hit.primaryGenreName || '',
+    cover: best.cover,
+    title: overwriteMeta && best.title ? best.title : m.title,
+    artist: (overwriteMeta ? best.artist : m.artist) || best.artist || '',
+    album: (overwriteMeta ? best.album : m.album) || best.album || '',
+    year: (overwriteMeta ? best.year : m.year) || best.year || '',
+    genre: (overwriteMeta ? best.genre : m.genre) || best.genre || '',
   };
   Lib.saveLib();
   if (!quiet) toast(t('mus_cover_ok'), 'ok');
@@ -302,19 +418,60 @@ async function autoFetchCoverIfMissing(item) {
   if (!m.cover) downloadCoverOnline(item, { quiet: true }).catch(() => {});
 }
 
+// Busca inteligente de letras (LRCLIB com ranking rigoroso + fallback Lyrics.ovh)
+export async function searchLyricsCandidates(query, localMeta = {}) {
+  const results = [];
+  const list = await fetchJSON(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
+  if (Array.isArray(list)) {
+    for (const x of list) {
+      if (!x.syncedLyrics && !x.plainLyrics) continue;
+      const sc = localMeta.title
+        ? scoreTrackMatch(localMeta, { title: x.trackName || '', artist: x.artistName || '', duration: x.duration || 0 })
+        : 60;
+      results.push({
+        source: 'LRCLIB',
+        title: x.trackName || query,
+        artist: x.artistName || '',
+        album: x.albumName || '',
+        duration: x.duration || 0,
+        synced: x.syncedLyrics || '',
+        plain: x.plainLyrics || '',
+        score: sc + (x.syncedLyrics ? 12 : 0),
+      });
+    }
+  }
+  if (localMeta.artist && localMeta.title && !results.length) {
+    const ovh = await fetchJSON(`https://api.lyrics.ovh/v1/${encodeURIComponent(localMeta.artist)}/${encodeURIComponent(localMeta.title)}`);
+    if (ovh?.lyrics) {
+      results.push({
+        source: 'Lyrics.ovh',
+        title: localMeta.title,
+        artist: localMeta.artist,
+        album: '',
+        duration: 0,
+        synced: '',
+        plain: ovh.lyrics.trim(),
+        score: 70,
+      });
+    }
+  }
+  return results.sort((a, b) => b.score - a.score);
+}
+
 export async function fetchLyricsOnline(item, { quiet = false } = {}) {
   const m = await ensureTrackMeta(item);
+  const dur = currentTrack()?.path === item.path && Number.isFinite(player.audio?.duration) ? player.audio.duration : (item.duration || 0);
   const q = [m.artist, m.title].filter(Boolean).join(' ') || item.name.replace(/\.[^.]+$/, '');
-  const list = await fetchJSON(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`);
-  const hit = Array.isArray(list) ? (list.find((x) => x.syncedLyrics) || list.find((x) => x.plainLyrics)) : null;
+  const cands = await searchLyricsCandidates(q, { title: m.title, artist: m.artist, duration: dur });
+  const hit = cands.find((c) => c.score >= 52);
   if (!hit) {
     if (!quiet) toast(t('mus_lyrics_not_found'), 'info');
     return null;
   }
   const db = musicDB();
   db.lyrics[item.path] = {
-    synced: hit.syncedLyrics || '',
-    plain: hit.plainLyrics || '',
+    synced: hit.synced || '',
+    plain: hit.plain || '',
     translations: db.lyrics[item.path]?.translations || {},
   };
   Lib.saveLib();
@@ -328,6 +485,105 @@ async function autoFetchLyricsIfMissing(item) {
   if (!db.lyrics[item.path]) fetchLyricsOnline(item, { quiet: true }).catch(() => {});
 }
 
+// Modal de busca inteligente de Letras dentro do próprio app
+function openLyricsSearchDialog(item, onImported) {
+  const m = trackMeta(item);
+  const inp = h('input', { class: 'text grow', value: [m.artist, m.title].filter(Boolean).join(' '), placeholder: t('mus_search_ph') });
+  const listEl = h('div', { class: 'col gap-sm mus-search-list' });
+  const runSearch = async () => {
+    const q = inp.value.trim();
+    if (!q) return;
+    listEl.replaceChildren(h('p', { class: 'muted small' }, t('mus_searching')));
+    const dur = currentTrack()?.path === item.path && Number.isFinite(player.audio?.duration) ? player.audio.duration : 0;
+    const cands = await searchLyricsCandidates(q, { title: m.title, artist: m.artist, duration: dur });
+    if (!cands.length) {
+      listEl.replaceChildren(h('p', { class: 'muted small' }, t('mus_lyrics_not_found')));
+      return;
+    }
+    listEl.replaceChildren(...cands.slice(0, 10).map((c) =>
+      h('div', { class: 'mus-search-row' },
+        h('div', { class: 'grow ellipsis' },
+          h('b', { class: 'ellipsis' }, c.title),
+          h('small', { class: 'muted ellipsis' }, [c.artist, c.album, c.duration ? fmtDuration(c.duration) : '', c.source].filter(Boolean).join(' · '))),
+        h('span', { class: 'badge' }, c.synced ? t('mus_lyr_sync') : t('mus_lyr_full')),
+        btn(t('mus_import_btn'), 'download', () => {
+          const db = musicDB();
+          db.lyrics[item.path] = { synced: c.synced, plain: c.plain, translations: {} };
+          Lib.saveLib();
+          md.close();
+          toast(t('mus_lyrics_ok'), 'ok');
+          onImported?.();
+        }, 'primary xs'))));
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
+  const md = modal({
+    title: t('mus_fetch_lyrics'),
+    kicker: `${m.title}${m.artist ? ` · ${m.artist}` : ''}`,
+    wide: true,
+    body: h('div', { class: 'col gap' },
+      h('div', { class: 'row gap-sm' }, inp, btn(t('search'), 'search', runSearch, 'primary sm')),
+      listEl),
+    footer: [btn(t('close'), '', () => md.close(), 'ghost')],
+  });
+  runSearch();
+}
+
+// Modal de busca inteligente de Cifras & Tablaturas na internet aberta (100% dentro do player!)
+function openChordSearchDialog(item, onImported) {
+  const m = trackMeta(item);
+  const inp = h('input', { class: 'text grow', value: [m.artist, m.title, 'chords cifra'].filter(Boolean).join(' '), placeholder: t('mus_search_ph') });
+  const listEl = h('div', { class: 'col gap-sm mus-search-list' });
+
+  const importFromURL = async (url, title) => {
+    toast(t('mus_importing_chord'), 'info', 2500);
+    const res = await window.prisma.fetchPage?.(url);
+    const extracted = res?.ok ? extractChordsFromHTML(res.text) : '';
+    if (!extracted) {
+      toast(t('mus_chord_extract_fail'), 'warn', 4000);
+      return;
+    }
+    const db = musicDB();
+    db.chords[item.path] = extracted;
+    Lib.saveLib();
+    md.close();
+    toast(`${t('mus_chord_imported')}: ${title}`, 'ok');
+    onImported?.();
+  };
+
+  const runSearch = async () => {
+    const q = inp.value.trim();
+    if (!q) return;
+    listEl.replaceChildren(h('p', { class: 'muted small' }, t('mus_searching')));
+    const res = await window.prisma.webSearch?.(q);
+    const hits = res?.ok ? (res.results || []) : [];
+    if (!hits.length) {
+      listEl.replaceChildren(h('p', { class: 'muted small' }, t('mus_no_results')));
+      return;
+    }
+    listEl.replaceChildren(...hits.map((hit) =>
+      h('div', { class: 'mus-search-row' },
+        h('div', { class: 'grow ellipsis' },
+          h('b', { class: 'ellipsis' }, hit.title),
+          h('small', { class: 'muted ellipsis' }, hit.host || hit.url)),
+        btn(t('mus_import_btn'), 'download', () => importFromURL(hit.url, hit.title), 'primary xs'))));
+  };
+
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
+  const md = modal({
+    title: t('mus_search_cifra'),
+    kicker: `${m.title}${m.artist ? ` · ${m.artist}` : ''}`,
+    wide: true,
+    body: h('div', { class: 'col gap' },
+      h('div', { class: 'row gap-sm' }, inp, btn(t('search'), 'search', runSearch, 'primary sm')),
+      listEl),
+    footer: [
+      btn(t('mus_paste_cifra'), 'pen', () => { md.close(); openChordEditor(item, onImported); }, 'ghost'),
+      btn(t('close'), '', () => md.close(), 'ghost'),
+    ],
+  });
+  runSearch();
+}
+
 async function translateLyrics(item) {
   const db = musicDB();
   const entry = db.lyrics[item.path];
@@ -337,7 +593,7 @@ async function translateLyrics(item) {
   }
   const targetLang = lang();
   if (entry.translations?.[targetLang]) {
-    player.showTranslation = true;
+    player.showTranslation = !player.showTranslation;
     renderOverlay();
     return;
   }
@@ -345,7 +601,6 @@ async function translateLyrics(item) {
   if (!lines.length) return;
   toast(t('mus_translating'), 'info', 2500);
   const translated = [];
-  // Traduz em blocos de 8 linhas para ser rápido e leve.
   for (let i = 0; i < lines.length; i += 8) {
     const chunk = lines.slice(i, i + 8);
     const joined = chunk.join('\n');
@@ -372,6 +627,7 @@ function renderBars() {
   if (!tr || !player.audio) { bar.hidden = true; return; }
   const m = trackMeta(tr);
   const paused = player.audio.paused;
+  const hasStem = karaokeCache.has(tr.path);
   barProg = h('input', {
     type: 'range', class: 'mb-seek', min: 0, max: 1000,
     value: player.audio.duration ? Math.round((player.audio.currentTime / player.audio.duration) * 1000) : 0,
@@ -394,7 +650,12 @@ function renderBars() {
         iconBtn('repeat', t('mus_repeat'), () => { player.repeat = player.repeat === 'off' ? 'all' : player.repeat === 'all' ? 'one' : 'off'; renderBars(); }, `xs ${player.repeat !== 'off' ? 'on' : ''}`)),
       h('div', { class: 'row gap-sm mb-prog-row' }, barProg, barTime)),
     h('div', { class: 'mb-right' },
-      btn(t('mus_karaoke'), 'mic', () => { player.karaoke = !player.karaoke; applyAudioDSP(); renderBars(); if (player.expanded) renderOverlay(); }, `${player.karaoke ? 'primary' : 'ghost'} xs`),
+      btn(hasStem && player.karaoke ? `${t('mus_karaoke')} HD` : t('mus_karaoke'), 'mic', () => {
+        player.karaoke = !player.karaoke;
+        syncAudioSource(tr);
+        renderBars();
+        if (player.expanded) renderOverlay();
+      }, `${player.karaoke ? 'primary' : 'ghost'} xs`),
       btn(t('mus_chords'), 'music', () => { player.tab = 'chords'; openExpandedPlayer(); }, 'ghost xs'),
       h('input', { type: 'range', class: 'mb-vol', min: 0, max: 100, value: Math.round(player.volume * 100), title: t('vid_volume'), oninput: (e) => { player.volume = +e.target.value / 100; player.audio.volume = player.volume; } }),
       iconBtn('maximize', t('mus_expand'), () => openExpandedPlayer(), 'sm'),
@@ -416,7 +677,6 @@ function onTimeUpdate() {
   if (ovProg && dur) ovProg.value = Math.round((cur / dur) * 1000);
   if (ovTime) ovTime.textContent = `${fmtDuration(cur)} / ${fmtDuration(dur)}`;
 
-  // Destaque sincronizado estilo Spotify
   const tr = currentTrack();
   if (tr && player.tab === 'lyrics') {
     const entry = musicDB().lyrics[tr.path];
@@ -552,11 +812,12 @@ function renderOverlay() {
   const chordTxt = db.chords[tr.path] || '';
   const dur = player.audio?.duration || 0;
   const cur = player.audio?.currentTime || 0;
+  const stem = karaokeCache.get(tr.path);
 
   const viz = h('canvas', { class: 'ov-viz', width: 320, height: 56 });
   startVisualizer(viz);
 
-  // Coluna esquerda: capa, visualizador, controles, modo Karaokê
+  // Coluna esquerda: capa, visualizador, controles, motor Karaokê HD / IA
   const left = h('div', { class: 'ov-left' },
     h('div', { class: 'ov-cover-wrap' },
       m.cover ? h('img', { class: 'ov-cover', src: m.cover, alt: '' }) : h('div', { class: 'ov-cover empty' }, iconEl('music', 56))),
@@ -580,22 +841,29 @@ function renderOverlay() {
     h('div', { class: 'sto-card karaoke-box' },
       h('div', { class: 'row gap-sm' },
         iconEl('mic', 16),
-        h('b', { class: 'grow' }, t('mus_karaoke_mode')),
+        h('b', { class: 'grow' }, stem ? `${t('mus_karaoke_mode')} (${stem.mode === 'ai' ? 'IA' : 'HD'})` : t('mus_karaoke_mode')),
         btn(player.karaoke ? t('mus_karaoke_on') : t('mus_karaoke_off'), 'mic', () => {
           player.karaoke = !player.karaoke;
-          applyAudioDSP();
+          syncAudioSource(tr);
           renderBars();
           renderOverlay();
         }, `${player.karaoke ? 'primary' : 'ghost'} xs`)),
-      player.karaoke ? slider({
-        label: t('mus_vocal_cut'), min: 0, max: 100, value: player.karaokeStrength, reset: 100, format: (v) => `${v}%`,
+      h('div', { class: 'row gap-sm wrap' },
+        btn(stem ? t('mus_karaoke_reprocess') : t('mus_karaoke_hd_btn'), 'sparkles', () => runKaraokeHD(tr, false), 'primary xs'),
+        window.prisma.audio?.separateAI ? btn(t('mus_karaoke_ai_btn'), 'zap', () => runKaraokeHD(tr, true), 'ghost xs') : null,
+        stem?.wavBytes ? btn(t('save'), 'download', async () => {
+          const dest = await window.prisma.fs.save({ title: t('save'), defaultPath: tr.path.replace(/\.[^.]+$/, '-karaoke.wav'), filters: [{ name: 'WAV', extensions: ['wav'] }] });
+          if (dest) { await window.prisma.fs.write(dest, stem.wavBytes); toast(t('saved'), 'ok'); }
+        }, 'ghost xs') : null),
+      player.karaoke && !stem ? slider({
+        label: t('mus_vocal_cut'), min: 0, max: 100, value: player.karaokeStrength, reset: 95, format: (v) => `${v}%`,
         onInput: (v) => { player.karaokeStrength = v; applyAudioDSP(); },
-      }) : h('small', { class: 'muted' }, t('mus_karaoke_hint'))),
+      }) : h('small', { class: 'muted' }, stem ? t('mus_karaoke_hd_active') : t('mus_karaoke_hint'))),
     h('div', { class: 'row gap-sm wrap center' },
-      btn(t('mus_fetch_cover'), 'image', () => downloadCoverOnline(tr), 'ghost xs'),
+      btn(t('mus_fetch_cover'), 'image', () => downloadCoverOnline(tr, { overwriteMeta: true }), 'ghost xs'),
       btn(t('mus_edit_meta'), 'pen', () => openTrackMetaDialog(tr, () => { renderBars(); renderOverlay(); }), 'ghost xs')));
 
-  // Coluna direita: Letras & Karaokê (Spotify) | Cifra & Tablatura (Cifra Club) | EQ & Fila
+  // Coluna direita: Letras & Karaokê | Cifra & Tablatura | EQ & Fila
   let rightBody;
   if (player.tab === 'lyrics') {
     const transArr = lyr?.translations?.[lang()] || null;
@@ -603,7 +871,7 @@ function renderOverlay() {
     const plainLines = !syncedLines.length && lyr?.plain ? lyr.plain.split(/\r?\n/) : [];
     rightBody = h('div', { class: 'ov-pane' },
       h('div', { class: 'row gap-sm wrap' },
-        btn(t('mus_fetch_lyrics'), 'search', () => fetchLyricsOnline(tr), 'ghost xs'),
+        btn(t('mus_fetch_lyrics'), 'search', () => openLyricsSearchDialog(tr, () => renderOverlay()), 'primary xs'),
         btn(t('mus_translate'), 'globe', () => translateLyrics(tr), `${player.showTranslation && transArr ? 'primary' : 'ghost'} xs`),
         syncedLines.length ? segmented([
           { value: 'sync', label: t('mus_lyr_sync') },
@@ -632,10 +900,9 @@ function renderOverlay() {
       else { startChordAutoScroll(sheetWrap); autoBtn.classList.add('primary'); autoBtn.classList.remove('ghost'); }
     }, 'ghost xs');
 
-    const searchQ = encodeURIComponent(`${m.artist} ${m.title} cifra`.trim());
     rightBody = h('div', { class: 'ov-pane' },
       h('div', { class: 'row gap-sm wrap' },
-        btn(t('mus_search_cifra'), 'external', () => window.prisma.open(`https://www.cifraclub.com.br/?q=${searchQ}`), 'ghost xs'),
+        btn(t('mus_search_cifra'), 'search', () => openChordSearchDialog(tr, () => renderOverlay()), 'primary xs'),
         btn(t('mus_import_cifra'), 'upload', async () => {
           const files = await window.prisma.fs.open({ title: t('mus_import_cifra'), extensions: ['txt', 'pro', 'cho', 'crd'] });
           if (!files?.[0]) return;
@@ -644,7 +911,7 @@ function renderOverlay() {
           Lib.saveLib();
           renderOverlay();
         }, 'ghost xs'),
-        btn(t('mus_paste_cifra'), 'pen', () => openChordEditor(tr, () => renderOverlay()), 'primary xs')),
+        btn(t('mus_paste_cifra'), 'pen', () => openChordEditor(tr, () => renderOverlay()), 'ghost xs')),
       chordTxt ? h('div', { class: 'row gap-sm wrap cs-tools' },
         h('span', { class: 'small muted' }, t('mus_transpose')),
         iconBtn('minus', '-1', () => { player.chordTranspose--; renderOverlay(); }, 'xs'),
@@ -669,7 +936,7 @@ function renderOverlay() {
         })))),
       h('div', { class: 'sto-card' },
         h('h4', {}, `${t('mus_queue')} (${player.queue.length})`),
-        h('div', { class: 'queue-list' }, player.queue.slice(0, 40).map((qItem, qi) => {
+        h('div', { class: 'queue-list' }, player.queue.slice(0, 60).map((qItem, qi) => {
           const qm = trackMeta(qItem);
           return h('button', { class: `queue-row ${qi === player.index ? 'on' : ''}`, onclick: () => playTrack(qItem, player.queue) },
             h('span', { class: 'mono small muted' }, String(qi + 1).padStart(2, '0')),
@@ -727,7 +994,12 @@ export function openTrackMetaDialog(item, onSaved) {
       h('div', { class: 'row gap-sm' }, field(t('mus_field_year'), fYear), field(t('mus_field_track'), fTrack)),
       field(t('mus_field_genre'), fGenre)),
     footer: [
-      btn(t('mus_fetch_cover'), 'image', async () => { await downloadCoverOnline(item); m.close(); onSaved?.(); }, 'ghost'),
+      btn(t('mus_auto_meta_btn'), 'sparkles', async () => {
+        // Usa os campos digitados como base para buscar na internet
+        musicDB().musicMeta[item.path] = { ...m0, title: fTitle.value.trim() || m0.title, artist: fArtist.value.trim() };
+        const ok = await downloadCoverOnline(item, { overwriteMeta: true });
+        if (ok) { m.close(); onSaved?.(); }
+      }, 'ghost'),
       btn(t('save'), 'check', () => {
         musicDB().musicMeta[item.path] = {
           ...m0,
@@ -747,24 +1019,91 @@ export function openTrackMetaDialog(item, onSaved) {
   });
 }
 
-// ---------- Tela da Central de Músicas na Galeria ----------
-let musSub = 'tracks'; // tracks | playlists
-let activePl = null;
+// ---------- Tela da Central de Músicas (Faixas | Pastas | Artistas | Álbuns | Playlists) ----------
+let musSub = 'tracks'; // tracks | folders | artists | albums | playlists
+let activeGroup = null;
+
+function folderOf(filePath) {
+  const clean = String(filePath || '').replace(/\\/g, '/');
+  const i = clean.lastIndexOf('/');
+  return i > 0 ? clean.slice(0, i) : clean;
+}
+function folderLabel(dirPath) {
+  const parts = String(dirPath || '').split('/').filter(Boolean);
+  return parts[parts.length - 1] || dirPath || 'Pasta';
+}
 
 export function renderMusicLibrary(allItems, { onRefresh, onOpenOrganizer, onOpenConverter, onRemoveFromLib, onTrash }) {
   const tracks = allItems.filter((x) => isAudio(x.name));
   const pls = playlists();
-  const visible = musSub === 'playlists' && activePl
-    ? tracks.filter((x) => (pls.find((p) => p.id === activePl)?.paths || []).includes(x.path))
-    : tracks;
+
+  // Pré-leitura silenciosa dos metadados locais das primeiras 40 faixas ainda não indexadas
+  const unindexed = tracks.filter((tr) => !musicDB().musicMeta[tr.path]).slice(0, 40);
+  if (unindexed.length) {
+    Promise.all(unindexed.map((tr) => ensureTrackMeta(tr))).then(() => onRefresh?.()).catch(() => {});
+  }
+
+  const autoEnrichAll = async () => {
+    const b = busy(t('mus_auto_enrich'), `${tracks.length} ${t('media_type_audio')}`, { cancelable: true });
+    let ok = 0;
+    try {
+      for (let i = 0; i < tracks.length; i++) {
+        if (b.cancelled?.()) break;
+        const tr = tracks[i];
+        await ensureTrackMeta(tr);
+        const m = trackMeta(tr);
+        if (!m.cover || !m.album || !m.year) {
+          if (await downloadCoverOnline(tr, { quiet: true, overwriteMeta: false })) ok++;
+        }
+        b.progress((i + 1) / Math.max(1, tracks.length));
+      }
+      toast(t('mus_enrich_done', ok), 'ok');
+      onRefresh();
+    } finally { b.close(); }
+  };
+
+  // Agrupamento dinâmico por Pastas, Artistas ou Álbuns
+  const buildGroups = (kind) => {
+    const map = new Map();
+    for (const tr of tracks) {
+      const m = trackMeta(tr);
+      let key, label, sub;
+      if (kind === 'folders') { key = folderOf(tr.path); label = folderLabel(key); sub = key; }
+      else if (kind === 'artists') { key = m.artist || t('mus_unknown_artist'); label = key; sub = ''; }
+      else { key = m.album || t('mus_unknown_album'); label = key; sub = m.artist || ''; }
+      if (!map.has(key)) map.set(key, { key, label, sub, cover: m.cover || '', tracks: [] });
+      const g = map.get(key);
+      if (!g.cover && m.cover) g.cover = m.cover;
+      g.tracks.push(tr);
+    }
+    return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+  };
+
+  let visible = tracks;
+  if (activeGroup) {
+    if (musSub === 'playlists') {
+      const pl = pls.find((p) => p.id === activeGroup);
+      visible = tracks.filter((x) => (pl?.paths || []).includes(x.path));
+    } else if (musSub === 'folders') {
+      visible = tracks.filter((x) => folderOf(x.path) === activeGroup);
+    } else if (musSub === 'artists') {
+      visible = tracks.filter((x) => (trackMeta(x).artist || t('mus_unknown_artist')) === activeGroup);
+    } else if (musSub === 'albums') {
+      visible = tracks.filter((x) => (trackMeta(x).album || t('mus_unknown_album')) === activeGroup);
+    }
+  }
 
   const head = h('div', { class: 'row gap wrap mus-head' },
     segmented([
-      { value: 'tracks', label: `${t('media_type_audio')} (${tracks.length})`, icon: 'music' },
+      { value: 'tracks', label: `${t('mus_sub_tracks')} (${tracks.length})`, icon: 'music' },
+      { value: 'folders', label: t('mus_sub_folders'), icon: 'folder' },
+      { value: 'artists', label: t('mus_sub_artists'), icon: 'user' },
+      { value: 'albums', label: t('mus_sub_albums'), icon: 'layers' },
       { value: 'playlists', label: `${t('mus_playlists')} (${pls.length})`, icon: 'list' },
-    ], musSub, (v) => { musSub = v; activePl = null; onRefresh(); }),
+    ], musSub, (v) => { musSub = v; activeGroup = null; onRefresh(); }),
     h('span', { class: 'grow' }),
     tracks.length ? btn(t('mus_play_all'), 'play', () => playTrack(visible[0] || tracks[0], visible.length ? visible : tracks), 'primary sm') : null,
+    tracks.length ? btn(t('mus_auto_enrich'), 'sparkles', autoEnrichAll, 'ghost sm') : null,
     btn(t('mus_new_playlist'), 'plus', () => {
       const inp = h('input', { class: 'text', placeholder: t('mus_playlist_name') });
       const m = modal({
@@ -776,9 +1115,25 @@ export function renderMusicLibrary(allItems, { onRefresh, onOpenOrganizer, onOpe
     tracks.length ? btn(t('org_title'), 'folder', () => onOpenOrganizer?.(tracks), 'ghost sm') : null,
     tracks.length ? btn(t('conv_title'), 'zap', () => onOpenConverter?.(tracks), 'ghost sm') : null);
 
-  if (musSub === 'playlists' && !activePl) {
+  // Telas de cartões (Pastas / Artistas / Álbuns / Playlists) quando nenhum grupo específico está aberto
+  if (!activeGroup && (musSub === 'folders' || musSub === 'artists' || musSub === 'albums')) {
+    const groups = buildGroups(musSub);
+    const grid = groups.length ? h('div', { class: 'people-grid' }, groups.map((g) =>
+      h('div', { class: 'ppl-card', onclick: () => { activeGroup = g.key; onRefresh(); } },
+        g.cover
+          ? h('img', { class: 'ppl-avatar', src: g.cover, alt: '', style: { objectFit: 'cover' } })
+          : h('div', { class: 'ppl-avatar' }, iconEl(musSub === 'folders' ? 'folder' : musSub === 'artists' ? 'user' : 'music', 30)),
+        h('b', { class: 'ellipsis', title: g.label }, g.label),
+        h('small', { class: 'muted ellipsis', title: g.sub }, `${g.tracks.length} ${t('mus_sub_tracks').toLowerCase()}`),
+        h('div', { class: 'ppl-acts', onclick: (e) => e.stopPropagation() },
+          iconBtn('play', t('mus_play_all'), () => playTrack(g.tracks[0], g.tracks), 'xs')))))
+      : h('div', { class: 'lib-empty' }, iconEl('music', 32), h('p', {}, t('mus_empty')));
+    return h('div', { class: 'col gap' }, head, grid);
+  }
+
+  if (musSub === 'playlists' && !activeGroup) {
     const grid = pls.length ? h('div', { class: 'people-grid' }, pls.map((pl) =>
-      h('div', { class: 'ppl-card', onclick: () => { activePl = pl.id; onRefresh(); } },
+      h('div', { class: 'ppl-card', onclick: () => { activeGroup = pl.id; onRefresh(); } },
         h('div', { class: 'ppl-avatar' }, iconEl('music', 32)),
         h('b', { class: 'ellipsis' }, pl.name),
         h('small', { class: 'muted' }, tn('n_images', pl.paths.length)),
@@ -800,7 +1155,7 @@ export function renderMusicLibrary(allItems, { onRefresh, onOpenOrganizer, onOpe
       m.cover ? h('img', { class: 'mus-thumb', src: m.cover, alt: '' }) : h('span', { class: 'mus-thumb empty' }, iconEl('music', 18)),
       h('div', { class: 'grow ellipsis' },
         h('b', { class: 'ellipsis' }, m.title),
-        h('small', { class: 'muted ellipsis' }, [m.artist, m.album].filter(Boolean).join(' · ') || tr.name)),
+        h('small', { class: 'muted ellipsis' }, [m.artist, m.album, folderLabel(folderOf(tr.path))].filter(Boolean).join(' · ') || tr.name)),
       h('span', { class: 'badge' }, tr.name.split('.').pop().toUpperCase()),
       h('div', { class: 'row gap-sm', onclick: (e) => e.stopPropagation() },
         iconBtn('pen', t('mus_edit_meta'), () => openTrackMetaDialog(tr, onRefresh), 'xs'),
@@ -818,6 +1173,8 @@ export function renderMusicLibrary(allItems, { onRefresh, onOpenOrganizer, onOpe
 
   return h('div', { class: 'col gap' },
     head,
-    activePl ? btn(t('sc_nav_back'), 'chevronLeft', () => { activePl = null; onRefresh(); }, 'ghost xs') : null,
+    activeGroup ? h('div', { class: 'row gap-sm' },
+      btn(t('sc_nav_back'), 'chevronLeft', () => { activeGroup = null; onRefresh(); }, 'ghost xs'),
+      h('b', {}, musSub === 'folders' ? folderLabel(activeGroup) : musSub === 'playlists' ? (pls.find((p) => p.id === activeGroup)?.name || '') : activeGroup)) : null,
     rows);
 }

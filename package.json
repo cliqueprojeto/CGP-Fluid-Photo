@@ -1,7 +1,7 @@
 {
   "name": "gcp-fluid-photo",
   "productName": "GCP-Fluid Mídia",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Central completa e editor premium de fotos, vídeos e músicas: biblioteca inteligente, editor de vídeo com linha do tempo, player de música com Karaokê, letras sincronizadas, traduções e cifras, conversor, pessoas, mapa, duplicadas, RAW e IA.",
   "main": "main.js",
   "homepage": "https://github.com/cliqueprojeto/GCP-Fluid-Midia",

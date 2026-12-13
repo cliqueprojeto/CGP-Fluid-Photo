@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld('prisma', {
   onPing: (cb) => ipcRenderer.on('app:ping', (_e, id) => { ipcRenderer.send('app:pong', id); cb?.(id); }),
   fetchJSON: call('net:fetch-json'),
   fetchText: call('net:fetch-text'),
+  webSearch: call('net:search-web'),
+  fetchPage: call('net:fetch-page'),
+  audio: { hasAI: call('audio:has-ai'), separateAI: call('audio:separate-ai') },
   theme: {
     omarchy: call('theme:omarchy'),
     rounding: call('theme:rounding'),

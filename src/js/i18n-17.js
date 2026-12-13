@@ -12,7 +12,7 @@ const ROWS = {
   mac_perm_hint: ['Libere o acesso às pastas de fotos e vídeos nos Ajustes do Sistema.', 'Grant access to your photo and video folders in System Settings.', 'Concede acceso a tus carpetas de fotos y vídeos en Ajustes del Sistema.'],
   mac_perm_open: ['Liberar permissões', 'Manage permissions', 'Gestionar permisos'],
   mac_perm_toast: ['Algumas pastas do macOS precisam de permissão para abrir suas fotos e vídeos.', 'Some macOS folders need permission to open your photos and videos.', 'Algunas carpetas de macOS necesitan permiso para abrir tus fotos y vídeos.'],
-  mac_perm_intro: ['Clique nos botões abaixo para abrir diretamente o painel de Privacidade nos Ajustes do Sistema e marcar o GCP-Fluid Photo:', 'Click the buttons below to open Privacy in System Settings directly and enable GCP-Fluid Photo:', 'Haz clic en los botones de abajo para abrir Privacidad en Ajustes del Sistema y activar GCP-Fluid Photo:'],
+  mac_perm_intro: ['Clique nos botões abaixo para abrir diretamente o painel de Privacidade nos Ajustes do Sistema e marcar o GCP-Fluid Mídia:', 'Click the buttons below to open Privacy in System Settings directly and enable GCP-Fluid Mídia:', 'Haz clic en los botones de abajo para abrir Privacidad en Ajustes del Sistema y activar GCP-Fluid Mídia:'],
   mac_dir_pictures: ['Imagens (Fotos)', 'Pictures', 'Imágenes'],
   mac_dir_desktop: ['Mesa (Desktop)', 'Desktop', 'Escritorio'],
   mac_dir_documents: ['Documentos', 'Documents', 'Documentos'],

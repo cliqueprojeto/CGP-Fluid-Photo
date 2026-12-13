@@ -112,11 +112,106 @@ function parseFlacVorbis(b) {
   return out;
 }
 
-// Extrai metadados de um arquivo de áudio (com fallback inteligente pelo nome "Artista - Música.mp3").
-export function readAudioMeta(bytes, fileName = '') {
+// Extrai metadados de um arquivo de áudio (com fallback inteligente pelo nome e pelas pastas pai).
+const GENERIC_DIRS = new Set(['music', 'musicas', 'músicas', 'downloads', 'download', 'audio', 'áudio', 'desktop', 'documents', 'documentos', 'home', 'users', 'user', 'storage', 'emulated', '0', 'sdcard', 'media']);
+
+export function inferFromPath(filePath = '') {
+  const parts = String(filePath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (parts.length < 2) return { artist: '', album: '', folder: '' };
+  const folder = parts[parts.length - 2] || '';
+  const parent = parts.length >= 3 ? parts[parts.length - 3] : '';
+  const cleanDir = (d) => (d && !GENERIC_DIRS.has(d.toLowerCase()) ? d.replace(/^\(\d{4}\)\s*/, '').trim() : '');
+  const f1 = cleanDir(folder);
+  const f2 = cleanDir(parent);
+  if (f1.includes(' - ')) {
+    const [a, al] = f1.split(' - ');
+    return { artist: a.trim(), album: al.trim(), folder: f1 };
+  }
+  if (f2 && f1) return { artist: f2, album: f1, folder: f1 };
+  return { artist: f1, album: '', folder: f1 };
+}
+
+export function normText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenOverlap(a, b) {
+  const ta = new Set(normText(a).split(' ').filter((w) => w.length > 1));
+  const tb = new Set(normText(b).split(' ').filter((w) => w.length > 1));
+  if (!ta.size || !tb.size) return 0;
+  let hit = 0;
+  for (const w of ta) if (tb.has(w)) hit++;
+  return hit / Math.max(ta.size, tb.size);
+}
+
+// Pontua correspondência (0..100) entre a música local e um candidato da internet (título + artista + duração).
+export function scoreTrackMatch(local, cand) {
+  const tLocal = normText(local.title);
+  const tCand = normText(cand.title);
+  if (!tLocal || !tCand) return 0;
+  let titleScore = 0;
+  if (tLocal === tCand) titleScore = 55;
+  else if (tCand.includes(tLocal) || tLocal.includes(tCand)) titleScore = 44;
+  else titleScore = Math.round(tokenOverlap(tLocal, tCand) * 45);
+  if (titleScore < 20) return 0;
+
+  let artistScore = 0;
+  const aLocal = normText(local.artist);
+  const aCand = normText(cand.artist);
+  if (aLocal) {
+    if (aLocal === aCand) artistScore = 35;
+    else if (aCand.includes(aLocal) || aLocal.includes(aCand)) artistScore = 28;
+    else {
+      const ov = tokenOverlap(aLocal, aCand);
+      if (ov < 0.34) return 0; // Artista totalmente diferente -> rejeita!
+      artistScore = Math.round(ov * 30);
+    }
+  } else {
+    artistScore = 10;
+  }
+
+  let durScore = 0;
+  if (local.duration > 10 && cand.duration > 10) {
+    const diff = Math.abs(local.duration - cand.duration);
+    if (diff <= 4) durScore = 10;
+    else if (diff <= 10) durScore = 6;
+    else if (diff > 35) durScore = -18;
+  }
+  return Math.max(0, titleScore + artistScore + durScore);
+}
+
+// Extrai cifra/tablatura limpa de HTML retornado por busca aberta na internet.
+export function extractChordsFromHTML(html) {
+  const s = String(html || '');
+  const pres = [...s.matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/gi)].map((m) =>
+    m[1]
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&nbsp;/g, ' ')
+      .trim(),
+  ).filter((b) => b.length > 40);
+  if (pres.length) {
+    pres.sort((a, b) => {
+      const ca = a.split('\n').filter((l) => isChordLine(l)).length;
+      const cb = b.split('\n').filter((l) => isChordLine(l)).length;
+      return (cb * 100 + b.length * 0.01) - (ca * 100 + a.length * 0.01);
+    });
+    return pres[0];
+  }
+  return '';
+}
+
+export function readAudioMeta(bytes, fileName = '', filePath = '') {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
   const parsed = parseID3v2(b) || parseFlacVorbis(b) || {};
-  const stem = String(fileName || '').replace(/\.[^.]+$/, '').replace(/^\d+\s*[-._]\s*/, '').trim();
+  const stem = String(fileName || '').replace(/\.[^.]+$/, '').replace(/^\d+\s*[-._)\s]+/, '').trim();
+  const inferred = inferFromPath(filePath);
   if (!parsed.title) {
     const dash = stem.indexOf(' - ');
     if (dash > 0) {
@@ -128,8 +223,8 @@ export function readAudioMeta(bytes, fileName = '') {
   }
   return {
     title: parsed.title || stem || fileName,
-    artist: parsed.artist || '',
-    album: parsed.album || '',
+    artist: parsed.artist || inferred.artist || '',
+    album: parsed.album || inferred.album || '',
     year: parsed.year || '',
     genre: parsed.genre || '',
     track: parsed.track || '',
