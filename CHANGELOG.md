@@ -1,6 +1,6 @@
 # Histórico de versões
 
-Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
+Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [2.0.0] - 2026-12-13
@@ -14,14 +14,14 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Suporte a todos os formatos de música** (`.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, `.aac`, `.wma`, `.aiff`, `.alac`, `.amr`), com permissão `READ_MEDIA_AUDIO` no Android e streaming suave.
 - **Player de Música Premium**: mini-player persistente no rodapé enquanto você navega por fotos/vídeos + tela expandida com fundo borrado dinâmico da capa, visualizador de espectro em tempo real, **equalizador de 5 bandas** (7 presets) e fila de reprodução.
 - **Modo Karaokê em tempo real**: remove a voz principal instantaneamente via processamento estéreo Mid/Side preservando os graves e instrumentos, com controle de intensidade (0–100%).
-- **Letras sincronizadas (estilo Spotify) + Tradução ao vivo**: busca letras sincronizadas (LRCLIB), destaca cada verso no tempo exato (com modo **Sincronizada** ou **Tela inteira** e clique para pular) e traduz a letra em paralelo exibindo original + tradução enquanto toca.
-- **Cifras e Tablaturas (estilo Cifra Club)**: pesquise cifras na internet, importe `.txt`/`.pro` ou cole a cifra; detecta automaticamente os acordes e exibe o **dicionário interativo de acordes em SVG** (braço de violão/guitarra), com **transposição de tom (± semitons)** e **rolagem automática** com ajuste de velocidade.
+- **Letras sincronizadas + Tradução ao vivo**: busca letras sincronizadas, destaca cada verso no tempo exato (com modo **Sincronizada** ou **Tela inteira** e clique para pular) e traduz a letra em paralelo exibindo original + tradução enquanto toca.
+- **Cifras e Tablaturas interativas**: pesquise cifras na internet, importe `.txt`/`.pro` ou cole a cifra; detecta automaticamente os acordes e exibe o **dicionário interativo de acordes em SVG** (braço de violão/guitarra), com **transposição de tom (± semitons)** e **rolagem automática** com ajuste de velocidade.
 - **Capas online, Metadados e Playlists**: leitura de tags ID3v2/FLAC, edição de metadados (título, artista, álbum, ano, gênero, faixa), download automático de capas em alta resolução e criação de **Playlists (Listas)**.
 
-### Editor de Vídeo com Timeline (estilo iMovie / GCP-Video Editor)
-- **Timeline visual multi-clipe** com **agulha vermelha arrastável**, **cortar na agulha (`S`)**, **excluir trechos visualmente (`Delete`)** com fechamento automático (*Ripple*), **duplicar clipe (`Ctrl+D`)** e **Desfazer/Refazer (`Ctrl+Z` / `Ctrl+Shift+Z`)**.
+### Editor de Vídeo com Linha do Tempo
+- **Linha do tempo visual multi-clipe** com **agulha vermelha arrastável**, **cortar na agulha (`S`)**, **excluir trechos visualmente (`Delete`)** com fechamento automático (*Ripple*), **duplicar clipe (`Ctrl+D`)** e **Desfazer/Refazer (`Ctrl+Z` / `Ctrl+Shift+Z`)**.
 - **Banco de Efeitos Visuais**: **6 transições** entre cortes (`Dissolver`, `Preto`, `Deslizar`, `Zoom`, `Flash`), **12 filtros de cor** (`Cinema`, `Teal & Orange`, `Quente`, `Frio`, `Vívido`, `P&B`, `Sépia`, `Retrô`, `Sonho`, `Dramático`, `Neon`), sliders editáveis de brilho/contraste/saturação/desfoque, rotação/espelhamento e **7 estilos de textos animados** (`Surgimento`, `Subir suave`, `Zoom impacto`, `Máquina de escrever`, `Cartão Cinema`, `Legenda inferior`, `Letreiro Neon`).
-- Exportação da timeline completa em `.mp4`/`.webm` + **Capturar quadro** direto para o editor de fotos.
+- Exportação da linha do tempo completa em `.mp4`/`.webm` + **Capturar quadro** direto para o editor de fotos.
 
 ### Biblioteca Inteligente, Conversor e Organizador de Pastas
 - **Mapeamento automático de mídias (opcional) + sincronização em tempo real**: mapeia automaticamente Imagens, Vídeos, Músicas e Downloads e observa alterações nas pastas para atualizar os arquivos no app automaticamente.
@@ -39,12 +39,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ### Novidades
 - **Vídeos em vários formatos (Desktop e Android)**: abre, lista com miniaturas e duração e reproduz vídeos (`.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.3gp`, `.wmv`, `.flv`, `.mts`, `.ts`) com streaming local suave (suporte a HTTP Range no Desktop e no Android) e permissão `READ_MEDIA_VIDEO` no Android.
-- **Editor Rápido de Vídeo (inspirado no GCP-Video Editor)**: ao clicar em **Editar** num vídeo, abre um editor rápido dedicado com linha do tempo e recorte **In/Out** (`I`/`O`), avanço quadro a quadro (`,`/`.`), velocidade (`0.25×` a `2×`), volume e mudo, 8 filtros de cor, brilho/contraste/saturação, rotação/espelhamento, texto/marca d’água, **Capturar quadro** direto para o editor de fotos e **Exportar vídeo** editado.
-- **Coleções e filtros estilo Fotos do macOS (100% adaptado ao Android)**: barra temporal **Anos | Meses | Dias | Todas** com cartões visuais, barra lateral organizada em **Fototeca**, **Salvo Recentemente**, **Mapa**, **Dias**, **Pessoas**, **Tipos de Mídia** (Fotos, Vídeos, RAW, GIFs e Capturas de tela) e **Armazenamento e Limpeza**.
+- **Editor Rápido de Vídeo**: ao clicar em **Editar** num vídeo, abre um editor rápido dedicado com linha do tempo e recorte **In/Out** (`I`/`O`), avanço quadro a quadro (`,`/`.`), velocidade (`0.25×` a `2×`), volume e mudo, 8 filtros de cor, brilho/contraste/saturação, rotação/espelhamento, texto/marca d’água, **Capturar quadro** direto para o editor de fotos e **Exportar vídeo** editado.
+- **Coleções temporais e filtros inteligentes (Desktop e Android)**: barra temporal **Anos | Meses | Dias | Todas** com cartões visuais, barra lateral organizada em **Fototeca**, **Salvo Recentemente**, **Mapa**, **Dias**, **Pessoas**, **Tipos de Mídia** (Fotos, Vídeos, RAW, GIFs e Capturas de tela) e **Armazenamento e Limpeza**.
 - **Mapa de fotos (GPS EXIF)**: leitura rápida de coordenadas GPS diretamente do EXIF das fotos com agrupamento por local no mapa interativo e filtro por região.
 - **Estatísticas, gráficos de tamanho e Otimização-Limpeza**: gráfico de rosca e barras mostrando o uso de espaço em MB/GB por **tipo de mídia**, **catálogo**, **pasta** e **ano** (na biblioteca inteira ou na coleção atual), lista dos **maiores arquivos** e limpeza direta para a lixeira.
 - **Detector inteligente de fotos duplicadas**: identifica cópias exatas (**SHA-256**) e fotos visualmente parecidas ou em sequência (análise perceptual **dHash**), mantendo automaticamente a de maior resolução e mostrando quanto espaço será liberado antes de mover as cópias para a lixeira.
-- **Pessoas e marcação de rostos com tags (estilo Google Fotos)**: detecta rostos localmente ou permite clicar diretamente na foto para marcar pessoas com nome e tags (ex.: Família, Amigos, Trabalho), exibe avatares circulares na coleção **Pessoas**, permite renomear, mesclar e buscar na galeria pelo nome ou tag.
+- **Pessoas e marcação de rostos com tags**: detecta rostos localmente ou permite clicar diretamente na foto para marcar pessoas com nome e tags (ex.: Família, Amigos, Trabalho), exibe avatares circulares na coleção **Pessoas**, permite renomear, mesclar e buscar na galeria pelo nome ou tag.
 
 ### Melhorias na interface e controles
 - **Deslizantes com edição numérica precisa**: clique no valor numérico à direita de qualquer deslizante (ex.: `+10`) para digitar o valor exato com `Enter` (e `Esc` para cancelar).
