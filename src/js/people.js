@@ -12,16 +12,153 @@ export const listPeople = () => Lib.lib().people;
 export const personById = (id) => listPeople().find((p) => p.id === id) || null;
 export const facesOf = (path) => (path ? Lib.lib().faces[path] || [] : []);
 
+// Chave de comparação: sem acentos, sem diferença de maiúsculas e espaços repetidos.
+// "Família", "familia" e " FAMILIA " são a mesma tag; "Flora  Rodrigues" e "flora rodrigues" a mesma pessoa.
+export const tagKey = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+// Todas as tags já usadas (com a grafia mais usada) e quantas pessoas têm cada uma.
+export function allTags() {
+  const by = new Map();
+  for (const p of listPeople()) for (const tg of p.tags || []) {
+    const k = tagKey(tg);
+    if (!k) continue;
+    const e = by.get(k) || { name: tidy(tg), count: 0, spellings: new Map() };
+    e.count++;
+    e.spellings.set(tidy(tg), (e.spellings.get(tidy(tg)) || 0) + 1);
+    by.set(k, e);
+  }
+  for (const e of by.values()) e.name = [...e.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  return [...by.entries()].map(([key, e]) => ({ key, name: e.name, count: e.count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+// Separa, limpa, remove duplicadas (por chave) e reaproveita a grafia já cadastrada.
 export function normalizeTags(raw) {
-  if (Array.isArray(raw)) return [...new Set(raw.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 12);
-  return [...new Set(String(raw || '').split(/[,;#]/).map((x) => x.trim()).filter(Boolean))].slice(0, 12);
+  const list = Array.isArray(raw) ? raw : String(raw || '').split(/[,;#]/);
+  const known = new Map(allTags().map((x) => [x.key, x.name]));
+  const out = new Map();
+  for (const x of list) {
+    const v = tidy(x);
+    const k = tagKey(v);
+    if (!k || out.has(k)) continue;
+    out.set(k, known.get(k) || v);
+  }
+  return [...out.values()].slice(0, 12);
+}
+
+export const findPersonByName = (name) => { const k = tagKey(name); return k ? listPeople().find((p) => tagKey(p.name) === k) || null : null; };
+
+// Renomeia (ou junta) uma tag em todas as pessoas. Nome vazio remove a tag.
+export function renameTag(oldName, newName) {
+  const ok = tagKey(oldName), nn = tidy(newName), nk = tagKey(nn);
+  let n = 0;
+  for (const p of listPeople()) {
+    if (!(p.tags || []).some((tg) => tagKey(tg) === ok)) continue;
+    const rest = p.tags.filter((tg) => tagKey(tg) !== ok && (!nk || tagKey(tg) !== nk));
+    p.tags = nk ? [...rest, nn] : rest;
+    n++;
+  }
+  if (n) Lib.saveLib();
+  return n;
+}
+
+// Campo com sugestões enquanto digita. multi=true: várias tags (chips); false: um nome.
+// suggestions(): [{ name, count?, hint? }]. Mostra "Criar" quando não existe e avisa grafias parecidas.
+export function suggestInput({ value = [], multi = true, placeholder = '', suggestions, onEnter, createLabel } = {}) {
+  let items = multi ? normalizeTags(value) : [];
+  const root = h('div', { class: `sugg-input ${multi ? 'multi' : 'single'}` });
+  const chips = h('div', { class: 'sugg-chips' });
+  const input = h('input', { class: 'text sugg-field', placeholder, maxlength: 60, autocomplete: 'off', value: multi ? '' : tidy(value) });
+  const pop = h('div', { class: 'sugg-pop', hidden: true, role: 'listbox' });
+  let active = -1, shown = [];
+  const renderChips = () => chips.replaceChildren(...items.map((tg, i) => h('span', { class: 'chip sm sugg-chip' }, tg,
+    h('button', { type: 'button', class: 'sugg-x', title: t('delete'), onclick: () => { items.splice(i, 1); renderChips(); input.focus(); } }, '×'))));
+  const add = (name) => {
+    const v = tidy(name);
+    if (!v) return;
+    if (multi) {
+      if (!items.some((x) => tagKey(x) === tagKey(v))) items = normalizeTags([...items, v]);
+      input.value = '';
+      renderChips();
+    } else input.value = v;
+    close();
+  };
+  const close = () => { pop.hidden = true; active = -1; };
+  const open = () => {
+    const q = tagKey(input.value);
+    const taken = new Set(items.map(tagKey));
+    const all = (suggestions?.() || []).filter((x) => !taken.has(tagKey(x.name)));
+    shown = (q ? all.filter((x) => tagKey(x.name).includes(q)).sort((a, b) => (tagKey(a.name).startsWith(q) ? 0 : 1) - (tagKey(b.name).startsWith(q) ? 0 : 1)) : all).slice(0, 8);
+    const exact = q && all.some((x) => tagKey(x.name) === q);
+    const rows = shown.map((x, i) => h('button', { type: 'button', class: `sugg-opt ${i === active ? 'on' : ''}`, onmousedown: (e) => { e.preventDefault(); add(x.name); } },
+      x.icon ? iconEl(x.icon, 14) : null, h('span', { class: 'ellipsis grow' }, x.name), x.count ? h('small', { class: 'muted' }, String(x.count)) : null));
+    if (q && !exact && createLabel) rows.push(h('button', { type: 'button', class: 'sugg-opt create', onmousedown: (e) => { e.preventDefault(); add(input.value); } }, iconEl('plus', 14), h('span', { class: 'ellipsis' }, createLabel(tidy(input.value)))));
+    pop.replaceChildren(...rows);
+    pop.hidden = !rows.length;
+  };
+  input.addEventListener('input', () => { active = -1; open(); });
+  input.addEventListener('focus', open);
+  input.addEventListener('blur', () => setTimeout(() => { close(); if (multi && input.value.trim()) add(input.value); }, 120));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (pop.hidden) open();
+      active = Math.max(-1, Math.min(shown.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1)));
+      [...pop.children].forEach((c, i) => c.classList.toggle('on', i === active));
+    } else if (e.key === 'Enter' || (multi && e.key === ',')) {
+      e.preventDefault();
+      if (active >= 0 && shown[active]) add(shown[active].name);
+      else if (input.value.trim()) add(input.value);
+      else if (e.key === 'Enter') onEnter?.();
+      if (!multi && e.key === 'Enter' && active < 0) onEnter?.();
+    } else if (e.key === 'Escape' && !pop.hidden) { e.stopPropagation(); close(); }
+    else if (e.key === 'Backspace' && multi && !input.value && items.length) { items.pop(); renderChips(); }
+  });
+  renderChips();
+  root.append(multi ? chips : null, input, pop);
+  root.input = input;
+  root.value = () => (multi ? normalizeTags([...items, input.value]) : tidy(input.value));
+  root.set = (v) => { if (multi) { items = normalizeTags(v); renderChips(); } else input.value = tidy(v); };
+  return root;
+}
+
+// Gerenciar tags: renomear (junta grafias diferentes), mesclar e remover em todas as pessoas.
+export function openTagManager({ onChange } = {}) {
+  const body = h('div', { class: 'col gap tag-mgr' });
+  const render = () => {
+    const tags = allTags();
+    body.replaceChildren(
+      h('p', { class: 'muted small' }, t('tagm_hint')),
+      tags.length ? h('div', { class: 'tag-mgr-list' }, tags.map((tg) => {
+        const inp = h('input', { class: 'text sm', value: tg.name, maxlength: 60 });
+        const save = () => {
+          const v = tidy(inp.value);
+          if (!v || v === tg.name) return;
+          const n = renameTag(tg.name, v);
+          toast(t('tagm_renamed', tg.name, v, n), 'ok');
+          onChange?.(); render();
+        };
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+        return h('div', { class: 'tag-mgr-row' },
+          iconEl('tag', 14), inp,
+          h('small', { class: 'muted nowrap' }, tn('ppl_n_people', tg.count)),
+          iconBtn('check', t('tagm_rename'), save, 'xs'),
+          iconBtn('trash', t('delete'), async () => {
+            if (!(await confirmDialog(t('delete'), t('tagm_delete_q', tg.name, tg.count), t('delete'), true))) return;
+            renameTag(tg.name, '');
+            onChange?.(); render();
+          }, 'xs danger'));
+      })) : h('div', { class: 'lib-empty' }, iconEl('tag', 26), h('p', {}, t('tagm_empty'))));
+  };
+  render();
+  const m = modal({ title: t('tagm_title'), body, footer: [btn(t('close'), 'check', () => m.close(), 'primary')] });
+  return m;
 }
 
 export function findOrCreatePerson(name, tags = []) {
   const clean = String(name || '').trim().slice(0, 60);
   if (!clean) return null;
-  const low = clean.toLocaleLowerCase();
-  const existing = listPeople().find((p) => p.name.toLocaleLowerCase() === low);
+  const existing = findPersonByName(clean);
   const normTags = normalizeTags(tags);
   if (existing) {
     if (normTags.length) {
@@ -183,46 +320,52 @@ export async function detectFacesOnCanvas(canvas) {
 }
 
 // ---------- Diálogo para nomear / editar rosto ----------
-export function promptPersonTag({ title, initialName = '', initialTags = [] } = {}) {
+export function promptPersonTag({ title, initialName = '', initialTags = [], preview = null } = {}) {
   return new Promise((resolve) => {
     const people = listPeople();
-    const nameInput = h('input', {
-      class: 'text', value: initialName, maxlength: 60,
-      placeholder: t('ppl_name_ph'), list: 'gcp-people-datalist',
-    });
-    const tagsInput = h('input', {
-      class: 'text', value: (initialTags || []).join(', '), maxlength: 140,
-      placeholder: t('ppl_tags_ph'),
-    });
-    const dl = h('datalist', { id: 'gcp-people-datalist' }, people.map((p) => h('option', { value: p.name })));
-    const quick = people.length ? h('div', { class: 'chips wrap' }, people.slice(0, 12).map((p) =>
-      h('button', {
-        class: 'chip sm', type: 'button',
-        onclick: () => { nameInput.value = p.name; if (p.tags?.length && !tagsInput.value.trim()) tagsInput.value = p.tags.join(', '); finish(true); },
-      }, iconEl('user', 13), p.name))) : null;
-
     let done = false;
     const finish = (ok) => {
       if (done) return;
-      const nm = nameInput.value.trim();
-      if (ok && !nm) { nameInput.focus(); return; }
+      const nm = nameBox.value();
+      if (ok && !nm) { nameBox.input.focus(); return; }
       done = true;
       m.close();
-      resolve(ok ? { name: nm, tags: normalizeTags(tagsInput.value) } : null);
+      resolve(ok ? { name: nm, tags: tagsBox.value() } : null);
     };
+    const nameBox = suggestInput({
+      multi: false, value: initialName, placeholder: t('ppl_name_ph'),
+      suggestions: () => people.map((p) => ({ name: p.name, icon: 'user', count: pathsOfPerson(p.id).length })),
+      createLabel: (v) => t('ppl_create_person', v),
+      onEnter: () => finish(true),
+    });
+    const tagsBox = suggestInput({
+      multi: true, value: initialTags, placeholder: t('ppl_tags_ph'),
+      suggestions: () => allTags().map((x) => ({ name: x.name, count: x.count, icon: 'tag' })),
+      createLabel: (v) => t('ppl_create_tag', v),
+      onEnter: () => finish(true),
+    });
+    // Ao escolher uma pessoa existente, traz as tags dela (sem duplicar).
+    const same = h('small', { class: 'sugg-note', hidden: true });
+    const checkSame = () => {
+      const p = findPersonByName(nameBox.value());
+      same.hidden = !p || tagKey(p.name) === tagKey(initialName);
+      if (p) {
+        same.textContent = t('ppl_existing_person', p.name);
+        if (p.tags?.length && !tagsBox.value().length) tagsBox.set(p.tags);
+      }
+    };
+    nameBox.input.addEventListener('change', checkSame);
+    nameBox.input.addEventListener('blur', () => setTimeout(checkSame, 150));
     const m = modal({
-      title: title || t('ppl_tag_face'),
+      title: title || t('ppl_tag_face'), cls: 'small ppl-prompt',
       body: h('div', { class: 'col gap' },
-        dl,
-        field(t('ppl_name'), nameInput),
-        field(t('ppl_tags'), tagsInput, t('ppl_tags_hint')),
-        quick ? h('div', { class: 'col gap-sm' }, h('small', { class: 'muted' }, t('ppl_existing')), quick) : null),
+        preview ? h('div', { class: 'ppl-prompt-face' }, preview) : null,
+        field(t('ppl_name'), nameBox), same,
+        field(t('ppl_tags'), tagsBox, t('ppl_tags_hint'))),
       footer: [btn(t('cancel'), '', () => finish(false), 'ghost'), btn(t('save'), 'check', () => finish(true), 'primary')],
       onClose: () => finish(false),
     });
-    nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } });
-    tagsInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } });
-    setTimeout(() => { nameInput.focus(); nameInput.select(); }, 30);
+    setTimeout(() => { nameBox.input.focus(); nameBox.input.select(); }, 40);
   });
 }
 
@@ -253,6 +396,37 @@ export function renderFacesOverlay(doc, { active, onChange }) {
 
   layer.hidden = false;
   layer.replaceChildren();
+  const lw = wr.width, lh = wr.height;
+  let src = null;
+  const faceThumb = (box, size = 56) => {
+    try {
+      src ||= doc.render();
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const g = c.getContext('2d');
+      const pad = 0.25;
+      const sx = Math.max(0, (box.x - box.w * pad) * src.width), sy = Math.max(0, (box.y - box.h * pad) * src.height);
+      const sw = Math.min(src.width - sx, box.w * (1 + pad * 2) * src.width), sh = Math.min(src.height - sy, box.h * (1 + pad * 2) * src.height);
+      const side = Math.min(sw, sh);
+      g.drawImage(src, sx + (sw - side) / 2, sy + (sh - side) / 2, side, side, 0, 0, size, size);
+      c.className = 'face-thumb';
+      return c;
+    } catch { return iconEl('user', 20); }
+  };
+  const namePending = async (i) => {
+    const bx = pendingBoxes[i];
+    if (!bx) return;
+    const r = await promptPersonTag({ preview: faceThumb(bx, 96) });
+    if (!r) return;
+    const np = findOrCreatePerson(r.name, r.tags);
+    if (np) {
+      addFace(path, { personId: np.id, ...bx });
+      pendingBoxes.splice(i, 1);
+      toast(t('ppl_tagged', np.name), 'ok');
+      onChange?.();
+      renderFacesOverlay(doc, { active: true, onChange });
+    }
+  };
 
   // Barra flutuante de ações de rostos
   const bar = h('div', { class: 'faces-bar' },
@@ -267,15 +441,28 @@ export function renderFacesOverlay(doc, { active, onChange }) {
       renderFacesOverlay(doc, { active: true, onChange });
     }, 'ghost xs'),
     btn(t('close'), 'x', () => onChange?.('close'), 'ghost xs'));
-  layer.append(bar);
+  // Rostos encontrados e ainda sem nome: lista logo abaixo da barra (nunca atrás de outros painéis).
+  const strip = pendingBoxes.length ? h('div', { class: 'faces-strip' },
+    h('span', { class: 'small faces-strip-t' }, t('ppl_who_is')),
+    pendingBoxes.map((bx, i) => h('button', { class: 'faces-strip-item', type: 'button', title: t('ppl_tag_face'), onclick: (e) => { e.stopPropagation(); namePending(i); } },
+      faceThumb(bx, 44), h('b', {}, String(i + 1))))) : null;
+  layer.append(h('div', { class: 'faces-top', onclick: (e) => e.stopPropagation() }, bar, strip));
 
   const placeBox = (box, cls, labelEl, onClick) => {
-    const p1 = toScreen(box.x * doc.width, box.y * doc.height);
-    const p2 = toScreen((box.x + box.w) * doc.width, (box.y + box.h) * doc.height);
+    const [ax, ay] = toScreen(box.x * doc.width, box.y * doc.height);
+    const [bx2, by2] = toScreen((box.x + box.w) * doc.width, (box.y + box.h) * doc.height);
+    const p1 = { x: ax, y: ay }, p2 = { x: bx2, y: by2 };
     const left = offX + Math.min(p1.x, p2.x);
     const top = offY + Math.min(p1.y, p2.y);
     const width = Math.max(24, Math.abs(p2.x - p1.x));
     const height = Math.max(24, Math.abs(p2.y - p1.y));
+    // Etiqueta sempre dentro da área visível: embaixo do rosto, ou em cima quando não cabe.
+    if (labelEl) {
+      if (top + height + 30 > lh) labelEl.classList.add('above');
+      const cx = left + width / 2;
+      if (cx < 90) labelEl.classList.add('left');
+      else if (cx > lw - 90) labelEl.classList.add('right');
+    }
     return h('div', {
       class: `face-box ${cls}`,
       style: { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` },
@@ -294,7 +481,7 @@ export function renderFacesOverlay(doc, { active, onChange }) {
         onclick: (e) => { e.stopPropagation(); removeFace(path, fc.id); onChange?.(); renderFacesOverlay(doc, { active: true, onChange }); },
       }, '×'));
     layer.append(placeBox(fc, 'saved', tag, async () => {
-      const r = await promptPersonTag({ title: t('ppl_edit_tag'), initialName: p?.name || '', initialTags: p?.tags || [] });
+      const r = await promptPersonTag({ title: t('ppl_edit_tag'), initialName: p?.name || '', initialTags: p?.tags || [], preview: faceThumb(fc, 96) });
       if (!r) return;
       const np = findOrCreatePerson(r.name, r.tags);
       if (np) {
@@ -309,25 +496,15 @@ export function renderFacesOverlay(doc, { active, onChange }) {
   // Rostos detectados ainda sem nome
   for (let i = 0; i < pendingBoxes.length; i++) {
     const bx = pendingBoxes[i];
-    const tag = h('div', { class: 'face-tag pending' }, t('ppl_who_is'));
-    layer.append(placeBox(bx, 'pending', tag, async () => {
-      const r = await promptPersonTag();
-      if (!r) return;
-      const np = findOrCreatePerson(r.name, r.tags);
-      if (np) {
-        addFace(path, { personId: np.id, ...bx });
-        pendingBoxes.splice(i, 1);
-        toast(t('ppl_tagged', np.name), 'ok');
-        onChange?.();
-        renderFacesOverlay(doc, { active: true, onChange });
-      }
-    }));
+    const tag = h('div', { class: 'face-tag pending' }, h('b', {}, String(i + 1)), t('ppl_who_is'));
+    layer.append(placeBox(bx, 'pending', tag, () => namePending(i)));
   }
 
   // Clique direto na foto cria marcação manual de rosto
   layer.onclick = async (e) => {
     if (e.target !== layer) return;
-    const pt = toImage(e.clientX - sr.left, e.clientY - sr.top);
+    const [ptx, pty] = toImage(e.clientX - sr.left, e.clientY - sr.top);
+    const pt = { x: ptx, y: pty };
     if (pt.x < 0 || pt.y < 0 || pt.x > doc.width || pt.y > doc.height) return;
     const boxSize = Math.min(doc.width, doc.height) * 0.18;
     const bx = {
@@ -336,7 +513,7 @@ export function renderFacesOverlay(doc, { active, onChange }) {
       w: Math.min(1, boxSize / doc.width),
       h: Math.min(1, boxSize / doc.height),
     };
-    const r = await promptPersonTag();
+    const r = await promptPersonTag({ preview: faceThumb(bx, 96) });
     if (!r) return;
     const np = findOrCreatePerson(r.name, r.tags);
     if (np) {
@@ -365,6 +542,7 @@ export function renderPeopleView(allItems, { thumbImg, onPickPerson, onRefresh }
   const bar = h('div', { class: 'row gap wrap ppl-bar' },
     search,
     h('span', { class: 'grow' }),
+    btn(t('tagm_title'), 'tag', () => openTagManager({ onChange: onRefresh }), 'ghost sm'),
     btn(t('ppl_new_person'), 'plus', async () => {
       const r = await promptPersonTag({ title: t('ppl_new_person') });
       if (!r) return;
@@ -393,9 +571,9 @@ export function renderPeopleView(allItems, { thumbImg, onPickPerson, onRefresh }
 
     return h('div', { class: 'ppl-card', onclick: () => onPickPerson(p) },
       avatar,
-      h('b', { class: 'ellipsis' }, p.name),
+      h('b', { class: 'ppl-name', title: p.name }, p.name),
       h('small', { class: 'muted' }, tn('n_images', paths.length)),
-      p.tags?.length ? h('div', { class: 'ppl-tags' }, p.tags.slice(0, 3).map((tg) => h('span', { class: 'chip xs' }, tg))) : null,
+      p.tags?.length ? h('div', { class: 'ppl-tags' }, p.tags.slice(0, 3).map((tg) => h('span', { class: 'chip xs', title: tg }, tg))) : null,
       h('div', { class: 'ppl-acts', onclick: (e) => e.stopPropagation() },
         iconBtn('pen', t('ppl_edit_tag'), async () => {
           const r = await promptPersonTag({ title: t('ppl_edit_tag'), initialName: p.name, initialTags: p.tags });

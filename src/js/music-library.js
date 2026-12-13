@@ -6,7 +6,7 @@ import { fmtDuration, isAudio } from './media.js';
 import * as Lib from './library.js';
 import { normText } from './audio-meta.js';
 import { t, tn } from './i18n.js';
-import { h, iconEl, iconBtn, btn, toast, segmented, contextMenu, modal, field } from './ui.js';
+import { h, iconEl, iconBtn, btn, toast, segmented, contextMenu, modal, field, onBack } from './ui.js';
 
 const P = () => window.prisma;
 const extOf = (n) => String(n || '').split('.').pop().toLowerCase();
@@ -612,5 +612,12 @@ export function renderMusicLibrary(allItems, opts = {}) {
     s.sub !== 'diagnose' && s.sub !== 'playlists' ? toolbar() : h('div', { class: 'row gap-sm wrap' }, h('span', { class: 'grow' }), actions),
     selBar(),
     body);
+  // Voltar (gesto/botão do celular): sai do álbum/artista/playlist ou sobe uma pasta.
+  if (s.group) onBack(root, () => { s.group = null; refresh(); });
+  else if (s.folder) onBack(root, () => {
+    const up = s.folder.replace(/[\\/][^\\/]*$/, '');
+    s.folder = (opts.roots || []).some((r) => s.folder === r) || !up || up === s.folder ? null : up;
+    refresh();
+  });
   return root;
 }

@@ -4,7 +4,7 @@ import { isRaw, readExif } from './exif.js';
 import { rawThumbCanvas } from './raw.js';
 import { VIG_PRESETS, VIG_DEFAULTS } from './vignette.js';
 import { t, tn, setLang, lang, resolveLang, LANGS } from './i18n.js';
-import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, field, isBusy, cancelBusy, isCancel, showError, shownPath } from './ui.js';
+import { h, $, $$, iconEl, iconBtn, btn, toast, modal, modalOpen, confirmDialog, choiceDialog, contextMenu, busy, fmtBytes, segmented, field, isBusy, cancelBusy, isCancel, showError, shownPath, runBack } from './ui.js';
 import { resolveTheme, tokens, applyTokens, THEMES } from './themes.js';
 import { Doc, decodeBytes, makeCanvas, ctx2d, scaledCanvas, rotate90, flip, cropRotate, inscribedRect, resizeDoc } from './doc.js';
 import { initStage, fit, zoomBy, zoom100, zoomTo, view, requestRender, updateCursor, insertPoint, closeTextEditor, selectionScreenBox, toImage, pixelBrushActive } from './stage.js';
@@ -94,6 +94,14 @@ async function init() {
     const esc = () => new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
     if (modalOpen() || !$('#ctxmenu').hidden) { document.dispatchEvent(esc()); return true; }
     document.activeElement?.blur?.();
+    if (app.faceTagMode && app.mode === 'viewer') { toggleFaceTagMode(); return true; }
+    if (runBack()) return true;
+    // Na galeria: volta para a seção anterior (Músicas → Todas as mídias…) antes de sair do app.
+    if (app.mode === 'gallery' && !app.gsel.size && $('#assistant').hidden && sourceHistory.length) {
+      const prev = sourceHistory.pop();
+      selectSource(prev, { fromBack: true });
+      return true;
+    }
     if (app.mode === 'gallery' && !app.gsel.size && $('#assistant').hidden) return false;
     onKey(esc());
     return true;
@@ -655,7 +663,9 @@ async function loadVirtual() {
   app.virtualItems = items;
   app.virtualMissing = missing;
 }
-async function selectSource(id) {
+const sourceHistory = [];
+async function selectSource(id, { fromBack = false } = {}) {
+  if (!fromBack && app.source && app.source !== id) { sourceHistory.push(app.source); if (sourceHistory.length > 30) sourceHistory.shift(); }
   app.source = id;
   app.timeKey = null;
   if (id === 'time:days') app.timeLevel = 'days';

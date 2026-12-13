@@ -2,6 +2,16 @@
 // Player para audiófilos (fila, reprodução contínua sem intervalos, Hi-Fi), Editor de Tags,
 // Diagnóstico de metadados, importação de USB/HD externo e cifras importadas de verdade.
 const ROWS = {
+  ppl_create_person: ['Nova pessoa: “{0}”', 'New person: “{0}”', 'Nueva persona: “{0}”'],
+  ppl_create_tag: ['Criar tag “{0}”', 'Create tag “{0}”', 'Crear etiqueta “{0}”'],
+  ppl_existing_person: ['Já cadastrada: {0}. A marcação vai para essa pessoa.', 'Already exists: {0}. The tag goes to this person.', 'Ya existe: {0}. La marca irá a esta persona.'],
+  ppl_n_people: ['{n} pessoa(s)', '{n} person(s)', '{n} persona(s)'],
+  tagm_title: ['Gerenciar tags', 'Manage tags', 'Gestionar etiquetas'],
+  tagm_hint: ['Renomeie para corrigir a grafia em todas as pessoas. Dar a uma tag o nome de outra junta as duas.', 'Rename to fix the spelling for everyone. Giving a tag another tag\'s name merges them.', 'Renombra para corregir la escritura en todas las personas. Dar a una etiqueta el nombre de otra las une.'],
+  tagm_renamed: ['“{0}” → “{1}” em {2} pessoa(s)', '“{0}” → “{1}” for {2} person(s)', '“{0}” → “{1}” en {2} persona(s)'],
+  tagm_rename: ['Renomear', 'Rename', 'Renombrar'],
+  tagm_delete_q: ['Remover a tag “{0}” de {1} pessoa(s)?', 'Remove the tag “{0}” from {1} person(s)?', '¿Quitar la etiqueta “{0}” de {1} persona(s)?'],
+  tagm_empty: ['Nenhuma tag cadastrada ainda.', 'No tags yet.', 'Aún no hay etiquetas.'],
   // ---------- Estúdio de Áudio ----------
   as_tile: ['Áudio', 'Audio', 'Audio'],
   copy: ['Copiar', 'Copy', 'Copiar'],

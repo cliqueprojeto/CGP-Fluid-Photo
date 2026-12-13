@@ -11,7 +11,7 @@ import * as Eng from './music-engine.js';
 import { fmtDuration, isAudio } from './media.js';
 import * as Lib from './library.js';
 import { t, tn, lang } from './i18n.js';
-import { h, $, iconEl, iconBtn, btn, modal, field, toast, busy, slider, segmented, contextMenu } from './ui.js';
+import { h, $, iconEl, iconBtn, btn, modal, field, toast, busy, slider, segmented, contextMenu, onBack } from './ui.js';
 
 export { EQ_PRESETS } from './music-engine.js';
 export { renderMusicLibrary } from './music-library.js';
@@ -975,8 +975,10 @@ function syncChordScroll(cur, dur) {
 
 export function openExpandedPlayer() {
   if (!currentTrack()) return;
+  const was = player.expanded;
   player.expanded = true;
   renderOverlay();
+  if (!was) { const ov = $('#music-overlay'); onBack(null, () => { if (!player.expanded || ov?.hidden) return false; closeExpandedPlayer(); return true; }); }
 }
 export function closeExpandedPlayer() {
   player.expanded = false;

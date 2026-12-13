@@ -410,6 +410,20 @@ export function field(label, input, hint) {
   return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input, hint ? h('small', { class: 'hint' }, hint) : null);
 }
 
+// ---------- Voltar (botão físico, gesto do celular, Esc) ----------
+// Telas internas registram como "voltar um passo". Vale enquanto o elemento estiver na tela.
+const backStack = [];
+export function onBack(el, fn) { backStack.push({ el, fn }); }
+export function runBack() {
+  for (let i = backStack.length - 1; i >= 0; i--) {
+    const b = backStack[i];
+    if (b.el && !b.el.isConnected) { backStack.splice(i, 1); continue; }
+    backStack.splice(i, 1);
+    if (b.fn() !== false) return true;
+  }
+  return false;
+}
+
 // ---------- Toque longo = botão direito ----------
 // Em telas de toque (celular, tablet, monitor multitoque), segurar o dedo ~0,5 s sobre um item
 // abre o mesmo menu de ações rápidas do botão direito do mouse, em todo o aplicativo.
