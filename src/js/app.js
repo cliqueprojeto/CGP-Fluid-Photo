@@ -117,7 +117,7 @@ async function init() {
     }).catch(() => {});
   }
   // Gancho só para o modo de captura (verificação visual automatizada).
-  if (info.screenshot) window.__prisma = { app, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
+  if (info.screenshot) window.__prisma = { app, addFolder, selectSource, renderGallery, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
   if (app.settings.updates && !info.screenshot) checkUpdates();
 }
 
@@ -321,6 +321,7 @@ function renderSidebar() {
       h('div', { class: 'side-tools-dock' },
         toolTile('download', t('yt_short'), t('yt_nav'), () => selectSource('view:yt'), app.source === 'view:yt'),
         toolTile('zap', t('conv_short'), t('conv_title'), () => Conv.openConverterDialog(selItems())),
+        toolTile('mic', t('as_tile'), t('audio_studio'), () => openStudio()),
         toolTile('layout', t('collage_short'), t('new_collage'), () => newCollage(selItems())),
         toolTile('qr', 'QR', t('qr_title'), () => openQR()))),
     h('div', { class: 'side-scroll' },
@@ -629,6 +630,7 @@ function currentList() {
   list = list.filter((x) => (!hidden.has(x.path) && (seen.has(x.path) ? false : seen.add(x.path))));
   if (app.timeKey) list = Col.filterByTimeKey(list, app.timeKey);
   if (Lib.filterActive(app.libFilter)) list = list.filter((x) => Lib.passes(x, app.libFilter));
+  if (app.libFilter.kind && !app.source.startsWith('media:')) list = list.filter((x) => kindMatches(x, app.libFilter.kind));
   if (app.source === 'recent') return [...list].sort((a, b) => b.mtime - a.mtime).slice(0, 60);
   const s = app.settings.sort;
   const rate = (x) => Lib.meta(x.path).rating || 0;
@@ -978,6 +980,18 @@ async function refreshSources(quiet) {
   if (app.mode === 'gallery') renderGallery();
 }
 
+// Pastas adicionadas por outros módulos (importação de USB, estúdio de áudio, downloads).
+window.addEventListener('gcp-add-folder', async (e) => {
+  const p = e.detail?.path;
+  if (!p) return;
+  // Já coberta por uma pasta da biblioteca (mesma pasta ou subpasta): só atualiza.
+  const covered = app.sources.some((s) => s.path === p || p.startsWith(`${s.path}/`) || p.startsWith(`${s.path}\\`));
+  if (!covered) await addFolder(p, true, { select: false });
+  else await refreshSources(true);
+  renderSidebar();
+  renderGallery();
+});
+
 async function addFolder(path, recursive = true, opts = {}) {
   const rec = typeof recursive === 'boolean' ? recursive : true;
   let s = app.sources.find((x) => x.path === path);
@@ -1135,7 +1149,7 @@ function renderGallery() {
   const title = sourceTitle();
   const view = app.settings.galleryView || 'grid';
   const cat = app.source.startsWith('cat:') ? Lib.catalogById(app.source.slice(4)) : null;
-  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:music' || app.source === 'view:yt' || app.source === 'view:storage';
+  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:music' || app.source === 'media:audio' || app.source === 'view:yt' || app.source === 'view:storage';
 
   // Barra temporal estilo Fotos do macOS: Anos | Meses | Dias | Todas
   const timeSeg = !isSpecial ? segmented([
@@ -1198,6 +1212,9 @@ function renderGallery() {
   if (app.source === 'view:music' || app.source === 'media:audio') {
     const allItems = allLibraryItems();
     g.replaceChildren(head, Music.renderMusicLibrary(allItems, {
+      mode: app.source === 'media:audio' ? 'gallery' : 'center',
+      roots: app.sources.map((s) => s.path).filter((p) => typeof p === 'string' && !p.startsWith('catalog:')),
+      onImported: async () => { await refreshSources(true); renderSidebar(); renderGallery(); },
       onRefresh: () => { renderSidebar(); renderGallery(); },
       onOpenOrganizer: (items) => Conv.openFolderOrganizer(items, { onDone: () => refreshSources(true) }),
       onOpenConverter: (items) => Conv.openConverterDialog(items),
@@ -1333,6 +1350,20 @@ function tileDragStart(e, path) {
 
 // Barra de filtro: estrelas mínimas, bandeira, cor e busca por nome ou legenda.
 app.libFilter = { ...Lib.EMPTY_FILTER };
+// Filtro rápido por tipo de mídia (Biblioteca com tudo misturado).
+function kindMatches(x, kind) {
+  const k = Media.mediaKind(x);
+  if (kind === 'photo') return k === 'photo' || k === 'raw' || k === 'gif';
+  return k === kind;
+}
+function kindFilter(f, set) {
+  if (app.source.startsWith('media:') || app.source === 'view:music') return null;
+  const all = (isVirtual(app.source) ? app.virtualItems || [] : app.sources.flatMap((s) => s.items));
+  const opts = [['photo', 'image'], ['video', 'video'], ['audio', 'music'], ['screenshot', 'scan']]
+    .filter(([k]) => k === f.kind || all.some((x) => kindMatches(x, k)));
+  if (opts.length < 2 && !f.kind) return null;
+  return segmented([{ value: '', label: t('lib_all') }, ...opts.map(([k, ic]) => ({ value: k, icon: ic, title: t(`media_type_${k}`) }))], f.kind || '', (v) => set({ kind: v }), 'sm lib-kinds');
+}
 function filterBar() {
   const f = app.libFilter;
   const set = (patch) => { app.libFilter = { ...f, ...patch }; renderGallery(); };
@@ -1344,6 +1375,7 @@ function filterBar() {
     h('div', { class: 'lib-stars', title: t('lib_filter_stars') }, [1, 2, 3, 4, 5].map((n) => h('button', { class: `star ${f.rating >= n ? 'on' : ''}`, onclick: () => set({ rating: f.rating === n ? 0 : n }), title: `${n}+` }, '★'))),
     segmented([{ value: '', label: t('lib_all') }, { value: 'pick', icon: 'flag', title: t('lib_flag_pick') }, { value: 'unflagged', label: '—', title: t('lib_unflagged') }, { value: 'reject', icon: 'xCircle', title: t('lib_flag_reject') }], f.flag, (v) => set({ flag: v }), 'sm'),
     h('div', { class: 'lib-labels' }, Lib.LABELS.map((l) => h('button', { class: `lab ${f.label === l.id ? 'on' : ''}`, style: { background: l.hex }, title: t(`lib_label_${l.id}`), onclick: () => set({ label: f.label === l.id ? '' : l.id }) }))),
+    kindFilter(f, set),
     Lib.filterActive(f) ? btn(t('lib_filter_clear'), 'x', () => { app.libFilter = { ...Lib.EMPTY_FILTER }; renderGallery(); }, 'ghost xs') : null);
 }
 
@@ -1503,6 +1535,14 @@ function printGallery(preset = {}) {
   openPrint({ selected: sel, all: app.images, source: sel.length ? 'selected' : 'all', preset });
 }
 
+// Estúdio de Áudio (gravar, editar, converter, transcrever). Salvar recarrega a pasta.
+function openStudio(opts = {}) {
+  import('./audio-studio.js').then((A) => A.openAudioStudio({
+    ...opts,
+    onSaved: (dest) => window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, ''), refresh: true } })),
+  }));
+}
+
 function tileMenu(e, i) {
   const it = app.images[i];
   contextMenu(e.clientX, e.clientY, [
@@ -1516,6 +1556,11 @@ function tileMenu(e, i) {
     { label: t('print_short'), icon: 'printer', action: () => openPrint({ current: { name: it.name, path: it.path }, selected: selItems(), all: app.images, source: 'current' }) },
     { label: t('copy_image'), icon: 'copy', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); await P.clip.writeImage(await canvasBytes(c)); toast(t('copied'), 'ok'); } },
     { label: t('conv_title'), icon: 'zap', action: () => Conv.openConverterDialog(app.gsel.size > 1 && app.gsel.has(it.path) ? selItems() : [it]) },
+    ...(Media.isAudio(it.name) ? [
+      { label: t('audio_studio_edit'), icon: 'waveform', action: () => openStudio({ file: it.path }) },
+      { label: t('as_tab_transcribe'), icon: 'type', action: () => openStudio({ file: it.path, tab: 'transcribe' }) },
+      { label: t('as_tab_convert'), icon: 'zap', action: () => openStudio({ files: app.gsel.size > 1 && app.gsel.has(it.path) ? selItems().filter((x) => Media.isAudio(x.name)) : [it], tab: 'convert' }) },
+    ] : []),
     { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(it.path) },
     '-',
     { head: t('wa_share') },

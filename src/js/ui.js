@@ -409,3 +409,36 @@ export function colorRow(colors, value, onPick, allowCustom = true) {
 export function field(label, input, hint) {
   return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input, hint ? h('small', { class: 'hint' }, hint) : null);
 }
+
+// ---------- Toque longo = botão direito ----------
+// Em telas de toque (celular, tablet, monitor multitoque), segurar o dedo ~0,5 s sobre um item
+// abre o mesmo menu de ações rápidas do botão direito do mouse, em todo o aplicativo.
+(function installLongPress() {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || window.__gcpLongPress) return;
+  window.__gcpLongPress = true;
+  let timer = 0, sx = 0, sy = 0, target = null, fired = 0;
+  const cancel = () => { clearTimeout(timer); timer = 0; target = null; };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable], .no-longpress')) return;
+    cancel();
+    sx = e.clientX; sy = e.clientY; target = e.target;
+    timer = setTimeout(() => {
+      if (!target?.isConnected) return;
+      fired = Date.now();
+      navigator.vibrate?.(12);
+      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: sx, clientY: sy, button: 2 }));
+      timer = 0;
+    }, 520);
+  }, { passive: true });
+  document.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) cancel(); }, { passive: true });
+  document.addEventListener('pointerup', cancel, { passive: true });
+  document.addEventListener('pointercancel', cancel, { passive: true });
+  // Evita que o toque longo também "clique" no item ou abra o menu nativo em seguida.
+  document.addEventListener('click', (e) => { if (Date.now() - fired < 650) { e.preventDefault(); e.stopPropagation(); } }, true);
+  document.addEventListener('contextmenu', (e) => {
+    if (!e.isTrusted) return;
+    if (timer) { cancel(); fired = Date.now() - 400; return; } // o sistema já abriu o menu: não repete
+    if (Date.now() - fired < 900) e.preventDefault();
+  }, true);
+}());

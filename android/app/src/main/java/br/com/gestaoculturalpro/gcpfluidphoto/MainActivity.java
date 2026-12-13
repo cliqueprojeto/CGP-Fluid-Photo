@@ -94,6 +94,22 @@ public final class MainActivity extends Activity {
                         m.message() + " (" + m.sourceId() + ":" + m.lineNumber() + ")");
                 return true;
             }
+
+            // Gravador de voz/notas: o microfone só é liberado depois da permissão do sistema.
+            @Override
+            public void onPermissionRequest(android.webkit.PermissionRequest request) {
+                runOnUiThread(() -> {
+                    boolean wantsMic = false;
+                    for (String r : request.getResources()) if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsMic = true;
+                    if (!wantsMic) { request.deny(); return; }
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[] { android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+                    } else {
+                        pendingMic = request;
+                        requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, REQ_MIC);
+                    }
+                });
+            }
         });
         bridge = new Bridge(this);
         web.addJavascriptInterface(bridge, "GCPAndroid");
@@ -207,6 +223,9 @@ public final class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private static final int REQ_MIC = 7341;
+    private android.webkit.PermissionRequest pendingMic;
+
     void askMediaPermission() {
         if (Build.VERSION.SDK_INT >= 33) {
             boolean img = checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
@@ -225,6 +244,12 @@ public final class MainActivity extends Activity {
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == REQ_MEDIA && bridge != null) bridge.emit("media-permission", hasMediaPermission());
+        if (code == REQ_MIC && pendingMic != null) {
+            android.webkit.PermissionRequest r = pendingMic;
+            pendingMic = null;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) r.grant(new String[] { android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+            else r.deny();
+        }
     }
 
     // ---------- seletores do sistema ----------

@@ -493,6 +493,81 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     }
   });
 
+  // ---------- Conversor de áudio de alta qualidade ----------
+  // Formatos: mp3 (VBR ~245 kbps ou CBR 320), m4a (AAC), alac, flac, wav (16/24 bits), opus, ogg (Vorbis).
+  // Mantém tags e capa quando o formato aceita; opção de normalizar volume (EBU R128) e de mono.
+  const CONV = {
+    mp3: (o) => ['-c:a', 'libmp3lame', ...(o.bitrate ? ['-b:a', `${o.bitrate}k`] : ['-q:a', String(o.vbr ?? 0)]), '-id3v2_version', '3'],
+    m4a: (o) => ['-c:a', 'aac', '-b:a', `${o.bitrate || 256}k`, '-movflags', '+faststart'],
+    alac: () => ['-c:a', 'alac'],
+    flac: () => ['-c:a', 'flac', '-compression_level', '8'],
+    wav: (o) => ['-c:a', o.bits === 24 ? 'pcm_s24le' : o.bits === 32 ? 'pcm_f32le' : 'pcm_s16le'],
+    opus: (o) => ['-c:a', 'libopus', '-b:a', `${o.bitrate || 128}k`, '-vbr', 'on', ...(o.voice ? ['-application', 'voip'] : [])],
+    ogg: (o) => ['-c:a', 'libvorbis', '-q:a', String(o.quality ?? 7)],
+  };
+  const COVER_OK = new Set(['mp3', 'm4a', 'alac', 'flac']);
+  let convChild = null;
+  handle('audio:can-convert', () => !!findFfmpeg());
+  handle('audio:convert-cancel', () => { try { convChild?.kill('SIGKILL'); } catch { /* ok */ } return true; });
+  handle('audio:convert', async (input, opts = {}) => {
+    const ff = findFfmpeg();
+    if (!ff) return { ok: false, reason: 'no-ffmpeg' };
+    const fmt = String(opts.format || 'mp3').toLowerCase();
+    if (!CONV[fmt]) return { ok: false, error: 'formato' };
+    let src = input, tmpIn = null;
+    if (input && typeof input === 'object' && input.bytes) {
+      tmpIn = path.join(os.tmpdir(), `gcp-conv-${process.pid}-${Date.now()}.${String(input.ext || 'wav').replace(/[^a-z0-9]/gi, '')}`);
+      await fsp.writeFile(tmpIn, Buffer.from(input.bytes));
+      src = tmpIn;
+    }
+    if (typeof src !== 'string' || !fs.existsSync(src)) return { ok: false, error: 'Arquivo não encontrado.' };
+    const ext = fmt === 'alac' ? 'm4a' : fmt;
+    let out = opts.returnBytes ? path.join(os.tmpdir(), `gcp-conv-out-${process.pid}-${Date.now()}.${ext}`)
+      : opts.output || src.replace(/\.[^.\\/]+$/, '') + (opts.suffix ?? '') + `.${ext}`;
+    if (path.resolve(out) === path.resolve(src)) out = src.replace(/\.[^.\\/]+$/, '') + `-conv.${ext}`;
+    const part = `${out}.gcp-part.${ext}`;
+    const args = ['-hide_banner', '-nostdin', '-y', '-i', src];
+    const withCover = COVER_OK.has(fmt) && opts.keepCover !== false;
+    args.push('-map', '0:a:0');
+    if (withCover) args.push('-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic');
+    args.push('-map_metadata', '0');
+    const af = [];
+    if (opts.trimStart || opts.trimEnd) af.push(`atrim=${Number(opts.trimStart) || 0}${opts.trimEnd ? `:${Number(opts.trimEnd)}` : ''}`, 'asetpts=PTS-STARTPTS');
+    if (opts.highpass) af.push('highpass=f=80');
+    if (opts.denoise) af.push('afftdn=nf=-25');
+    if (opts.normalize) af.push('loudnorm=I=-16:TP=-1.5:LRA=11');
+    if (af.length) args.push('-af', af.join(','));
+    if (opts.mono) args.push('-ac', '1');
+    if (opts.sampleRate) args.push('-ar', String(Number(opts.sampleRate)));
+    args.push(...CONV[fmt](opts));
+    if (fmt === 'opus' || fmt === 'ogg') args.push('-f', 'ogg');
+    if (fmt === 'm4a' || fmt === 'alac') args.push('-f', 'ipod');
+    args.push('-progress', 'pipe:1', '-nostats', part);
+    const dur = Number(opts.duration) || 0;
+    const res = await new Promise((resolve) => {
+      const child = cp.spawn(ff, args, { ...HIDDEN });
+      convChild = child;
+      let err = '';
+      child.stdout.on('data', (d) => {
+        const m = /out_time_ms=(\d+)/.exec(String(d));
+        if (m && dur) send('convert-progress', { input: typeof input === 'string' ? input : '', p: Math.min(0.99, Number(m[1]) / 1e6 / dur) });
+      });
+      child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+      child.on('error', (e) => resolve({ ok: false, error: String(e.message || e) }));
+      child.on('close', (code) => resolve(code === 0 ? { ok: true } : { ok: false, error: err.trim().split('\n').pop() || `ffmpeg ${code}` }));
+    });
+    convChild = null;
+    if (tmpIn) fsp.rm(tmpIn, { force: true }).catch(() => {});
+    if (!res.ok) { await fsp.rm(part, { force: true }).catch(() => {}); return res; }
+    await fsp.rename(part, out);
+    if (opts.returnBytes) {
+      const bytes = new Uint8Array(await fsp.readFile(out));
+      fsp.rm(out, { force: true }).catch(() => {});
+      return { ok: true, bytes };
+    }
+    return { ok: true, output: out };
+  });
+
   // Informações técnicas pelo ffmpeg (formatos que o leitor em JS não cobre).
   handle('audio:probe', async (filePath) => {
     const ff = findFfmpeg();
@@ -635,6 +710,19 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     const text = await r.text();
     return { ok: r.ok, status: r.status, text: text.slice(0, 3_000_000), url: r.url };
   }
+
+  // Imagens públicas (capas de álbum) para gravar nas tags. Só https e até 20 MB.
+  handle('net:fetch-bytes', async (url) => {
+    try {
+      const u = new URL(String(url));
+      if (u.protocol !== 'https:') return { ok: false, error: 'https' };
+      const r = await webSess().fetch(u.href, { headers: { Accept: 'image/*,*/*;q=0.5' }, redirect: 'follow' });
+      if (!r.ok) return { ok: false, status: r.status };
+      const ab = await r.arrayBuffer();
+      if (ab.byteLength > 20 * 1024 * 1024) return { ok: false, error: 'size' };
+      return { ok: true, bytes: new Uint8Array(ab), type: r.headers.get('content-type') || '' };
+    } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+  });
 
   // Extração dentro da própria página (funciona com sites que montam a cifra em JavaScript).
   const EXTRACT_JS = `(() => {

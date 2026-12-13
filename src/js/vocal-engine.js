@@ -1,8 +1,26 @@
-// Motor local de remoção vocal HD (STFT espectral com auto-alinhamento de pan e máscara Wiener)
-// + integração opcional com separação neural local (HTDemucs / GCP-Yt-Rebalance).
-// Funciona 100% offline em Desktop e Android, preservando graves (<180Hz), agudos (>5.8kHz)
-// e imagem estéreo real dos instrumentos.
+// Motor local de separação de voz e instrumentos (Karaokê de alta precisão e "Separar").
+// Funciona 100% offline no computador e no Android, preservando baixo, bateria, agudos
+// e a imagem estéreo real dos instrumentos. O processamento pesado roda em segundo plano.
 import { encodeWavPCM16 } from './converter.js';
+import { processWhole } from './karaoke-dsp.js';
+
+function separateInWorker(left, right, sampleRate, params, onProgress) {
+  let w;
+  try { w = new Worker(new URL('./karaoke-worker.js', import.meta.url), { type: 'module' }); } catch { w = null; }
+  if (!w) return Promise.resolve(separateInstrumentalPCM(left, right, sampleRate, { ...params, onProgress }));
+  return new Promise((resolve, reject) => {
+    w.onmessage = (e) => {
+      const d = e.data;
+      if (d.progress !== undefined) onProgress?.(d.progress);
+      else if (d.error) { w.terminate(); reject(new Error(d.error)); }
+      else if (d.done) { w.terminate(); resolve(d); }
+    };
+    w.onerror = (err) => { w.terminate(); resolve(separateInstrumentalPCM(left, right, sampleRate, { ...params, onProgress })); err.preventDefault?.(); };
+    const l = new Float32Array(left), r = new Float32Array(right);
+    w.postMessage({ left: l, right: r, sampleRate, params: { karaoke: true, N: 4096, ...params } }, [l.buffer, r.buffer]);
+  });
+}
+
 
 // Radix-2 FFT in-place (N = potência de 2)
 export function fft(re, im, inverse = false) {
@@ -42,121 +60,18 @@ export function fft(re, im, inverse = false) {
   }
 }
 
-// Processamento STFT espectral em estéreo preservando graves, agudos e instrumentos panorâmicos.
-export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { strength = 0.92, onProgress } = {}) {
+// Separação de alta precisão: localização central + proteção de percussão e instrumentos sustentados.
+export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { strength = 0.95, guide = 0, preserve = 0.5, onProgress } = {}) {
   const len = Math.min(leftIn.length, rightIn.length);
-  const outL = new Float32Array(len);
-  const outR = new Float32Array(len);
-  const N = 2048;
-  const hop = 512;
-  const half = N >> 1;
-
-  // Janela Hann para reconstrução perfeita (COLA com hop = N/4, ganho = 1.5)
-  const win = new Float32Array(N);
-  for (let i = 0; i < N; i++) win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / N));
-  const norm = 1 / 1.5;
-
-  // Estima desequilíbrio global de pan na faixa vocal para compensar gravações com voz levemente deslocada
-  let sumL2 = 1e-6, sumR2 = 1e-6;
-  const stepSample = Math.max(1, Math.floor(len / 40000));
-  for (let i = 0; i < len; i += stepSample) {
-    sumL2 += leftIn[i] * leftIn[i];
-    sumR2 += rightIn[i] * rightIn[i];
-  }
-  const panRatio = Math.max(0.75, Math.min(1.33, Math.sqrt(sumL2 / sumR2)));
-
-  const binHz = sampleRate / N;
-  const lowCutBin = Math.max(1, Math.floor(180 / binHz));
-  const highCutBin = Math.min(half - 1, Math.ceil(5800 / binHz));
-
-  const lRe = new Float32Array(N), lIm = new Float32Array(N);
-  const rRe = new Float32Array(N), rIm = new Float32Array(N);
-  const totalFrames = Math.max(1, Math.ceil(len / hop));
-
-  for (let frame = 0, pos = 0; pos < len; frame++, pos += hop) {
-    for (let i = 0; i < N; i++) {
-      const idx = pos + i;
-      const w = win[i];
-      lRe[i] = idx < len ? leftIn[idx] * w : 0;
-      rRe[i] = idx < len ? rightIn[idx] * w : 0;
-      lIm[i] = 0;
-      rIm[i] = 0;
-    }
-
-    fft(lRe, lIm, false);
-    fft(rRe, rIm, false);
-
-    // Máscara espectral suave na banda vocal (180 Hz – 5.8 kHz)
-    for (let k = lowCutBin; k <= highCutBin; k++) {
-      // Transição suave nas bordas da faixa vocal (evita artefatos metálicos)
-      let bandWeight = 1;
-      if (k < lowCutBin + 6) bandWeight = (k - lowCutBin) / 6;
-      else if (k > highCutBin - 14) bandWeight = (highCutBin - k) / 14;
-
-      const lr = lRe[k], li = lIm[k];
-      const rr = rRe[k] * panRatio, ri = rIm[k] * panRatio;
-
-      // Decomposição Mid / Side complexa
-      const mRe = 0.5 * (lr + rr), mIm = 0.5 * (li + ri);
-      const sRe = 0.5 * (lr - rr), sIm = 0.5 * (li - ri);
-
-      const mPow = mRe * mRe + mIm * mIm;
-      const sPow = sRe * sRe + sIm * sIm;
-
-      // Coerência central (Wiener soft-mask): 1 = 100% central (voz), 0 = lateral (instrumentos)
-      const centerRatio = mPow / (mPow + sPow + 1e-12);
-      const suppress = Math.min(0.98, strength * bandWeight * Math.pow(centerRatio, 1.35));
-      const mKeep = 1 - suppress;
-
-      // Recompõe estéreo verdadeiro (Side intacto + Mid atenuado suavemente)
-      const newLRe = mKeep * mRe + sRe;
-      const newLIm = mKeep * mIm + sIm;
-      const newRRe = (mKeep * mRe - sRe) / panRatio;
-      const newRIm = (mKeep * mIm - sIm) / panRatio;
-
-      lRe[k] = newLRe; lIm[k] = newLIm;
-      rRe[k] = newRRe; rIm[k] = newRIm;
-      if (k > 0 && k < half) {
-        lRe[N - k] = newLRe; lIm[N - k] = -newLIm;
-        rRe[N - k] = newRRe; rIm[N - k] = -newRIm;
-      }
-    }
-
-    fft(lRe, lIm, true);
-    fft(rRe, rIm, true);
-
-    for (let i = 0; i < N; i++) {
-      const idx = pos + i;
-      if (idx >= len) break;
-      const w = win[i] * norm;
-      outL[idx] += lRe[i] * w;
-      outR[idx] += rRe[i] * w;
-    }
-
-    if (onProgress && (frame & 63) === 0) onProgress(Math.min(0.98, frame / totalFrames));
-  }
-
-  // Normalização segura evitando clipping + extração do stem de Voz (Original - Instrumental)
-  const vocalsL = new Float32Array(len);
-  const vocalsR = new Float32Array(len);
+  const res = processWhole(leftIn.subarray(0, len), rightIn.subarray(0, len), sampleRate, { karaoke: true, strength, guide, preserve, N: 4096 }, onProgress);
   let peak = 0;
-  for (let i = 0; i < len; i++) {
-    vocalsL[i] = leftIn[i] - outL[i];
-    vocalsR[i] = rightIn[i] - outR[i];
-    const a = Math.abs(outL[i]), b = Math.abs(outR[i]);
-    if (a > peak) peak = a;
-    if (b > peak) peak = b;
-  }
-  if (peak > 0.98) {
-    const g = 0.96 / peak;
-    for (let i = 0; i < len; i++) { outL[i] *= g; outR[i] *= g; }
-  }
-  onProgress?.(1);
-  return { left: outL, right: outR, vocalsLeft: vocalsL, vocalsRight: vocalsR, sampleRate };
+  for (let i = 0; i < len; i++) { const a = Math.abs(res.left[i]), b = Math.abs(res.right[i]); if (a > peak) peak = a; if (b > peak) peak = b; }
+  if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < len; i++) { res.left[i] *= g; res.right[i] *= g; } }
+  return res;
 }
 
 // Pré-processamento assíncrono em blocos (não congela a interface!) retornando Instrumental + Voz em WAV.
-export async function processKaraokeLocal(filePath, { strength = 0.92, onProgress } = {}) {
+export async function processKaraokeLocal(filePath, { strength = 0.95, guide = 0, preserve = 0.5, onProgress } = {}) {
   const bytes = await window.prisma.fs.read(filePath);
   onProgress?.(0.05);
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -170,15 +85,7 @@ export async function processKaraokeLocal(filePath, { strength = 0.92, onProgres
     const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : ch0;
 
     const len = ch0.length;
-    const res = await new Promise((resolve) => {
-      setTimeout(() => {
-        const out = separateInstrumentalPCM(ch0, ch1, sr, {
-          strength,
-          onProgress: (p) => onProgress?.(0.15 + p * 0.72),
-        });
-        resolve(out);
-      }, 20);
-    });
+    const res = await separateInWorker(ch0, ch1, sr, { strength, guide, preserve }, (p) => onProgress?.(0.15 + p * 0.72));
 
     const outBuf = ctx.createBuffer(2, len, sr);
     outBuf.copyToChannel(res.left, 0);

@@ -153,12 +153,21 @@ export function movePath(from, to) {
     const i = c.paths.indexOf(from);
     if (i >= 0) { if (to) c.paths[i] = to; else c.paths.splice(i, 1); }
   }
+  // Dados de música (tags, letras, cifras, reproduções e playlists) acompanham o arquivo.
+  for (const k of ['musicMeta', 'lyrics', 'chords', 'musicStats']) {
+    const o = l[k];
+    if (o && o[from] !== undefined) { if (to) o[to] = o[from]; delete o[from]; }
+  }
+  for (const pl of l.playlists || []) {
+    const i = pl.paths.indexOf(from);
+    if (i >= 0) { if (to) pl.paths[i] = to; else pl.paths.splice(i, 1); }
+  }
   saveSettings();
 }
 
 // Filtro da biblioteca: estrelas mínimas, bandeira, cor e texto (nome, legenda ou pessoa/tag).
-export const EMPTY_FILTER = { rating: 0, flag: '', label: '', text: '' };
-export function filterActive(f) { return !!(f && (f.rating || f.flag || f.label || f.text)); }
+export const EMPTY_FILTER = { rating: 0, flag: '', label: '', text: '', kind: '' };
+export function filterActive(f) { return !!(f && (f.rating || f.flag || f.label || f.text || f.kind)); }
 export function passes(item, f) {
   if (!filterActive(f)) return true;
   const m = meta(item.path);
