@@ -3,6 +3,11 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.2.1] - 2026-12-13
+
+### Melhorias de UI/UX na Barra Lateral
+- **Navegação da Biblioteca muito mais ampla e fluida**: os utilitários (**YT & Rebalance**, **Conversor**, **Colagem/HQ** e **QR Code**) agora ficam em um **dock horizontal compacto de 4 botões** logo abaixo de **Abrir Arquivo + Importar pasta**, e os atalhos de rodapé (**IA**, **Temas**, **Configurações**, **Atalhos**, **Apoie** e **Sobre**) foram consolidados em uma barra limpa de ícones — liberando mais de 340 px de altura para navegar com folga por Biblioteca, Coleções, Tipos de Mídia, Catálogos e Pastas.
+
 ## [2.2.0] - 2026-12-13
 
 ### YT & Rebalance Studio integrado ao GCP-Fluid Mídia

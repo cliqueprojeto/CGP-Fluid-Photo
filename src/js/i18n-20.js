@@ -231,6 +231,8 @@ const ROWS = {
   yt_save_voc: ['Salvar Só Voz (.wav)', 'Save Vocals Only (.wav)', 'Guardar Solo Voz (.wav)'],
   reveal_in_folder: ['Mostrar na pasta', 'Show in folder', 'Mostrar en carpeta'],
   pause: ['Pausar', 'Pause', 'Pausar'],
+  conv_short: ['Conv.', 'Conv.', 'Conv.'],
+  collage_short: ['Colagem', 'Collage', 'Collage'],
 };
 
 function build(i) {

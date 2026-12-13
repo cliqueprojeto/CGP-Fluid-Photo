@@ -183,11 +183,17 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .brand-name { font: 700 15px var(--mono); color: var(--fg-bright); letter-spacing: -.01em; }
 .brand-sub { font-size: 11.5px; color: var(--fg-dim); }
 .side-actions { display: flex; flex-direction: column; gap: 6px; }
-.side-actions .btn { height: 36px; }
+.side-open-row { display: flex; gap: 6px; align-items: center; }
+.side-open-row .btn { height: 34px; flex: 1; justify-content: center; }
+.side-folder-btn { width: 34px !important; height: 34px !important; flex: none; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface, rgba(255,255,255,.04)); }
+.side-tools-dock { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.side-tool-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 42px; padding: 3px 2px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface, rgba(255,255,255,.03)); color: var(--fg); font: 600 10px/1 inherit; cursor: pointer; transition: border-color .15s, background .15s, color .15s, transform .12s; }
+.side-tool-tile:hover { border-color: var(--accent-line, var(--accent)); background: var(--accent-soft); color: var(--fg-bright); transform: translateY(-1px); }
+.side-tool-tile.on { border-color: var(--accent-fill, var(--accent)); background: var(--accent-soft); color: var(--fg-bright); box-shadow: 0 0 0 1px var(--accent-line, var(--accent)); }
 .side-scroll { flex: 1; overflow-y: auto; min-height: 0; margin: 0 -4px; padding: 0 4px; }
-.side-label { font: 700 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg-faint); padding: 14px 8px 6px; display: flex; align-items: center; }
+.side-label { font: 700 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg-faint); padding: 12px 8px 5px; display: flex; align-items: center; }
 .nav-item {
-  display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 31px; padding: 0 8px; border-radius: var(--radius-sm);
   color: var(--fg); font-size: 13px; text-align: left; position: relative;
 }
 .nav-item:hover { background: var(--hover); }
@@ -199,8 +205,16 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.18); }
 .nav-item .hover-only { opacity: 0; }
 .nav-item:hover .hover-only { opacity: 1; }
 .nav-item.love, .nav-item.love .icw { color: var(--love); }
-.side-nav { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 1px; }
+.side-nav { border-top: 1px solid var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 1px; }
+.side-nav.compact { flex-direction: row; justify-content: space-between; gap: 4px; padding: 6px 0 2px; }
+.side-foot-btn { flex: 1; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); border: 1px solid transparent; background: transparent; color: var(--fg-dim); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.side-foot-btn:hover { background: var(--hover); color: var(--fg-bright); border-color: var(--border); }
+.side-foot-btn.love { color: var(--love); }
+.side-foot-btn.love:hover { background: var(--hover); color: var(--fg-bright); }
 .side-foot { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.side-foot.compact { flex-direction: row; align-items: center; justify-content: space-between; border-top: 0; padding-top: 2px; }
+.side-credit-link { color: var(--fg-dim); text-decoration: none; font-weight: 600; font-size: 11px; padding-right: 4px; }
+.side-credit-link:hover { color: var(--accent-ink, var(--accent)); }
 .version { font: 11px var(--mono); color: var(--fg-faint); padding: 0 6px; }
 .credit {
   display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius);

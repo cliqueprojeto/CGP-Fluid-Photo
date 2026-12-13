@@ -298,17 +298,31 @@ function renderSidebar() {
   const peopleCount = People.listPeople().length;
   const srcItem = (id, ic, label, count, extra, more = {}) => h('button', { class: `nav-item ${app.source === id ? 'on' : ''}`, onclick: () => selectSource(id), ...more, title: typeof label === 'string' ? label : '' },
     iconEl(ic, 16), h('span', { class: 'grow ellipsis' }, label), count !== undefined ? h('span', { class: 'count' }, count) : null, extra || null);
+  const toolTile = (ic, shortLabel, title, fn, active = false) => h('button', {
+    class: `side-tool-tile ${active ? 'on' : ''}`,
+    title,
+    onclick: fn,
+  }, iconEl(ic, 15), h('span', {}, shortLabel));
+
+  const footIcon = (ic, title, fn, cls = '') => h('button', {
+    class: `side-foot-btn ${cls}`,
+    title,
+    onclick: fn,
+  }, iconEl(ic, 15));
+
   sb.replaceChildren(
     h('div', { class: 'brand' },
       h('img', { class: 'app-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
       h('div', {}, h('div', { class: 'brand-name' }, 'GCP-Fluid Mídia'), h('div', { class: 'brand-sub' }, t('tagline')))),
     h('div', { class: 'side-actions' },
-      btn(t('open_images'), 'open', () => openDialog(), 'primary full', KM.kbd('open')),
-      btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', KM.kbd('open_folder')),
-      btn(t('yt_nav'), 'download', () => selectSource('view:yt'), 'ghost full'),
-      btn(t('conv_title'), 'zap', () => Conv.openConverterDialog(selItems()), 'ghost full'),
-      btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full'),
-      btn(t('qr_title'), 'qr', () => openQR(), 'ghost full')),
+      h('div', { class: 'side-open-row' },
+        btn(t('open_images'), 'open', () => openDialog(), 'primary grow', KM.kbd('open')),
+        iconBtn('folderPlus', `${t('import_folder')} (${KM.kbd('open_folder')})`, () => openFolderDialog(), 'side-folder-btn')),
+      h('div', { class: 'side-tools-dock' },
+        toolTile('download', 'YT', t('yt_nav'), () => selectSource('view:yt'), app.source === 'view:yt'),
+        toolTile('zap', t('conv_short'), t('conv_title'), () => Conv.openConverterDialog(selItems())),
+        toolTile('layout', t('collage_short'), t('new_collage'), () => newCollage(selItems())),
+        toolTile('qr', 'QR', t('qr_title'), () => openQR()))),
     h('div', { class: 'side-scroll' },
       h('div', { class: 'side-label' }, t('library')),
       srcItem('all', 'images', t('all_images'), allCount),
@@ -318,7 +332,6 @@ function renderSidebar() {
       srcItem('time:days', 'calendar', t('col_days')),
       srcItem('view:people', 'users', t('col_people'), peopleCount || undefined),
       srcItem('view:music', 'music', t('col_music'), audioCount || undefined),
-      srcItem('view:yt', 'download', t('yt_nav')),
       srcItem('view:storage', 'pieChart', t('col_storage')),
       h('div', { class: 'side-label' }, t('col_media_types')),
       srcItem('media:photo', 'image', t('media_type_photo'), photoCount),
@@ -335,14 +348,16 @@ function renderSidebar() {
         iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')),
       app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : s.path === app.info.music ? 'music' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
         iconBtn('x', t('remove_folder'), (e) => { e.stopPropagation(); removeSource(s.path); }, 'xs hover-only')))),
-    h('nav', { class: 'side-nav' },
-      navBtn('ai', t('ai_and_models'), () => openAISetup()),
-      navBtn('palette', t('themes'), () => openThemes()),
-      navBtn('settings', t('settings'), () => openSettings()),
-      navBtn('keyboard', t('shortcuts'), () => openShortcuts()),
-      navBtn('heart', t('support'), () => openSupport(), 'love'),
-      navBtn('info', t('about'), () => openAbout())),
-    h('div', { class: 'side-foot' }, h('div', { class: 'version' }, `${t('version')} ${app.info.version}`), creditCard(true)));
+    h('nav', { class: 'side-nav compact' },
+      footIcon('ai', t('ai_and_models'), () => openAISetup()),
+      footIcon('palette', t('themes'), () => openThemes()),
+      footIcon('settings', t('settings'), () => openSettings()),
+      footIcon('keyboard', t('shortcuts'), () => openShortcuts()),
+      footIcon('heart', t('support'), () => openSupport(), 'love'),
+      footIcon('info', t('about'), () => openAbout())),
+    h('div', { class: 'side-foot compact' },
+      h('span', { class: 'version' }, `v${app.info.version}`),
+      h('a', { class: 'side-credit-link', href: '#', onclick: (e) => { e.preventDefault(); P.open('https://www.gestaoculturalpro.com.br'); } }, 'Bruno Albertini')));
 }
 
 // Pastas padrão do Android com nome traduzido; as demais pelo nome da pasta.
