@@ -136,9 +136,13 @@ export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { s
     if (onProgress && (frame & 63) === 0) onProgress(Math.min(0.98, frame / totalFrames));
   }
 
-  // Normalização segura evitando clipping
+  // Normalização segura evitando clipping + extração do stem de Voz (Original - Instrumental)
+  const vocalsL = new Float32Array(len);
+  const vocalsR = new Float32Array(len);
   let peak = 0;
   for (let i = 0; i < len; i++) {
+    vocalsL[i] = leftIn[i] - outL[i];
+    vocalsR[i] = rightIn[i] - outR[i];
     const a = Math.abs(outL[i]), b = Math.abs(outR[i]);
     if (a > peak) peak = a;
     if (b > peak) peak = b;
@@ -148,10 +152,10 @@ export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { s
     for (let i = 0; i < len; i++) { outL[i] *= g; outR[i] *= g; }
   }
   onProgress?.(1);
-  return { left: outL, right: outR, sampleRate };
+  return { left: outL, right: outR, vocalsLeft: vocalsL, vocalsRight: vocalsR, sampleRate };
 }
 
-// Pré-processamento assíncrono em blocos (não congela a interface!) retornando WAV Blob URL.
+// Pré-processamento assíncrono em blocos (não congela a interface!) retornando Instrumental + Voz em WAV.
 export async function processKaraokeLocal(filePath, { strength = 0.92, onProgress } = {}) {
   const bytes = await window.prisma.fs.read(filePath);
   onProgress?.(0.05);
@@ -165,13 +169,12 @@ export async function processKaraokeLocal(filePath, { strength = 0.92, onProgres
     const ch0 = decoded.getChannelData(0);
     const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : ch0;
 
-    // Executa STFT em fatias para manter a UI responsiva
     const len = ch0.length;
     const res = await new Promise((resolve) => {
       setTimeout(() => {
         const out = separateInstrumentalPCM(ch0, ch1, sr, {
           strength,
-          onProgress: (p) => onProgress?.(0.15 + p * 0.75),
+          onProgress: (p) => onProgress?.(0.15 + p * 0.72),
         });
         resolve(out);
       }, 20);
@@ -181,10 +184,44 @@ export async function processKaraokeLocal(filePath, { strength = 0.92, onProgres
     outBuf.copyToChannel(res.left, 0);
     outBuf.copyToChannel(res.right, 1);
     const wavBytes = encodeWavPCM16(outBuf);
+
+    const vocBuf = ctx.createBuffer(2, len, sr);
+    vocBuf.copyToChannel(res.vocalsLeft, 0);
+    vocBuf.copyToChannel(res.vocalsRight, 1);
+    const vocalsWavBytes = encodeWavPCM16(vocBuf);
+
     onProgress?.(1);
-    const blob = new Blob([wavBytes], { type: 'audio/wav' });
-    return { url: URL.createObjectURL(blob), wavBytes };
+    const url = URL.createObjectURL(new Blob([wavBytes], { type: 'audio/wav' }));
+    const vocalsUrl = URL.createObjectURL(new Blob([vocalsWavBytes], { type: 'audio/wav' }));
+    return { url, wavBytes, vocalsUrl, vocalsWavBytes, left: res.left, right: res.right, vocalsLeft: res.vocalsLeft, vocalsRight: res.vocalsRight, sampleRate: sr };
   } finally {
     ctx.close().catch(() => {});
   }
+}
+
+// Mixa Voz e Instrumental com ganhos independentes (Rebalance) e gera WAV pronto para salvar!
+export function mixRebalanceWAV(instL, instR, vocL, vocR, sampleRate, instGain = 1, vocGain = 1) {
+  const len = Math.min(instL.length, vocL.length);
+  const outL = new Float32Array(len);
+  const outR = new Float32Array(len);
+  let peak = 0;
+  for (let i = 0; i < len; i++) {
+    const l = instL[i] * instGain + vocL[i] * vocGain;
+    const r = instR[i] * instGain + vocR[i] * vocGain;
+    outL[i] = l; outR[i] = r;
+    const a = Math.abs(l), b = Math.abs(r);
+    if (a > peak) peak = a;
+    if (b > peak) peak = b;
+  }
+  if (peak > 0.98) {
+    const g = 0.96 / peak;
+    for (let i = 0; i < len; i++) { outL[i] *= g; outR[i] *= g; }
+  }
+  const fakeBuf = {
+    numberOfChannels: 2,
+    sampleRate,
+    length: len,
+    getChannelData: (ch) => (ch === 0 ? outL : outR),
+  };
+  return encodeWavPCM16(fakeBuf);
 }

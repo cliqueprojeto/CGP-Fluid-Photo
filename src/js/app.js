@@ -40,6 +40,7 @@ import * as Sto from './storage.js';
 import * as People from './people.js';
 import * as Music from './music.js';
 import * as Conv from './converter.js';
+import * as YTStudio from './yt-studio.js';
 import { copySettings, pasteSettings } from './develop-ui.js';
 import { addBalloon, addStyledText } from './comic-ui.js';
 import { devDefaults, DEV_PRESETS, presetAdjust, BANDS, LOCAL_KEYS } from './develop.js';
@@ -304,6 +305,7 @@ function renderSidebar() {
     h('div', { class: 'side-actions' },
       btn(t('open_images'), 'open', () => openDialog(), 'primary full', KM.kbd('open')),
       btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', KM.kbd('open_folder')),
+      btn(t('yt_nav'), 'download', () => selectSource('view:yt'), 'ghost full'),
       btn(t('conv_title'), 'zap', () => Conv.openConverterDialog(selItems()), 'ghost full'),
       btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full'),
       btn(t('qr_title'), 'qr', () => openQR(), 'ghost full')),
@@ -316,6 +318,7 @@ function renderSidebar() {
       srcItem('time:days', 'calendar', t('col_days')),
       srcItem('view:people', 'users', t('col_people'), peopleCount || undefined),
       srcItem('view:music', 'music', t('col_music'), audioCount || undefined),
+      srcItem('view:yt', 'download', t('yt_nav')),
       srcItem('view:storage', 'pieChart', t('col_storage')),
       h('div', { class: 'side-label' }, t('col_media_types')),
       srcItem('media:photo', 'image', t('media_type_photo'), photoCount),
@@ -654,6 +657,7 @@ function sourceTitle() {
   if (app.source === 'view:map') return t('col_map');
   if (app.source === 'view:people') return t('col_people');
   if (app.source === 'view:music') return t('col_music');
+  if (app.source === 'view:yt') return t('yt_nav');
   if (app.source === 'view:storage') return t('col_storage');
   if (app.source === 'time:days') return t('col_days');
   if (app.source === 'time:months') return t('col_months');
@@ -1098,7 +1102,7 @@ function renderGallery() {
   const title = sourceTitle();
   const view = app.settings.galleryView || 'grid';
   const cat = app.source.startsWith('cat:') ? Lib.catalogById(app.source.slice(4)) : null;
-  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:music' || app.source === 'view:storage';
+  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:music' || app.source === 'view:yt' || app.source === 'view:storage';
 
   // Barra temporal estilo Fotos do macOS: Anos | Meses | Dias | Todas
   const timeSeg = !isSpecial ? segmented([
@@ -1166,6 +1170,32 @@ function renderGallery() {
       onOpenConverter: (items) => Conv.openConverterDialog(items),
       onRemoveFromLib: (paths) => removeFromLibrary(paths),
       onTrash: (paths) => trashPaths(paths),
+    }));
+    return;
+  }
+  if (app.source === 'view:yt') {
+    const allItems = allLibraryItems();
+    g.replaceChildren(head, YTStudio.renderYTStudio(allItems, {
+      onRefresh: () => { renderSidebar(); renderGallery(); },
+      onMediaAdded: async (filePath) => {
+        await refreshSources(true);
+        const dir = String(filePath || '').replace(/[/\\][^/\\]+$/, '');
+        if (dir && !app.sources.some((s) => s.path === dir)) {
+          await addFolder(dir, { select: false });
+        }
+        renderSidebar();
+      },
+      onOpenMedia: async (filePath, mode) => {
+        const name = String(filePath || '').split(/[/\\]/).pop() || filePath;
+        const item = { path: filePath, name, size: 0, mtime: Date.now() };
+        if (mode === 'audio' || Media.isAudio(name)) {
+          Music.playTrack(item, [item]);
+          Music.openExpandedPlayer();
+        } else {
+          app.images = [item];
+          await openIndex(0, 'viewer');
+        }
+      },
     }));
     return;
   }

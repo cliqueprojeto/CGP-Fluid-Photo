@@ -1652,9 +1652,17 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .org-preview { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); }
 .org-row { display: flex; align-items: center; gap: 6px; }
 
+/* ---------- 2.2: YT & Rebalance Studio ---------- */
+.yt-preview-head { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.yt-thumb { width: 220px; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--radius-sm); background: #000; flex: none; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.yt-subs-grid { display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow: auto; padding: 6px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); }
+.yt-prog-bar { width: 100%; height: 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--border); overflow: hidden; }
+.yt-prog-fill { height: 100%; background: linear-gradient(90deg, var(--accent), #34d399); transition: width .18s ease; }
+
 @media (max-width: 860px) {
   .ov-card { grid-template-columns: 1fr; height: 96vh; overflow: auto; padding: 14px; }
   .ov-cover-wrap { max-width: 180px; }
   #music-bar { flex-wrap: wrap; gap: 8px; padding: 6px 10px; }
   .mb-vol { display: none; }
+  .yt-thumb { width: 100%; }
 }

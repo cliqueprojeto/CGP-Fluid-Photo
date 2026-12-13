@@ -946,6 +946,10 @@ await test('Música 2.1: correspondência rigorosa, inferência de pasta, extra�
     outE += (out.left[i] + out.right[i]) ** 2;
   }
   assert.ok(outE < inE * 0.25, `center energy reduced: ${outE} vs ${inE}`);
+  assert.equal(out.vocalsLeft.length, N);
+  const mixWav = V.mixRebalanceWAV(out.left, out.right, out.vocalsLeft, out.vocalsRight, sr, 1.0, 0.2);
+  assert.equal(String.fromCharCode(...mixWav.subarray(0, 4)), 'RIFF');
+  assert.equal(mixWav.length, 44 + N * 4);
 });
 
 console.log(`\n${passed} passaram, ${failed} falharam`);

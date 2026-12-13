@@ -23,6 +23,14 @@ contextBridge.exposeInMainWorld('prisma', {
   webSearch: call('net:search-web'),
   fetchPage: call('net:fetch-page'),
   audio: { hasAI: call('audio:has-ai'), separateAI: call('audio:separate-ai') },
+  yt: {
+    status: call('yt:status'),
+    installYtDlp: call('yt:install-ytdlp'),
+    inspect: call('yt:inspect'),
+    download: call('yt:download'),
+    cancel: call('yt:cancel'),
+    onProgress: on('yt-progress'),
+  },
   theme: {
     omarchy: call('theme:omarchy'),
     rounding: call('theme:rounding'),

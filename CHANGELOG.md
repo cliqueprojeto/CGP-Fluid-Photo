@@ -3,6 +3,15 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.2.0] - 2026-12-13
+
+### YT & Rebalance Studio integrado ao GCP-Fluid Mídia
+- **Download de Vídeos e Músicas (YouTube, Vimeo, SoundCloud e links HTTPS diretos)**: cole o link, analise título, miniatura, canal, duração e playlists; escolha **Vídeo** (`MP4`, `MKV`, `WebM` + resolução até 4K/1080p/720p/480p/360p) salvando automaticamente em **Vídeos**, ou **Música/Áudio** (`MP3`, `M4A`, `FLAC`, `WAV`, `Opus` com capa e metadados) salvando automaticamente em **Músicas**.
+- **Escolha de Legendas**: lista todas as legendas manuais e automáticas disponíveis (com Português e Inglês priorizados), baixa em `.srt` e permite **embutir legendas no vídeo**.
+- **Instalador integrado de 1 clique (`yt-dlp`)**: se o motor de download não estiver instalado no sistema, o aplicativo baixa e configura automaticamente o binário oficial sem precisar usar terminal.
+- **Integração direta com a biblioteca**: arquivos baixados entram imediatamente na biblioteca, com botões diretos para abrir no **Editor de Vídeo**, tocar no **Player Premium** ou abrir a pasta.
+- **Estúdio Rebalance (Separação Vocal e Mixer ao Vivo)**: separe **Voz** e **Instrumental** localmente (100% offline via STFT espectral) ou em **4 Stems** (Voz, Bateria, Baixo, Outros) quando HTDemucs local disponível; ajuste os volumes independentes de **Voz** e **Instrumental** no mixer ao vivo com presets (*Karaokê*, *Acapella*, *Destacar Voz*, *Original*) e salve a mixagem rebalanceada em `.wav`.
+
 ## [2.1.0] - 2026-12-13
 
 ### Editor de Vídeo Premium
