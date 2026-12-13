@@ -105,6 +105,16 @@
     onPing: () => {},
     fetchJSON: call('fetchJSON'),
     fetchText: call('fetchText'),
+    fetchPage: call('fetchPage'),
+    webSearch: call('webSearch'),
+    // Baixar & Separar: motor nativo (links diretos de mídia, salvos pelo MediaStore).
+    yt: {
+      status: call('yt.status'),
+      inspect: call('yt.inspect'),
+      download: call('yt.download'),
+      cancel: call('yt.cancel'),
+      onProgress: on('yt-progress'),
+    },
     theme: {
       omarchy: async () => null,
       rounding: async () => null,

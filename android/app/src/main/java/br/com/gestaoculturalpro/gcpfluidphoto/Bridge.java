@@ -48,6 +48,7 @@ public final class Bridge {
     final Keys keys;
     final Ai ai;
     final Updates updates;
+    final Net net;
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Map<String, ByteArrayOutputStream> blobs = new ConcurrentHashMap<>();
     private final Map<String, byte[]> mem = new ConcurrentHashMap<>();
@@ -60,6 +61,7 @@ public final class Bridge {
         this.keys = new Keys(act);
         this.ai = new Ai(keys);
         this.updates = new Updates(act);
+        this.net = new Net(act);
     }
 
     static String version(Context c) {
@@ -282,6 +284,12 @@ public final class Bridge {
             case "ai.abort": ai.abort(); return true;
             case "fetchJSON": return Ai.fetchJSON(a.optString(0));
             case "fetchText": return Ai.fetchText(a.optString(0));
+            case "fetchPage": return Net.fetchPage(a.optString(0));
+            case "webSearch": return Net.search(a.optString(0));
+            case "yt.status": return net.status();
+            case "yt.inspect": return net.inspect(a.optString(0));
+            case "yt.download": return net.download(a.optJSONObject(0) == null ? new JSONObject() : a.optJSONObject(0), this);
+            case "yt.cancel": net.cancel(); return true;
             case "perm.media":
                 if (!act.hasMediaPermission()) act.runOnUiThread(act::askMediaPermission);
                 return act.hasMediaPermission();

@@ -319,7 +319,7 @@ function renderSidebar() {
         btn(t('open_images'), 'open', () => openDialog(), 'primary grow', KM.kbd('open')),
         iconBtn('folderPlus', `${t('import_folder')} (${KM.kbd('open_folder')})`, () => openFolderDialog(), 'side-folder-btn')),
       h('div', { class: 'side-tools-dock' },
-        toolTile('download', 'YT', t('yt_nav'), () => selectSource('view:yt'), app.source === 'view:yt'),
+        toolTile('download', t('yt_short'), t('yt_nav'), () => selectSource('view:yt'), app.source === 'view:yt'),
         toolTile('zap', t('conv_short'), t('conv_title'), () => Conv.openConverterDialog(selItems())),
         toolTile('layout', t('collage_short'), t('new_collage'), () => newCollage(selItems())),
         toolTile('qr', 'QR', t('qr_title'), () => openQR()))),

@@ -1,8 +1,9 @@
-// YT & Rebalance Studio integrado ao GCP-Fluid Mídia:
-// 1) Download de Vídeos e Músicas (YouTube, Vimeo, SoundCloud, links HTTPS) com escolha de
-//    resolução, formato, legendas (SRT / embutidas) e salvamento direto em Vídeos ou Músicas.
-// 2) Estúdio Rebalance: separação de Voz e Instrumental (STFT local offline + HTDemucs 2/4 stems),
-//    mixer ao vivo de Voz × Instrumental e exportação em WAV.
+// Baixar & Separar (GCP-Fluid Mídia):
+// 1) Baixar vídeos e músicas de links públicos com escolha de resolução, formato, legendas
+//    (SRT / embutidas), áudio original sem recompressão e playlists inteiras. O motor vem
+//    embutido no app (desktop) ou é nativo (Android): nada para instalar.
+// 2) Separar voz e instrumentos: separação local de alta precisão (offline) e IA local opcional,
+//    mixer ao vivo de voz × instrumental e exportação em WAV.
 import { t } from './i18n.js';
 import { h, iconEl, btn, toast, busy, slider, segmented } from './ui.js';
 import { fmtDuration, isAudio, isVideo } from './media.js';
@@ -17,7 +18,8 @@ const st = {
   mode: 'video', // video | audio
   resolution: 1080,
   videoFormat: 'mp4',
-  audioFormat: 'mp3',
+  audioFormat: 'best',
+  batch: null, // { index, total, ok }
   selectedSubs: [], // [{ language, automatic }]
   embedSubs: true,
   destDir: '',
@@ -46,6 +48,7 @@ function stopRebalanceAudio() {
 export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded }) {
   const P = window.prisma;
   const hasDesktopYT = !!P?.yt?.inspect;
+  const isAndroid = !!P?.android;
 
   if (hasDesktopYT && !st.status) {
     P.yt.status().then((s) => {
@@ -75,14 +78,22 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
     ], st.tab, (v) => { st.tab = v; stopRebalanceAudio(); onRefresh(); }),
     h('span', { class: 'grow' }),
     st.status ? h('div', { class: 'row gap-sm' },
-      h('span', { class: `badge ${st.status.ytdlp ? 'ok' : ''}` }, `yt-dlp: ${st.status.ytdlp ? 'OK' : '—'}`),
-      h('span', { class: `badge ${st.status.ffmpeg ? 'ok' : ''}` }, `ffmpeg: ${st.status.ffmpeg ? 'OK' : '—'}`),
-      st.status.demucs ? h('span', { class: 'badge ok' }, 'IA HTDemucs: OK') : null) : null);
+      h('span', { class: `badge ${st.status.ytdlp ? 'ok' : ''}`, title: st.status.ytdlpVersion || '' }, st.status.ytdlp ? `${t('yt_engine_ok')}${st.status.ytdlpVersion ? ` · ${st.status.ytdlpVersion}` : ''}` : t('yt_engine_off')),
+      st.status.ffmpeg ? h('span', { class: 'badge ok' }, t('yt_converter_ok')) : null,
+      st.status.ytdlp && P.yt.update ? btn(t('yt_engine_update'), 'refresh', async () => {
+        const b = busy(t('yt_engine_update'), '');
+        try {
+          const r = await P.yt.update();
+          st.status = await P.yt.status();
+          toast(r?.after && r.after !== r.before ? t('yt_engine_updated', r.after) : t('yt_engine_current'), 'ok');
+          onRefresh();
+        } finally { b.done(); }
+      }, 'ghost xs') : null) : null);
 
   if (st.tab === 'download') {
     if (!hasDesktopYT) {
       return h('div', { class: 'col gap' }, header,
-        h('div', { class: 'lib-empty' }, iconEl('download', 32), h('p', {}, t('yt_desktop_only'))));
+        h('div', { class: 'lib-empty' }, iconEl('download', 32), h('p', {}, t('yt_engine_off'))));
     }
 
     const installBanner = st.status && !st.status.ytdlp ? h('div', { class: 'sto-card row gap wrap' },
@@ -91,7 +102,7 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
         h('b', {}, t('yt_install_title')),
         h('p', { class: 'muted small' }, t('yt_install_hint'))),
       btn(t('yt_install_btn'), 'download', async () => {
-        const b = busy(t('yt_installing'), 'yt-dlp');
+        const b = busy(t('yt_installing'), '');
         try {
           const r = await P.yt.installYtDlp();
           if (r?.ok) {
@@ -131,6 +142,31 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
       if (res.resolutions?.length && !res.resolutions.includes(st.resolution)) {
         st.resolution = res.resolutions[0];
       }
+      onRefresh();
+    };
+
+    const downloadAll = async () => {
+      if (!st.info?.playlist?.length || st.downloading) return;
+      const list = st.info.playlist;
+      st.downloading = true;
+      st.batch = { index: 0, total: list.length, ok: 0 };
+      onRefresh();
+      const dest = st.destDir || (st.mode === 'audio' ? st.status?.musicDir : st.status?.videosDir) || '';
+      for (let i = 0; i < list.length && st.downloading; i++) {
+        st.batch.index = i + 1;
+        st.prog = { pct: 0, phase: t('yt_playlist_progress', i + 1, list.length) };
+        onRefresh();
+        const res = await P.yt.download({ url: list[i].url, mode: st.mode, resolution: st.resolution, videoFormat: st.videoFormat, audioFormat: st.audioFormat, subtitles: [], dest });
+        if (res?.cancelled) break;
+        if (res?.ok && res.file) {
+          st.batch.ok++;
+          st.history.unshift({ title: list[i].title, file: res.file, mode: st.mode, dir: res.dir, time: Date.now() });
+          onMediaAdded?.(res.file, st.mode);
+        }
+      }
+      toast(t('yt_playlist_done', st.batch.ok), 'ok', 5000);
+      st.downloading = false;
+      st.batch = null;
       onRefresh();
     };
 
@@ -179,7 +215,18 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
     let previewCard = null;
     if (st.info?.isPlaylist) {
       previewCard = h('div', { class: 'sto-card col gap-sm' },
-        h('h4', {}, `${t('yt_playlist_found')}: ${st.info.title} (${st.info.playlist.length})`),
+        h('div', { class: 'row gap-sm wrap' },
+          h('h4', { class: 'grow', style: { margin: 0 } }, `${t('yt_playlist_found')}: ${st.info.title} (${st.info.playlist.length})`),
+          segmented([
+            { value: 'video', label: t('yt_mode_video'), icon: 'film' },
+            { value: 'audio', label: t('yt_mode_audio'), icon: 'music' },
+          ], st.mode, (v) => { st.mode = v; if (st.status) st.destDir = v === 'audio' ? st.status.musicDir : st.status.videosDir; onRefresh(); }, 'sm'),
+          st.downloading
+            ? btn(t('cancel'), 'x', () => { st.downloading = false; P.yt.cancel(); }, 'ghost sm danger')
+            : btn(t('yt_download_all'), 'download', downloadAll, 'primary sm')),
+        st.downloading ? h('div', { class: 'col gap-sm' },
+          h('div', { class: 'yt-prog-bar' }, h('div', { id: 'yt-prog-fill', class: 'yt-prog-fill', style: { width: `${Math.round((st.prog?.pct || 0) * 100)}%` } })),
+          h('small', { id: 'yt-prog-text', class: 'mono muted' }, st.batch ? t('yt_playlist_progress', st.batch.index, st.batch.total) : '')) : null,
         h('div', { class: 'mus-list' }, st.info.playlist.map((entry, idx) =>
           h('div', { class: 'mus-row', onclick: () => inspectNow(entry.url) },
             h('span', { class: 'mono small muted' }, String(idx + 1).padStart(2, '0')),
@@ -220,12 +267,13 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
               resList.slice(0, 6).map((r) => h('button', { class: `chip sm ${st.resolution === r ? 'on' : ''}`, onclick: () => { st.resolution = r; onRefresh(); } }, `${r}p`)))),
           h('div', { class: 'col gap-sm' },
             h('span', { class: 'small muted' }, t('yt_format')),
-            h('div', { class: 'vid-presets' }, ['mp4', 'mkv', 'webm'].map((f) =>
+            h('div', { class: 'vid-presets' }, (isAndroid ? ['mp4'] : ['mp4', 'mkv', 'webm']).map((f) =>
               h('button', { class: `chip sm ${st.videoFormat === f ? 'on' : ''}`, onclick: () => { st.videoFormat = f; onRefresh(); } }, f.toUpperCase()))))) :
         h('div', { class: 'col gap-sm' },
           h('span', { class: 'small muted' }, t('yt_audio_format')),
-          h('div', { class: 'vid-presets' }, ['mp3', 'm4a', 'flac', 'wav', 'opus'].map((f) =>
-            h('button', { class: `chip sm ${st.audioFormat === f ? 'on' : ''}`, onclick: () => { st.audioFormat = f; onRefresh(); } }, f.toUpperCase())))),
+          h('div', { class: 'vid-presets' }, (isAndroid || !st.status?.ffmpeg ? ['best'] : ['best', 'flac', 'wav', 'm4a', 'mp3', 'opus']).map((f) =>
+            h('button', { class: `chip sm ${st.audioFormat === f ? 'on' : ''}`, title: f === 'best' ? t('yt_audio_best_hint') : '', onclick: () => { st.audioFormat = f; onRefresh(); } }, f === 'best' ? t('yt_audio_best') : f.toUpperCase()))),
+          info.audioInfo ? h('small', { class: 'muted' }, [info.audioInfo.codec, info.audioInfo.abr ? `${info.audioInfo.abr} kbps` : '', info.audioInfo.asr ? `${(info.audioInfo.asr / 1000).toFixed(1)} kHz` : ''].filter(Boolean).join(' · ')) : null),
         info.subtitles?.length ? h('div', { class: 'col gap-sm' },
           h('div', { class: 'row gap-sm wrap' },
             h('b', { class: 'small' }, `${t('yt_subtitles')} (${st.selectedSubs.length})`),
@@ -262,7 +310,8 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
           btn(t('yt_open_media'), 'play', () => onOpenMedia?.(item.file, item.mode), 'primary xs'),
           btn(t('reveal_in_folder'), 'folder', () => P.fs.reveal?.(item.file), 'ghost xs'))))) : null;
 
-    return h('div', { class: 'col gap' }, header, installBanner, urlCard, previewCard, histCard);
+    const androidNote = isAndroid ? h('small', { class: 'muted' }, t('yt_android_note')) : null;
+    return h('div', { class: 'col gap' }, header, installBanner, urlCard, androidNote, previewCard, histCard);
   }
 
   // ---------- Aba 2: Estúdio Rebalance (Separação Voz/Instrumental + Mixer ao Vivo) ----------

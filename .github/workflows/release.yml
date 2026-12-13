@@ -66,6 +66,8 @@ jobs:
       - name: Ferramentas de empacotamento (rpm, pacman, ícones)
         run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd librsvg2-bin
       - run: npm ci
+      - name: Motor de download e conversão embutido (Linux x64)
+        run: node packaging/fetch-tools.mjs linux x64
       - run: npx electron-builder --linux deb rpm pacman AppImage --x64 --publish never
       - name: Instalador por usuário (dois cliques, .run e .tar.gz)
         run: bash packaging/build-instalador.sh
@@ -89,6 +91,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - name: Motor de download e conversão embutido (Windows x64)
+        run: node packaging/fetch-tools.mjs win32 x64
       - run: npx electron-builder --win nsis --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
@@ -112,6 +116,8 @@ jobs:
         env:
           npm_config_arch: ${{ matrix.arch }}
           npm_config_cpu: ${{ matrix.arch }}
+      - name: Motor de download e conversão embutido (macOS ${{ matrix.arch }})
+        run: node packaging/fetch-tools.mjs darwin ${{ matrix.arch }}
       - run: npx electron-builder --mac dmg --${{ matrix.arch }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

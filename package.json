@@ -25,7 +25,8 @@
     "dist:linux": "electron-builder --linux --publish never",
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never",
-    "android": "bash android/build-apk.sh debug dist"
+    "android": "bash android/build-apk.sh debug dist",
+    "tools": "node packaging/fetch-tools.mjs"
   },
   "devDependencies": {
     "electron": "^44.12.2",
@@ -45,6 +46,7 @@
       "main.js",
       "preload.js",
       "updater.js",
+      "media-tools.js",
       "src/**/*",
       "licenses/**/*",
       "CHANGELOG.md",
@@ -269,6 +271,16 @@
     "dmg": {
       "title": "GCP-Fluid Mídia ${version}",
       "sign": false
-    }
+    },
+    "extraResources": [
+      {
+        "from": "vendor/bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asarUnpack": []
   }
 }

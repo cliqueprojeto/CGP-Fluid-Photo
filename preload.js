@@ -22,13 +22,16 @@ contextBridge.exposeInMainWorld('prisma', {
   fetchText: call('net:fetch-text'),
   webSearch: call('net:search-web'),
   fetchPage: call('net:fetch-page'),
-  audio: { hasAI: call('audio:has-ai'), separateAI: call('audio:separate-ai') },
+  audio: { hasAI: call('audio:has-ai'), separateAI: call('audio:separate-ai'), probe: call('audio:probe') },
+  tags: { canWrite: call('tags:can-write'), write: call('tags:write') },
+  volumes: { list: call('fs:volumes'), listMedia: call('fs:list-volume'), importMedia: call('fs:import-media'), cancel: call('fs:import-cancel'), onProgress: on('import-progress') },
   yt: {
     status: call('yt:status'),
     installYtDlp: call('yt:install-ytdlp'),
     inspect: call('yt:inspect'),
     download: call('yt:download'),
     cancel: call('yt:cancel'),
+    update: call('yt:update'),
     onProgress: on('yt-progress'),
   },
   theme: {
