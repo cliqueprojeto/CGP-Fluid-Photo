@@ -1381,3 +1381,6 @@ if ('mediaSession' in navigator) {
     } catch { /* sem suporte */ }
   });
 }
+
+// Estado do player para o Assistente (somente leitura fora daqui).
+export { player };

@@ -486,11 +486,11 @@ const IMAGE_TOOLS = ['remove_objects', 'remove_people', 'remove_background', 'ge
 // vision false: o modelo não recebe imagens. fallbacks: outros modelos
 // configurados, tentados em ordem se o escolhido falhar. Devolve
 // { text, tools } (quantas ferramentas rodaram).
-export async function runAgent({ provider, model, lang, history, userText, getImage, execTool, onEvent, maxSteps = 10, signal, vision = true, onNoVision, fallbacks = [] }) {
+export async function runAgent({ provider, model, lang, history, userText, getImage, execTool, onEvent, maxSteps = 10, signal, vision = true, onNoVision, fallbacks = [], tools: toolList = null, system = null }) {
   const messages = history;
   let seeing = vision;
   if (!seeing) stripImages(messages);
-  const snap = (max) => (seeing ? getImage(max) : null);
+  const snap = (max) => (seeing && getImage ? getImage(max) : null);
   const first = snap();
   messages.push({ role: 'user', content: userText, images: first ? [first.dataURL] : [] });
   const models = [{ provider, model }, ...fallbacks.filter((f) => f && !(f.provider === provider && f.model === model))];
@@ -503,7 +503,7 @@ export async function runAgent({ provider, model, lang, history, userText, getIm
       // Histórico de outro provedor: usa só os campos comuns (sem o formato bruto).
       for (const m of messages) if (m.raw && m.rawProvider && m.rawProvider !== cur.provider) delete m.raw;
       try {
-        res = await chat({ provider: cur.provider, model: cur.model, system: agentSystem(lang, seeing), messages, tools: AGENT_TOOLS, maxTokens: 4096 });
+        res = await chat({ provider: cur.provider, model: cur.model, system: system ? system(seeing) : agentSystem(lang, seeing), messages, tools: toolList || AGENT_TOOLS, maxTokens: 4096 });
         break;
       } catch (err) {
         const msg = String(err?.message || err);

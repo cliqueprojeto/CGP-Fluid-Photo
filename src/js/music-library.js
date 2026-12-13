@@ -113,6 +113,8 @@ function fmtLong(sec) {
 
 // Faixa atual destacada na lista sem redesenhar a biblioteca inteira.
 if (typeof window !== 'undefined') {
+  // Abrir direto numa aba (Assistente, atalhos): vale na próxima renderização.
+  window.addEventListener('gcp-music-tab', (e) => { const s = st(); s.sub = e.detail; s.group = null; s.folder = null; persist(); });
   window.addEventListener('gcp-music-track', (e) => {
     const p = e.detail?.path;
     for (const r of document.querySelectorAll('.mus-row[data-path]')) r.classList.toggle('on', r.dataset.path === p);

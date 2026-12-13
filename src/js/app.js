@@ -593,6 +593,7 @@ function setMode(mode) {
   if (!activeVid) requestAnimationFrame(() => fit());
   renderFloatbar();
   renderAnimBar();
+  emit('mode', mode);
 }
 
 // Simples ou Revelação: muda o painel de ajustes (os valores são os mesmos).
@@ -1096,6 +1097,20 @@ async function openFolderDialog() {
 const thumbs = new Map();
 const thumbQueue = [];
 let thumbActive = 0;
+// Áudio sem capa: cartão com cor própria do álbum, nota musical e título (nunca o ícone do app).
+function audioTile(m, item) {
+  const key = m?.album || m?.artist || item.name;
+  let hsh = 0;
+  for (const ch of String(key)) hsh = (hsh * 31 + ch.charCodeAt(0)) >>> 0;
+  const hue = hsh % 360;
+  const esc = (x) => String(x || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const cut = (x, n) => (String(x || '').length > n ? `${String(x).slice(0, n - 1)}…` : String(x || ''));
+  const title = esc(cut(m?.title || item.name.replace(/\.[^.]+$/, ''), 22));
+  const sub = esc(cut(m?.artist || (/^(PTT|AUD)-/i.test(item.name) ? 'WhatsApp' : ''), 26));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="360" viewBox="0 0 360 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},55%,34%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360},60%,16%)"/></linearGradient></defs><rect width="360" height="360" fill="url(#g)"/><circle cx="180" cy="150" r="78" fill="rgba(255,255,255,.08)"/><path d="M160 195V108l70-14v83" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/><circle cx="145" cy="195" r="17" fill="#fff" opacity=".9"/><circle cx="215" cy="177" r="17" fill="#fff" opacity=".9"/><text x="180" y="290" text-anchor="middle" font-family="system-ui,sans-serif" font-size="24" font-weight="700" fill="#fff">${title}</text><text x="180" y="322" text-anchor="middle" font-family="system-ui,sans-serif" font-size="18" fill="rgba(255,255,255,.75)">${sub}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 function thumb(item, img) {
   if (thumbs.has(item.path)) { img.src = thumbs.get(item.path); img.classList.add('ready'); return; }
   thumbQueue.push({ item, img });
@@ -1112,7 +1127,7 @@ async function pumpThumbs() {
         let url;
         if (Media.isAudio(item.name)) {
           const m = await Music.ensureTrackMeta(item);
-          url = m.cover || 'assets/icon.svg';
+          url = m.cover || audioTile(m, item);
         } else if (Media.isVideo(item.name)) {
           url = await Media.videoThumb(item);
           const badge = img.parentElement?.querySelector('.tile-vid-badge');
@@ -1153,6 +1168,7 @@ function thumbImg(item) {
 }
 
 function renderGallery() {
+  queueMicrotask(() => window.dispatchEvent(new CustomEvent('gcp-selection')));
   const g = $('#gallery');
   app.images = currentList();
   const list = app.images;
@@ -1471,6 +1487,8 @@ function syncSelection() {
 function selectionBar() {
   const n = app.gsel.size;
   if (!n) return h('div', { class: 'sel-bar', hidden: true });
+  const auds = selItems().filter((x) => Media.isAudio(x.name));
+  const onlyAudio = auds.length === n;
   return h('div', { class: 'sel-bar' },
     h('b', {}, tn('n_selected', n)),
     btn(t('select_all'), 'checkCircle', () => setSelection(app.images.map((x) => x.path)), 'ghost sm'),
@@ -1480,9 +1498,14 @@ function selectionBar() {
     btn(t('lib_marks'), 'star', (e) => { const r = e.currentTarget.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, marksMenu([...app.gsel])); }, 'ghost sm'),
     app.gsel.size >= 2 && app.gsel.size <= 4 ? btn(t('view_compare'), 'splitView', () => { app.settings.galleryView = 'compare'; saveSettings(); renderGallery(); }, 'ghost sm') : null,
     btn(t('wa_send'), 'whatsapp', () => shareSelection(), 'ghost sm wa-sm'),
-    btn(t('print_short'), 'printer', () => printGallery(), 'ghost sm'),
-    btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost sm'),
-    btn(t('collage'), 'layout', () => newCollage(selItems()), 'primary sm'),
+    auds.length ? btn(t('play'), 'play', () => Music.playTrack(auds[0], auds), 'primary sm') : null,
+    auds.length ? btn(t('mus_add_queue'), 'list', () => Music.addToQueue(auds), 'ghost sm') : null,
+    auds.length ? btn(t('mus_add_playlist'), 'plus', (e) => { const r = e.currentTarget.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, Music.playlistMenu(auds.map((x) => x.path))); }, 'ghost sm') : null,
+    auds.length === 1 ? btn(t('as_tab_transcribe'), 'type', () => openStudio({ file: auds[0].path, tab: 'transcribe' }), 'ghost sm') : null,
+    auds.length ? btn(t('as_tab_convert'), 'zap', () => openStudio({ files: auds, tab: 'convert' }), 'ghost sm') : null,
+    onlyAudio ? null : btn(t('print_short'), 'printer', () => printGallery(), 'ghost sm'),
+    onlyAudio ? null : btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost sm'),
+    onlyAudio ? null : btn(t('collage'), 'layout', () => newCollage(selItems()), auds.length ? 'ghost sm' : 'primary sm'),
     app.gsel.size >= 2 ? btn(t('slideshow'), 'slideshow', () => { const items = selItems(); openSlideshow({ items, start: 0, onExit: (i) => { const k = app.images.indexOf(items[i]); if (k >= 0) openIndex(k, 'viewer'); } }); }, 'ghost sm') : null,
     btn(t('move_to_trash'), 'trash', () => trashPaths([...app.gsel]), 'ghost sm danger sel-trash'));
 }
@@ -2680,6 +2703,17 @@ async function checkUpdates(manual = false) {
   ]);
 }
 app.hooks.checkUpdates = (manual) => checkUpdates(manual);
+// Assistente em todos os contextos (galeria, músicas, pessoas, ferramentas).
+Object.assign(app.hooks, {
+  currentList: () => currentList(),
+  renderGallery: () => { renderSidebar(); if (app.mode === 'gallery') renderGallery(); },
+  selectSource: (id) => selectSource(id),
+  setMode: (m) => setMode(m),
+  openTargets: (list) => openTargets(list),
+  refreshSources: () => refreshSources(true).then(() => { renderSidebar(); if (app.mode === 'gallery') renderGallery(); }),
+  printGallery: () => printGallery(),
+  onMediaSaved: (dest) => window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, '') } })),
+});
 async function installUpdate() {
   const u = app.update;
   if (!u) return;

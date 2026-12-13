@@ -3,7 +3,8 @@
 import { app, emit, on, saveSettings } from './state.js';
 import { t, lang } from './i18n.js';
 import { h, $, iconEl, iconBtn, btn, toast } from './ui.js';
-import { runAgent } from './ai.js';
+import { runAgent, AGENT_TOOLS, agentSystem } from './ai.js';
+import { MEDIA_TOOLS, MEDIA_TOOL_NAMES, mediaSystem, execMediaTool } from './assistant-media.js';
 import { openAISetup } from './dialogs.js';
 import { localIntent, isStrongIntent } from './intent.js';
 import { errorLine } from './errors.js';
@@ -21,10 +22,24 @@ export function initAssistant() {
   on('lang', render);
   on('target', refreshTarget);
   on('doc-changed', refreshTarget);
+  on('mode', () => { refreshTarget(); refreshQuick(); renderMessages(); });
+  window.addEventListener('gcp-selection', () => { refreshTarget(); refreshQuick(); });
+}
+function refreshQuick() {
+  const el = $('#as-quick');
+  if (el) el.replaceWith(quickBar());
 }
 
-// Linha sob o título: onde o assistente vai editar (a camada ativa ou a foto).
+// Com uma foto aberta no visualizador/editor o foco é a imagem; no resto do app
+// (galeria, músicas, vídeos, pessoas…) o foco é a seleção ou o que está na tela.
+const imageMode = () => !!app.doc && app.mode !== 'gallery';
+// Linha sob o título: onde o assistente vai agir (camada, foto ou seleção da galeria).
 function targetLine() {
+  if (!imageMode()) {
+    const n = app.gsel?.size || 0;
+    return h('div', { class: 'as-target', id: 'as-target', title: t('as_ctx_hint') },
+      iconEl(n ? 'checkCircle' : 'grid', 13), h('span', {}, t('as_ctx_focus')), h('b', {}, n ? t('as_ctx_selected', n) : t('as_ctx_screen')));
+  }
   const o = app.doc ? activeLayer() : null;
   return h('div', { class: `as-target ${o ? 'on-layer' : ''}`, id: 'as-target', title: t('target_hint') },
     iconEl(o ? 'layers' : 'image', 13), h('span', {}, t('target_editing')), h('b', {}, o ? layerName(o) : t('layer_background_photo')));
@@ -35,6 +50,21 @@ function refreshTarget() {
 }
 
 function model() { return app.settings.ai?.agent; }
+
+// Atalhos do contexto de mídia (galeria, músicas…): viram pedidos para o agente.
+const MEDIA_QUICK = [
+  { id: 'aq_play_sel', icon: 'play', prompt: 'aq_play_sel_p' },
+  { id: 'aq_best', icon: 'star', prompt: 'aq_best_p' },
+  { id: 'aq_playlist', icon: 'list', prompt: 'aq_playlist_p' },
+  { id: 'aq_fix_tags', icon: 'tags', prompt: 'aq_fix_tags_p' },
+  { id: 'aq_transcribe', icon: 'type', prompt: 'aq_transcribe_p' },
+  { id: 'aq_summary', icon: 'info', prompt: 'aq_summary_p' },
+];
+function quickBar() {
+  const list = imageMode() ? QUICK.map((q) => ({ ...q, label: t(q.id), run: () => quick(q) }))
+    : MEDIA_QUICK.map((q) => ({ ...q, label: t(q.id), run: () => { const inp = $('#assistant .as-input'); if (inp) { inp.value = t(q.prompt); submit(inp); } } }));
+  return h('div', { class: 'as-quick', id: 'as-quick' }, list.map((q) => h('button', { class: 'qchip', onclick: q.run }, iconEl(q.icon, 13), q.label)));
+}
 
 const QUICK = [
   { id: 'q_enhance', icon: 'autofix', action: 'auto_enhance' },
@@ -60,7 +90,7 @@ function render() {
   const send = iconBtn('send', t('send'), () => submit(input), 'primary');
   input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(input); } });
   root.append(head, targetLine(), msgs,
-    h('div', { class: 'as-quick' }, QUICK.map((q) => h('button', { class: 'qchip', onclick: () => quick(q) }, iconEl(q.icon, 13), t(q.id)))),
+    quickBar(),
     h('div', { class: 'as-compose' }, input, send));
   renderMessages();
 }
@@ -76,8 +106,8 @@ function renderMessages() {
   if (!history.filter((x) => x.role === 'user' || (x.role === 'assistant' && x.content)).length) {
     box.append(h('div', { class: 'as-empty' },
       h('div', { class: 'as-orb' }, iconEl('ai', 26)),
-      h('b', {}, t('assistant_hello')),
-      h('p', { class: 'muted' }, model() ? t('assistant_intro') : t('assistant_intro_nokey')),
+      h('b', {}, imageMode() ? t('assistant_hello') : t('as_hello_media')),
+      h('p', { class: 'muted' }, imageMode() ? (model() ? t('assistant_intro') : t('assistant_intro_nokey')) : (model() ? t('as_intro_media') : t('as_need_ai_media'))),
       model() ? null : btn(t('configure_ai'), 'key', () => openAISetup(), 'primary')));
   }
   for (const m of history) {
@@ -133,9 +163,9 @@ async function runLocal(acts, afterAI) {
 async function submit(input) {
   const text = input.value.trim();
   if (!text || running) return;
-  if (!app.doc) { toast(t('open_first'), 'info'); return; }
   const m = model();
-  const local = localIntent(text);
+  const imgMode = imageMode();
+  const local = imgMode ? localIntent(text) : null;
   input.value = '';
   const ctrl = new AbortController();
   running = ctrl;
@@ -144,7 +174,7 @@ async function submit(input) {
   try {
     if (!m) {
       if (local) await runLocal(local, false);
-      else history.push({ role: 'assistant', content: t('as_need_ai') });
+      else history.push({ role: 'assistant', content: imgMode ? t('as_need_ai') : t('as_need_ai_media') });
       return;
     }
     let res;
@@ -153,10 +183,12 @@ async function submit(input) {
     try {
       res = await runAgent({
         provider: m.provider, model: m.model, lang: lang(), history: conv, userText: withTarget(text), signal: ctrl.signal,
-        vision: canSee(m), fallbacks: fallbackModels(m),
+        vision: imgMode && canSee(m), fallbacks: fallbackModels(m),
         onNoVision: (cur) => { markNoVision(cur); history.push({ role: 'event', text: t('as_no_vision', cur.model) }); renderMessages(); },
-        getImage: (max = 1024) => app.hooks.snapshot?.(max),
-        execTool: (name, args) => app.hooks.execTool(name, args),
+        getImage: imgMode ? (max = 1024) => app.hooks.snapshot?.(max) : null,
+        tools: imgMode ? [...AGENT_TOOLS, ...MEDIA_TOOLS.filter((x) => !['open_media'].includes(x.name))] : MEDIA_TOOLS,
+        system: imgMode ? (seeing) => `${agentSystem(lang(), seeing)}\n- Besides editing the open image you can also use the media tools (music player, library, selection, conversion, audio tools).` : () => mediaSystem(lang()),
+        execTool: (name, args) => (MEDIA_TOOL_NAMES.has(name) ? execMediaTool(name, args) : app.hooks.execTool(name, args)),
         onEvent: (ev) => {
           if (ev.type === 'text') history.push({ role: 'assistant', content: ev.text });
           else if (ev.type === 'tool') history.push({ role: 'event', text: t(`tool_name_${ev.name}`, ev.name) });
@@ -190,6 +222,7 @@ async function submit(input) {
 
 // Diz ao modelo qual é o alvo: com uma camada ativa, a imagem enviada é só ela.
 function withTarget(text) {
+  if (!imageMode()) return text;
   const o = activeLayer();
   if (!o) return text;
   return `${text}\n\n[Context: the user selected the layer "${layerName(o)}". The attached image shows ONLY this layer, and every edit, position and coordinate applies only to it. Do not edit the photo behind it.]`;
