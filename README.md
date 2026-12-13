@@ -131,6 +131,7 @@ Baixe o arquivo do seu sistema na [página da última versão](https://github.co
 | **Fedora, openSUSE, RHEL** | `GCP-Fluid-Midia-x.y.z-x86_64.rpm` | Dê dois cliques e escolha **Instalar**. |
 | **Arch, BigLinux, Manjaro** | `GCP-Fluid-Midia-x.y.z-x86_64.pkg.tar.zst` | Dê dois cliques (abre no gerenciador de pacotes) e confirme. |
 | **Linux, instalação por usuário** | `Instalar-GCP-Fluid-Photo` | Dê dois cliques no gerenciador de arquivos. |
+| **Arch, BigLinux, Omarchy e outros (pacote `.tar.gz`)** | `gcp-fluid-photo-x.y.z.tar.gz` | Descompacte e rode `install.sh` (instala só para o seu usuário, com atalho no menu e atualização automática). |
 | **Qualquer Linux** | `GCP-Fluid-Midia-x.y.z-x86_64.AppImage` | Torne executável e dê dois cliques. |
 
 `SHA256SUMS`, na mesma página, traz a soma de verificação de cada arquivo.
@@ -168,6 +169,9 @@ sudo pacman -U GCP-Fluid-Midia-*-x86_64.pkg.tar.zst
 
 # Linux, instalação por usuário (sem senha)
 bash GCP-Fluid-Photo-*.run
+
+# Arch / BigLinux / Omarchy e outros: pacote .tar.gz
+tar -xzf gcp-fluid-photo-*.tar.gz && bash gcp-fluid-photo/install.sh
 
 # AppImage
 chmod +x GCP-Fluid-Midia-*-x86_64.AppImage && ./GCP-Fluid-Midia-*-x86_64.AppImage
