@@ -1352,7 +1352,7 @@ export function openTrackMetaDialog(item, onSaved) {
 }
 
 // Atalhos de teclado do player (fora de campos de texto)
-document.addEventListener('keydown', (e) => {
+if (typeof document !== 'undefined') document.addEventListener('keydown', (e) => {
   if (!currentTrack() || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (e.key === 'MediaPlayPause') { e.preventDefault(); toggleMusicPlay(); }
   else if (e.key === 'MediaTrackNext') { e.preventDefault(); stepTrack(1); }

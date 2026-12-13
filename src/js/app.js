@@ -125,7 +125,7 @@ async function init() {
     }).catch(() => {});
   }
   // Gancho só para o modo de captura (verificação visual automatizada).
-  if (info.screenshot) window.__prisma = { app, addFolder, selectSource, renderGallery, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
+  if (info.screenshot) window.__prisma = { app, openMovie, addFolder, selectSource, renderGallery, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
   if (app.settings.updates && !info.screenshot) checkUpdates();
 }
 
@@ -330,6 +330,7 @@ function renderSidebar() {
         toolTile('download', t('yt_short'), t('yt_nav'), () => selectSource('view:yt'), app.source === 'view:yt'),
         toolTile('zap', t('conv_short'), t('conv_title'), () => Conv.openConverterDialog(selItems())),
         toolTile('mic', t('as_tile'), t('audio_studio'), () => openStudio()),
+        toolTile('film', t('mv_tile'), t('mv_title'), () => openMovie(selItems())),
         toolTile('layout', t('collage_short'), t('new_collage'), () => newCollage(selItems())),
         toolTile('qr', 'QR', t('qr_title'), () => openQR()))),
     h('div', { class: 'side-scroll' },
@@ -1506,6 +1507,8 @@ function selectionBar() {
     onlyAudio ? null : btn(t('print_short'), 'printer', () => printGallery(), 'ghost sm'),
     onlyAudio ? null : btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost sm'),
     onlyAudio ? null : btn(t('collage'), 'layout', () => newCollage(selItems()), auds.length ? 'ghost sm' : 'primary sm'),
+    onlyAudio ? null : btn(t('mv_create'), 'film', () => openMovie(selItems()), 'ghost sm'),
+    onlyAudio || app.gsel.size < 2 ? null : btn(t('mv_magic'), 'sparkles', () => openMovie(selItems(), { magic: true }), 'ghost sm'),
     app.gsel.size >= 2 ? btn(t('slideshow'), 'slideshow', () => { const items = selItems(); openSlideshow({ items, start: 0, onExit: (i) => { const k = app.images.indexOf(items[i]); if (k >= 0) openIndex(k, 'viewer'); } }); }, 'ghost sm') : null,
     btn(t('move_to_trash'), 'trash', () => trashPaths([...app.gsel]), 'ghost sm danger sel-trash'));
 }
@@ -1572,9 +1575,26 @@ function printGallery(preset = {}) {
 function openStudio(opts = {}) {
   import('./audio-studio.js').then((A) => A.openAudioStudio({
     ...opts,
-    onSaved: (dest) => window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, ''), refresh: true } })),
+    onSaved: (dest) => {
+      window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, ''), refresh: true } }));
+      opts.onSaved?.(dest);
+    },
   }));
 }
+
+// Editor de Filmes: fotos, vídeos e músicas viram um filme (seleção ou pasta atual).
+function openMovie(items = selItems(), opts = {}) {
+  return import('./movie.js').then((Mv) => Mv.openMovieEditor({
+    items,
+    magic: opts.magic,
+    hooks: {
+      currentList: () => app.images,
+      openStudio: (o) => openStudio(o),
+      onSaved: (dest) => window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, ''), refresh: true } })),
+    },
+  }));
+}
+app.hooks.openMovie = (items, opts) => openMovie(items || selItems(), opts);
 
 function tileMenu(e, i) {
   const it = app.images[i];
@@ -1594,6 +1614,7 @@ function tileMenu(e, i) {
       { label: t('as_tab_transcribe'), icon: 'type', action: () => openStudio({ file: it.path, tab: 'transcribe' }) },
       { label: t('as_tab_convert'), icon: 'zap', action: () => openStudio({ files: app.gsel.size > 1 && app.gsel.has(it.path) ? selItems().filter((x) => Media.isAudio(x.name)) : [it], tab: 'convert' }) },
     ] : []),
+    { label: app.gsel.size > 1 && app.gsel.has(it.path) ? t('mv_create_sel') : t('mv_create'), icon: 'film', action: () => openMovie(app.gsel.size > 1 && app.gsel.has(it.path) ? selItems() : [it]) },
     { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(it.path) },
     '-',
     { head: t('wa_share') },

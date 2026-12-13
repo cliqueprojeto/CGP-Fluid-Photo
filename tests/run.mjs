@@ -952,5 +952,111 @@ await test('Música 2.1: correspondência rigorosa, inferência de pasta, extra�
   assert.equal(mixWav.length, 44 + N * 4);
 });
 
+console.log('Editor de Filmes');
+const MV = await import(path.join(JS, 'movie-model.js'));
+const mkProj = () => {
+  const p = MV.newProject();
+  p.clips.push(MV.makeClip({ kind: 'video', path: '/a.mp4', duration: 10 }, { tdur: 1 }));
+  p.clips.push(MV.makeClip({ kind: 'photo', path: '/b.jpg' }, { dur: 4, tdur: 1 }));
+  p.clips.push(MV.makeClip({ kind: 'title', title: 'Fim' }, { dur: 3, trans: 'none' }));
+  return p;
+};
+await test('linha do tempo: transições sobrepõem clipes vizinhos', () => {
+  const p = mkProj();
+  const L = MV.layout(p);
+  assert.equal(L[0].start, 0);
+  assert.equal(L[1].start, 9); // 10 - 1 de transição
+  assert.equal(L[2].start, 12); // 9 + 4 - 1
+  assert.equal(MV.totalLength(p), 15);
+  assert.equal(L[0].vEnd, L[1].vStart); // blocos contíguos na tela
+});
+await test('quadro no meio da transição tem duas camadas e progresso', () => {
+  const p = mkProj();
+  const fr = MV.frameAt(p, 9.5);
+  assert.equal(fr.layers.length, 2);
+  assert.equal(fr.trans.type, 'cross');
+  assert.ok(Math.abs(fr.trans.prog - 0.5) < 1e-9);
+  assert.equal(MV.frameAt(p, 5).layers.length, 1);
+});
+await test('dividir clipe de vídeo preserva o total e os pontos de corte', () => {
+  const p = mkProj();
+  const before = MV.totalLength(p);
+  const i = MV.splitAt(p, 4);
+  assert.equal(i, 1);
+  assert.equal(p.clips[0].out, 4);
+  assert.equal(p.clips[1].in, 4);
+  assert.equal(p.clips[0].trans.type, 'none');
+  assert.ok(Math.abs(MV.totalLength(p) - before) < 1e-9);
+  assert.equal(MV.splitAt(p, 0.1), -1); // perto da borda não divide
+});
+await test('velocidade, aparar e mover clipes', () => {
+  const p = mkProj();
+  p.clips[0].speed = 2;
+  assert.equal(MV.clipLen(p.clips[0]), 5);
+  MV.trimClip(p.clips[0], 'start', 1); // 1 s na linha do tempo = 2 s na fonte
+  assert.equal(p.clips[0].in, 2);
+  MV.trimClip(p.clips[1], 'end', 2);
+  assert.equal(p.clips[1].dur, 6);
+  const id = p.clips[2].id;
+  MV.moveClip(p, 2, 0);
+  assert.equal(p.clips[0].id, id);
+  assert.equal(MV.sourceTime(p.clips[1], 1), 4);
+});
+await test('música: fades, abaixamento sob fala e ajuste ao filme', () => {
+  const p = mkProj();
+  const a = MV.makeAudio({ path: '/m.mp3', duration: 120 }, { kind: 'music' });
+  MV.fitAudio(p, a);
+  assert.equal(a.len, 15);
+  assert.equal(MV.audioGainAt(p, a, 0, {}), 0);
+  const full = MV.audioGainAt(p, a, 8, {});
+  assert.ok(full > 0.79 && full <= 0.8);
+  assert.ok(MV.audioGainAt(p, a, 8, { voice: true }) < full * 0.3);
+  assert.equal(MV.audioGainAt(p, a, 20, {}), 0);
+});
+await test('filme mágico: ordem por data, abertura, encerramento e tema', () => {
+  const p = MV.magicMovie([
+    { kind: 'photo', path: '/2.jpg', date: 2 },
+    { kind: 'video', path: '/1.mp4', date: 1, duration: 30 },
+  ], { title: 'Viagem', ending: 'Fim', theme: 'travel', pace: 'fast' });
+  assert.deepEqual(p.clips.map((c) => c.kind), ['title', 'video', 'photo', 'title']);
+  assert.equal(p.clips[1].out - p.clips[1].in, 4);
+  assert.equal(p.look, 'vivid');
+  assert.equal(p.clips[3].text.style, 'credits');
+  assert.equal(p.clips.at(-1).trans.type, 'none');
+  assert.ok(MV.sanitizeProject(JSON.parse(JSON.stringify(p))).clips.length === 4);
+});
+await test('tamanhos de saída sempre pares e na proporção', () => {
+  assert.deepEqual(MV.outputSize('16:9', 1080), { w: 1920, h: 1080 });
+  assert.deepEqual(MV.outputSize('9:16', 1080), { w: 1080, h: 1920 });
+  assert.deepEqual(MV.outputSize('4:5', 720), { w: 720, h: 900 });
+});
+
+console.log('Áudio, tags e pessoas');
+const FX = await import(path.join(JS, 'audio-fx.js'));
+await test('efeitos de áudio: cortar, inserir, normalizar, WAV', () => {
+  const sr = 8000;
+  const ch = [new Float32Array(sr).map((_, i) => 0.25 * Math.sin((2 * Math.PI * 440 * i) / sr))];
+  const b = { sr, ch };
+  assert.equal(FX.length(FX.cut(b, 0, sr / 2)), sr / 2);
+  assert.equal(FX.length(FX.insert(b, sr / 2, FX.silenceClip(sr, 0.5))), sr * 1.5);
+  const n = FX.normalize(b, -1);
+  assert.ok(Math.abs(FX.peak(n) - 10 ** (-1 / 20)) < 0.01);
+  const wav = FX.encodeWav(b, 16);
+  assert.equal(String.fromCharCode(...wav.subarray(0, 4)), 'RIFF');
+  assert.equal(wav.length, 44 + sr * 2);
+});
+const TE = await import(path.join(JS, 'tag-editor.js'));
+await test('editor de tags: nome do arquivo ↔ tags', () => {
+  assert.deepEqual(TE.parseFilename('01 - Banda - Música Boa.mp3', '{track} - {artist} - {title}'), { track: '1', artist: 'Banda', title: 'Música Boa' });
+  assert.equal(TE.renderName('{track} - {title}', { track: 3, title: 'A:B' }, 'mp3'), '03 - AB.mp3');
+  assert.equal(TE.titleCase('o rato roeu a roupa do rei de roma'), 'O Rato Roeu a Roupa do Rei de Roma');
+  assert.ok(TE.scanIssues([{ path: 'a', name: 'a.mp3', meta: { title: '', artist: 'X' } }]).some((x) => x.type === 'no_title'));
+});
+const PE = await import(path.join(JS, 'people.js'));
+await test('tags de pessoas sem duplicar por grafia diferente', () => {
+  assert.equal(PE.tagKey(' São  Paulo '), PE.tagKey('sao paulo'));
+  assert.deepEqual(PE.normalizeTags(['Família', 'familia', ' FAMÍLIA ', 'Praia']), ['Família', 'Praia']);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

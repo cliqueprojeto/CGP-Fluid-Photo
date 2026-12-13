@@ -568,6 +568,45 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     return { ok: true, output: out };
   });
 
+  // Finaliza um filme do Editor de Filmes em MP4 universal (H.264 + AAC), que
+  // abre em qualquer celular, TV, WhatsApp e redes sociais.
+  handle('video:finish-mp4', async (input, opts = {}) => {
+    const ff = findFfmpeg();
+    if (!ff) return { ok: false, reason: 'no-ffmpeg' };
+    let src = input, tmpIn = null;
+    if (input && typeof input === 'object' && input.bytes) {
+      tmpIn = path.join(os.tmpdir(), `gcp-movie-${process.pid}-${Date.now()}.${String(input.ext || 'webm').replace(/[^a-z0-9]/gi, '')}`);
+      await fsp.writeFile(tmpIn, Buffer.from(input.bytes));
+      src = tmpIn;
+    }
+    if (typeof src !== 'string' || !fs.existsSync(src)) return { ok: false, error: 'Arquivo não encontrado.' };
+    const out = String(opts.output || src.replace(/\.[^.\\/]+$/, '') + '.mp4');
+    const part = `${out}.gcp-part.mp4`;
+    const fps = Math.min(60, Math.max(12, Number(opts.fps) || 30));
+    const crf = opts.quality === 'max' ? 16 : opts.quality === 'normal' ? 23 : 19;
+    const args = ['-hide_banner', '-nostdin', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-r', String(fps),
+      '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', part];
+    const dur = Number(opts.duration) || 0;
+    const res = await new Promise((resolve) => {
+      const child = cp.spawn(ff, args, { ...HIDDEN });
+      convChild = child;
+      let err = '';
+      child.stdout.on('data', (d) => {
+        const m = /out_time_ms=(\d+)/.exec(String(d));
+        if (m && dur) send('convert-progress', { input: out, p: Math.min(0.99, Number(m[1]) / 1e6 / dur) });
+      });
+      child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+      child.on('error', (e) => resolve({ ok: false, error: String(e.message || e) }));
+      child.on('close', (code) => resolve(code === 0 ? { ok: true } : { ok: false, error: err.trim().split('\n').pop() || `ffmpeg ${code}` }));
+    });
+    convChild = null;
+    if (tmpIn) fsp.rm(tmpIn, { force: true }).catch(() => {});
+    if (!res.ok) { await fsp.rm(part, { force: true }).catch(() => {}); return res; }
+    await fsp.rename(part, out);
+    return { ok: true, output: out };
+  });
+
   // Informações técnicas pelo ffmpeg (formatos que o leitor em JS não cobre).
   handle('audio:probe', async (filePath) => {
     const ff = findFfmpeg();

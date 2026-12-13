@@ -112,7 +112,7 @@ function fmtLong(sec) {
 }
 
 // Faixa atual destacada na lista sem redesenhar a biblioteca inteira.
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   // Abrir direto numa aba (Assistente, atalhos): vale na próxima renderização.
   window.addEventListener('gcp-music-tab', (e) => { const s = st(); s.sub = e.detail; s.group = null; s.folder = null; persist(); });
   window.addEventListener('gcp-music-track', (e) => {
