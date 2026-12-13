@@ -3,6 +3,51 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.3.0] - 2026-12-13
+
+### Novo: Editor de Filmes
+- **Filmes com vários vídeos e fotos** numa linha do tempo magnética: aparar pelas bordas, dividir na agulha (`S`), reordenar arrastando, duplicar, velocidade de `0.25×` a `4×`, volume e mudo por clipe.
+- **11 transições** (dissolver, fade preto, flash branco, deslizar, empurrar, zoom, cortina, círculo, desfoque, giro e corte seco) com duração ajustável e prévia animada.
+- **8 estilos de título animado** (Clássico, Impacto, Cinema, Legenda de nome, Neon, Máquina de escrever, Minimalista e Créditos rolando), cartelas de título com fundos em degradê e texto sobre qualquer clipe.
+- **Temas de um toque** (Simples, Cinema, Memórias, Viagem, Festa, Clássico P&B e Minimal) que mudam visual, transições, títulos, fonte, faixas de cinema, vinheta e granulação.
+- **Ken Burns** automático nas fotos e **fundo desfocado** para vídeos verticais em filmes deitados (e vice-versa).
+- **Trilha sonora e narração**: músicas da biblioteca com entrada/saída suave e **abaixamento automático** sob a fala; grave a narração direto na agulha; separe o som de um vídeo.
+- **Formatos** 16:9, 9:16 (Reels, Stories, Status), 1:1, 4:5 e 21:9.
+- **Filme mágico**: escolha fotos e vídeos e o app monta o filme em ordem cronológica, com abertura, encerramento, tema e música.
+- **Exportação** com imagem e som em 480p a 1440p, 24/30/60 fps; no computador o filme sai em **MP4 H.264** que abre em qualquer celular, TV e no WhatsApp. Também salva qualquer quadro como foto.
+- Menu de contexto (botão direito e toque longo), atalhos de teclado e layout próprio para celular.
+
+### Novo: Estúdio de Áudio
+- **Gravador de voz e notas** com escolha de microfone ou interface de áudio/placa de som, modo voz ou estúdio, contagem regressiva, ganho, retorno, medidores L/R com indicador de saturação, contador grande, marcadores e salvamento automático.
+- **Editor de áudio** com forma de onda, seleção, zoom, cortar/copiar/colar, silêncio, desfazer/refazer e **efeitos base**: normalizar, redução de ruído, porta de ruído, realce de voz, compressor, limitador, equalização, graves, eco, reverb, telefone, fades, inverter e remover pausas.
+- **Áudios do WhatsApp**: abra, ouça, converta e **transcreva** (texto, legendas `.srt` e resumo com IA).
+- **Conversor de áudio aprimorado** em lote: MP3, M4A, ALAC, FLAC, WAV, Opus e OGG, com normalização, limpeza de ruído, mono, taxa de amostragem e preservação de capa e tags.
+
+### Músicas e Player audiófilo
+- Reprodução **sem intervalo entre faixas** (álbuns contínuos), modo **Hi-Fi** na taxa original do arquivo, ReplayGain, equalizador de 10 bandas, escolha da saída de áudio e karaokê em tempo real mais preciso.
+- **Músicas & Player** completo: faixas, álbuns, artistas, gêneros, anos, pastas e playlists, com filtros, ordenação, estrelas, bandeiras, seleção em lote, fila e ações rápidas.
+- **Editor de tags em lote** gravando nos arquivos, busca segura de álbum na internet com conferência faixa a faixa, **renomeador** de arquivos e **diagnóstico de metadados**.
+- **Importação de pen drive e HD externo** e cifras encontradas na busca agora importam corretamente.
+
+### Baixar & Separar
+- Motor de download **embutido** no computador e no Android, sem instalar nada à parte.
+
+### Assistente para todas as mídias
+- O assistente agora atua na galeria, em músicas, pessoas, vídeos e ferramentas, sempre **focado na seleção** (ou no que está na tela): busca, seleciona, filtra, classifica, toca e organiza músicas, corrige tags, converte, transcreve, monta filmes e abre qualquer ferramenta.
+- Sugestões rápidas que mudam conforme o contexto.
+
+### Pessoas e tags
+- Marcações de rosto no lugar certo e o **"Quem é?"** com os rostos sem nome listados abaixo da barra de detecção.
+- Nomes e tags **sugerem o que já existe** enquanto você digita, sem duplicar por acento ou maiúsculas.
+- **Gerenciar tags**: renomear, juntar grafias diferentes e remover em todas as pessoas.
+
+### Interface
+- **Filtro rápido por tipo de mídia** em Todas as mídias.
+- **Ações rápidas** com botão direito e toque longo em toda a galeria.
+- **Copiar e colar** e **compartilhar no WhatsApp** a partir dos menus.
+- **Botão e gesto de voltar** no celular fecham telas e voltam um passo por vez.
+- Avisos e diálogos sempre na frente; elementos que estouravam a tela foram corrigidos.
+
 ## [2.2.3] - 2026-12-13
 
 ### Corrigido (Editor de Vídeo e Progresso)
@@ -18,16 +63,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [2.2.1] - 2026-12-13
 
 ### Melhorias de UI/UX na Barra Lateral
-- **Navegação da Biblioteca muito mais ampla e fluida**: os utilitários (**YT & Rebalance**, **Conversor**, **Colagem/HQ** e **QR Code**) agora ficam em um **dock horizontal compacto de 4 botões** logo abaixo de **Abrir Arquivo + Importar pasta**, e os atalhos de rodapé (**IA**, **Temas**, **Configurações**, **Atalhos**, **Apoie** e **Sobre**) foram consolidados em uma barra limpa de ícones — liberando mais de 340 px de altura para navegar com folga por Biblioteca, Coleções, Tipos de Mídia, Catálogos e Pastas.
+- **Navegação da Biblioteca muito mais ampla e fluida**: os utilitários (**Baixar & Separar**, **Conversor**, **Colagem/HQ** e **QR Code**) agora ficam em um **dock horizontal compacto de 4 botões** logo abaixo de **Abrir Arquivo + Importar pasta**, e os atalhos de rodapé (**IA**, **Temas**, **Configurações**, **Atalhos**, **Apoie** e **Sobre**) foram consolidados em uma barra limpa de ícones — liberando mais de 340 px de altura para navegar com folga por Biblioteca, Coleções, Tipos de Mídia, Catálogos e Pastas.
 
 ## [2.2.0] - 2026-12-13
 
-### YT & Rebalance Studio integrado ao GCP-Fluid Mídia
-- **Download de Vídeos e Músicas (YouTube, Vimeo, SoundCloud e links HTTPS diretos)**: cole o link, analise título, miniatura, canal, duração e playlists; escolha **Vídeo** (`MP4`, `MKV`, `WebM` + resolução até 4K/1080p/720p/480p/360p) salvando automaticamente em **Vídeos**, ou **Música/Áudio** (`MP3`, `M4A`, `FLAC`, `WAV`, `Opus` com capa e metadados) salvando automaticamente em **Músicas**.
+### Baixar & Separar integrado ao GCP-Fluid Mídia
+- **Download de Vídeos e Músicas (sites de vídeo e música e links diretos)**: cole o link, analise título, miniatura, canal, duração e playlists; escolha **Vídeo** (`MP4`, `MKV`, `WebM` + resolução até 4K/1080p/720p/480p/360p) salvando automaticamente em **Vídeos**, ou **Música/Áudio** (`MP3`, `M4A`, `FLAC`, `WAV`, `Opus` com capa e metadados) salvando automaticamente em **Músicas**.
 - **Escolha de Legendas**: lista todas as legendas manuais e automáticas disponíveis (com Português e Inglês priorizados), baixa em `.srt` e permite **embutir legendas no vídeo**.
-- **Instalador integrado de 1 clique (`yt-dlp`)**: se o motor de download não estiver instalado no sistema, o aplicativo baixa e configura automaticamente o binário oficial sem precisar usar terminal.
+- **Motor de download integrado**: o aplicativo já traz tudo o que precisa para baixar, sem terminal e sem instalar nada à parte.
 - **Integração direta com a biblioteca**: arquivos baixados entram imediatamente na biblioteca, com botões diretos para abrir no **Editor de Vídeo**, tocar no **Player Premium** ou abrir a pasta.
-- **Estúdio Rebalance (Separação Vocal e Mixer ao Vivo)**: separe **Voz** e **Instrumental** localmente (100% offline via STFT espectral) ou em **4 Stems** (Voz, Bateria, Baixo, Outros) quando HTDemucs local disponível; ajuste os volumes independentes de **Voz** e **Instrumental** no mixer ao vivo com presets (*Karaokê*, *Acapella*, *Destacar Voz*, *Original*) e salve a mixagem rebalanceada em `.wav`.
+- **Estúdio Rebalance (Separação Vocal e Mixer ao Vivo)**: separe **Voz** e **Instrumental** localmente (100% offline via STFT espectral) ou em **4 Stems** (Voz, Bateria, Baixo, Outros) quando a separação por IA local estiver disponível; ajuste os volumes independentes de **Voz** e **Instrumental** no mixer ao vivo com presets (*Karaokê*, *Acapella*, *Destacar Voz*, *Original*) e salve a mixagem rebalanceada em `.wav`.
 
 ## [2.1.0] - 2026-12-13
 
@@ -45,7 +90,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Janelas de edição de metadados, busca e acordes sempre na frente**: corrigido o empilhamento de camadas (`z-index`) para que nenhum diálogo abra atrás do player expandido.
 - **Correspondência rigorosa de capas e metadados**: inferência automática de artista/álbum pelas pastas pai e validação por título, artista e duração — evitando puxar capas ou dados de artistas incorretos.
 - **Busca inteligente de Cifras e Letras 100% dentro do player**: pesquise cifras e tablaturas na internet aberta e letras sincronizadas diretamente no aplicativo, visualize os resultados e importe com um clique (sem abrir sites externos).
-- **Motor Karaokê HD (Local + suporte IA)**: novo pré-processamento espectral local (**STFT com compensação de pan e máscara Wiener**) que remove a voz preservando graves, agudos e imagem estéreo dos instrumentos — com troca instantânea sincronizada, exportação em `.wav` e integração opcional com separação neural local (**HTDemucs**).
+- **Motor Karaokê HD (Local + suporte IA)**: novo pré-processamento espectral local (**STFT com compensação de pan e máscara Wiener**) que remove a voz preservando graves, agudos e imagem estéreo dos instrumentos — com troca instantânea sincronizada, exportação em `.wav` e integração opcional com separação neural local.
 
 ### Identidade Unificada: GCP-Fluid Mídia
 - Nome atualizado para **GCP-Fluid Mídia** em todos os locais internos, atalhos do sistema (`.desktop`), instaladores, diálogos, Sobre e Configurações.

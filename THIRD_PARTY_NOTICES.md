@@ -1,6 +1,6 @@
 # Avisos de terceiros
 
-O **GCP-Fluid Photo** é software livre sob a licença **GPL-3.0-or-later** (veja [LICENSE](LICENSE)).
+O **GCP-Fluid Mídia** é software livre sob a licença **GPL-3.0-or-later** (veja [LICENSE](LICENSE)).
 Ele inclui os componentes abaixo, cada um sob a sua própria licença.
 
 ## LibRaw (via LibRaw-Wasm)
@@ -39,3 +39,16 @@ As fontes em `src/assets/fonts/` são distribuídas sob a **SIL Open Font Licens
 
 O app desktop roda sobre o Electron — Copyright © OpenJS Foundation e colaboradores — Licença **MIT**.
 O Chromium e as demais dependências do Electron têm seus avisos em `LICENSES.chromium.html`, incluído nos instaladores.
+
+## Motor de download e conversão (Baixar & Separar, Estúdio de Áudio e Editor de Filmes)
+
+Os instaladores de computador incluem, em `bin/`, dois programas de linha de comando usados
+internamente pelo app. Eles não são modificados e podem ser trocados por outras compilações compatíveis.
+
+- **yt-dlp** — <https://github.com/yt-dlp/yt-dlp> — domínio público (**The Unlicense**).
+- **FFmpeg** — Copyright © FFmpeg developers — <https://ffmpeg.org> — compilação estática do projeto
+  ffmpeg-static (<https://github.com/eugeneware/ffmpeg-static>), sob a **GPL-3.0-or-later** (inclui
+  componentes GPL como o libx264). O texto da licença acompanha o binário em `bin/ffmpeg-LICENSE.txt`;
+  o código-fonte correspondente está em <https://ffmpeg.org/download.html> e no repositório do ffmpeg-static.
+- Separação em 4 partes (voz, bateria, baixo, outros), quando instalada pelo usuário: **Demucs / HTDemucs**
+  — Copyright © Meta Platforms, Inc. — <https://github.com/facebookresearch/demucs> — Licença **MIT**.
