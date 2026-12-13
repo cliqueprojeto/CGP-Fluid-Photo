@@ -16,6 +16,8 @@ const VERSION = require('./package.json').version;
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.svg', '.ico', '.tif', '.tiff', '.jfif', '.pjpeg', '.apng', '.heic', '.heif',
   // Arquivos crus de câmera (negativo digital): revelados pelo LibRaw no app.
   '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf', '.kdc', '.mef', '.mos', '.mrw', '.rwl']);
+const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.ogv', '.3gp', '.wmv', '.flv', '.mts', '.m2ts', '.ts']);
+const MEDIA_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT]);
 
 app.setName('GCP-Fluid Photo');
 // Um esquema próprio dá à página um contexto seguro (Cache API, WebGPU, WASM com
@@ -95,11 +97,24 @@ function collectFiles(argv, cwd) {
     try {
       const st = fs.statSync(p);
       if (st.isDirectory()) out.push({ type: 'folder', path: p });
-      else if (IMAGE_EXT.has(path.extname(p).toLowerCase())) out.push({ type: 'file', path: p });
+      else if (MEDIA_EXT.has(path.extname(p).toLowerCase())) out.push({ type: 'file', path: p });
     } catch { /* ignora argumentos que não são arquivos */ }
   }
   return out;
 }
+
+app.on('open-file', (e, filePath) => {
+  e.preventDefault();
+  const files = collectFiles([filePath], process.cwd());
+  if (!files.length) return;
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    win.webContents.send('open-files', files);
+  } else {
+    pendingFiles.push(...files);
+  }
+});
 
 app.on('second-instance', (_e, argv, cwd) => {
   const files = collectFiles(argv.slice(1), cwd);
@@ -348,7 +363,7 @@ async function listImages(dir, recursive, depth = 0, out = []) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) {
       if (recursive && depth < 6 && out.length < 20000) await listImages(p, recursive, depth + 1, out);
-    } else if (IMAGE_EXT.has(path.extname(e.name).toLowerCase())) {
+    } else if (MEDIA_EXT.has(path.extname(e.name).toLowerCase())) {
       try {
         const st = await fsp.stat(p);
         out.push({ path: p, name: e.name, size: st.size, mtime: st.mtimeMs, dir });
@@ -382,7 +397,15 @@ function createWindow() {
       offscreen: !!SCREENSHOT,
     },
   });
-  Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      { role: 'windowMenu' },
+    ]));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -511,7 +534,7 @@ handle('fs:open-dialog', async (opts = {}) => {
     title: opts.title,
     defaultPath: opts.defaultPath || app.getPath('pictures'),
     properties: opts.folder ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
-    filters: opts.folder ? undefined : [{ name: opts.filterName || 'Imagens', extensions: Array.isArray(opts.extensions) && opts.extensions.length ? opts.extensions.map((e) => String(e).replace(/[^a-z0-9]/gi, '')).filter(Boolean) : [...IMAGE_EXT].map((e) => e.slice(1)) }],
+    filters: opts.folder ? undefined : [{ name: opts.filterName || 'Imagens e Vídeos', extensions: Array.isArray(opts.extensions) && opts.extensions.length ? opts.extensions.map((e) => String(e).replace(/[^a-z0-9]/gi, '')).filter(Boolean) : [...MEDIA_EXT].map((e) => e.slice(1)) }],
   });
   return r.canceled ? [] : r.filePaths;
 });
@@ -524,6 +547,17 @@ handle('fs:save-dialog', async (opts = {}) => {
   return r.canceled ? null : r.filePath;
 });
 handle('fs:read', async (p) => new Uint8Array(await fsp.readFile(p)));
+handle('fs:read-head', async (p, maxBytes = 131072) => {
+  const fh = await fsp.open(p, 'r');
+  try {
+    const n = Math.max(1024, Math.min(2 * 1024 * 1024, Number(maxBytes) || 131072));
+    const buf = Buffer.allocUnsafe(n);
+    const { bytesRead } = await fh.read(buf, 0, n, 0);
+    return new Uint8Array(buf.buffer, buf.byteOffset, bytesRead);
+  } finally {
+    await fh.close();
+  }
+});
 handle('fs:stat', async (p) => { const s = await fsp.stat(p); return { size: s.size, mtime: s.mtimeMs, ctime: s.ctimeMs }; });
 handle('fs:list-images', (dir, recursive) => listImages(dir, !!recursive));
 handle('fs:write', async (p, bytes) => {
@@ -534,6 +568,55 @@ handle('fs:write', async (p, bytes) => {
 handle('fs:trash', async (p) => { await shell.trashItem(p); return true; });
 handle('fs:reveal', (p) => shell.showItemInFolder(p));
 handle('fs:exists', (p) => fs.existsSync(p));
+
+// ---------- permissões rápidas no macOS ----------
+async function checkMacPermissions() {
+  if (process.platform !== 'darwin') return null;
+  const testDir = async (id, dir) => {
+    try {
+      await fsp.readdir(dir);
+      return { id, path: dir, ok: true };
+    } catch (err) {
+      return { id, path: dir, ok: false, code: err?.code || 'EPERM' };
+    }
+  };
+  const folders = await Promise.all([
+    testDir('pictures', app.getPath('pictures')),
+    testDir('desktop', app.getPath('desktop')),
+    testDir('documents', app.getPath('documents')),
+    testDir('downloads', app.getPath('downloads')),
+  ]);
+  const photosLib = path.join(app.getPath('pictures'), 'Photos Library.photoslibrary');
+  let fullDisk = false;
+  try {
+    await fsp.readdir(path.join(HOME, 'Library', 'Application Support', 'com.apple.TCC'));
+    fullDisk = true;
+  } catch {
+    try {
+      if (fs.existsSync(photosLib)) { await fsp.readdir(path.join(photosLib, 'originals')); fullDisk = true; }
+    } catch { fullDisk = false; }
+  }
+  return {
+    platform: 'darwin',
+    arch: process.arch,
+    folders,
+    fullDisk,
+    allOk: folders.every((f) => f.ok),
+  };
+}
+handle('system:mac-permissions', () => checkMacPermissions());
+handle('system:open-mac-privacy', async (pane = 'files') => {
+  if (process.platform !== 'darwin') return false;
+  const urls = {
+    files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+    fullDisk: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+    photos: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Photos',
+    camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+    security: 'x-apple.systempreferences:com.apple.preference.security?General',
+  };
+  await shell.openExternal(urls[pane] || urls.files);
+  return true;
+});
 
 // ---------- área de transferência ----------
 // O Electron 44 trocou writeImage/readImage pela API assíncrona com ClipboardItem,
@@ -720,11 +803,62 @@ handle('system:set-default-viewer', () => new Promise((resolve) => {
 }));
 
 // ---------- ciclo de vida ----------
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
+const MIME = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml',
+  '.json': 'application/json', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo', '.ogv': 'video/ogg', '.3gp': 'video/3gpp', '.wmv': 'video/x-ms-wmv', '.flv': 'video/x-flv',
+  '.mts': 'video/mp2t', '.m2ts': 'video/mp2t', '.ts': 'video/mp2t',
+};
+const { Readable } = require('node:stream');
 function serveApp() {
   const root = path.join(__dirname, 'src');
   protocol.handle('prisma', async (req) => {
     const u = new URL(req.url);
+    // Streaming local de vídeos e mídias grandes com suporte a HTTP Range (seek suave).
+    if (u.hostname === 'media') {
+      const p = u.searchParams.get('p');
+      if (!p || !path.isAbsolute(p)) return new Response('forbidden', { status: 403 });
+      try {
+        const st = await fsp.stat(p);
+        if (!st.isFile()) return new Response('not found', { status: 404 });
+        const total = st.size;
+        const type = MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
+        const range = req.headers.get('range');
+        if (range) {
+          const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+          if (m) {
+            const start = m[1] ? Math.min(total - 1, parseInt(m[1], 10)) : Math.max(0, total - parseInt(m[2] || '0', 10));
+            const end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+            if (start > end || start < 0) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+            const stream = fs.createReadStream(p, { start, end });
+            return new Response(Readable.toWeb(stream), {
+              status: 206,
+              headers: {
+                'Content-Type': type,
+                'Content-Length': String(end - start + 1),
+                'Content-Range': `bytes ${start}-${end}/${total}`,
+                'Accept-Ranges': 'bytes',
+                'Cross-Origin-Resource-Policy': 'same-origin',
+              },
+            });
+          }
+        }
+        const stream = fs.createReadStream(p);
+        return new Response(Readable.toWeb(stream), {
+          status: 200,
+          headers: {
+            'Content-Type': type,
+            'Content-Length': String(total),
+            'Accept-Ranges': 'bytes',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+          },
+        });
+      } catch {
+        return new Response('not found', { status: 404 });
+      }
+    }
     const file = path.normalize(path.join(root, decodeURIComponent(u.pathname)));
     if (!file.startsWith(root)) return new Response('forbidden', { status: 403 });
     try {
@@ -748,4 +882,5 @@ app.whenReady().then(() => {
     writeAppIcon(readOmarchyTheme());
   }
 });
+app.on('activate', () => { if (!win) createWindow(); });
 app.on('window-all-closed', () => app.quit());

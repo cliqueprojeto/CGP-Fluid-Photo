@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' prisma:; script-src 'self' prisma: 'wasm-unsafe-eval'; worker-src 'self' prisma: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' prisma: data: blob:; font-src 'self' prisma: data:; connect-src 'self' prisma: data: blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' prisma:; script-src 'self' prisma: 'wasm-unsafe-eval'; worker-src 'self' prisma: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' prisma: data: blob:; media-src 'self' prisma: data: blob:; font-src 'self' prisma: data:; connect-src 'self' prisma: data: blob:;">
 <title>GCP-Fluid Photo</title>
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -17,6 +17,8 @@
       <section id="viewer">
         <div id="stage-wrap">
           <canvas id="stage"></canvas>
+          <div id="faces-layer" hidden></div>
+          <div id="video-stage" hidden></div>
           <div id="animbar" hidden></div>
           <div id="empty" hidden></div>
           <div id="floatbar" hidden></div>

@@ -1,8 +1,8 @@
 {
   "name": "gcp-fluid-photo",
   "productName": "GCP-Fluid Photo",
-  "version": "1.6.0",
-  "description": "Editor e visualizador de imagens premium: do ajuste rápido à revelação de arquivos RAW, camadas, retoque de retrato e IA.",
+  "version": "1.7.0",
+  "description": "Editor e visualizador de imagens e vídeos premium: galeria estilo Fotos, pessoas, mapa, estatísticas, duplicadas, RAW, camadas, retoque e IA.",
   "main": "main.js",
   "homepage": "https://github.com/cliqueprojeto/CGP-Fluid-Photo",
   "author": {
@@ -89,8 +89,25 @@
         ],
         "name": "Camera RAW",
         "role": "Editor"
+      },
+      {
+        "ext": [
+          "mp4",
+          "m4v",
+          "mov",
+          "webm",
+          "mkv",
+          "avi",
+          "ogv",
+          "3gp",
+          "wmv",
+          "flv"
+        ],
+        "name": "Video",
+        "role": "Viewer"
       }
     ],
+    "afterSign": "packaging/mac-after-sign.js",
     "linux": {
       "target": [
         "deb",
@@ -102,14 +119,14 @@
       "icon": "build/icons",
       "maintainer": "Bruno Albertini <cliqueprojeto@gmail.com>",
       "vendor": "Gestão Cultural Pro",
-      "synopsis": "Editor e visualizador de imagens premium",
-      "description": "Editor e visualizador de imagens: ajustes, revelação RAW, correções de lente, camadas, retoque de retrato, remoção de fundo e objetos, colagens, HQ e IA.",
+      "synopsis": "Editor e visualizador de imagens e vídeos premium",
+      "description": "Editor e visualizador de imagens e vídeos: galeria por anos/meses/dias, mapa, pessoas, estatísticas, duplicadas, revelação RAW, camadas, retoque e IA.",
       "desktop": {
         "entry": {
           "Name": "GCP-Fluid Photo",
-          "GenericName": "Editor de imagens",
-          "Comment": "Edite, revele e organize suas fotos",
-          "Keywords": "foto;imagem;editor;raw;dng;camadas;retoque;photo;image;editor;",
+          "GenericName": "Editor de imagens e vídeos",
+          "Comment": "Edite, revele, assista e organize suas fotos e vídeos",
+          "Keywords": "foto;imagem;video;editor;raw;dng;camadas;retoque;photo;image;editor;",
           "StartupWMClass": "gcp-fluid-photo"
         }
       },
@@ -130,7 +147,14 @@
         "image/x-sony-arw",
         "image/x-fuji-raf",
         "image/x-olympus-orf",
-        "image/x-panasonic-rw2"
+        "image/x-panasonic-rw2",
+        "video/mp4",
+        "video/quicktime",
+        "video/webm",
+        "video/x-matroska",
+        "video/x-msvideo",
+        "video/ogg",
+        "video/3gpp"
       ],
       "syncDesktopName": true
     },
@@ -156,7 +180,7 @@
         "--pacman-compression",
         "zstd",
         "--description",
-        "Editor e visualizador de imagens premium"
+        "Editor e visualizador de imagens e vídeos premium"
       ],
       "depends": [
         "gtk3",
@@ -198,11 +222,25 @@
       ],
       "category": "public.app-category.photography",
       "icon": "build/icon.png",
+      "identity": null,
       "hardenedRuntime": false,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSPhotoLibraryUsageDescription": "O GCP-Fluid Photo precisa de acesso à sua biblioteca de Fotos para visualizar, organizar e editar suas imagens e vídeos.",
+        "NSPhotoLibraryAddUsageDescription": "O GCP-Fluid Photo precisa de permissão para salvar imagens e vídeos editados na sua biblioteca de Fotos.",
+        "NSDesktopFolderUsageDescription": "O GCP-Fluid Photo precisa de acesso à Mesa para abrir e salvar fotos e vídeos dessa pasta.",
+        "NSDocumentsFolderUsageDescription": "O GCP-Fluid Photo precisa de acesso à pasta Documentos para abrir e salvar fotos e vídeos.",
+        "NSDownloadsFolderUsageDescription": "O GCP-Fluid Photo precisa de acesso à pasta Downloads para abrir e salvar imagens e vídeos baixados.",
+        "NSRemovableVolumesUsageDescription": "O GCP-Fluid Photo precisa de acesso a pendrives, cartões SD e HDs externos para importar e editar suas fotos e vídeos.",
+        "NSNetworkVolumesUsageDescription": "O GCP-Fluid Photo precisa de acesso a volumes de rede para visualizar e editar mídias armazenadas na rede.",
+        "NSCameraUsageDescription": "O GCP-Fluid Photo pode usar a câmera quando você escolher capturar imagens diretamente.",
+        "NSMicrophoneUsageDescription": "O GCP-Fluid Photo pode usar o microfone durante gravações ou reprodução de mídia quando solicitado.",
+        "NSLocationUsageDescription": "O GCP-Fluid Photo usa os dados de localização das fotos (EXIF) para exibi-las no Mapa."
+      }
     },
     "dmg": {
-      "title": "GCP-Fluid Photo ${version}"
+      "title": "GCP-Fluid Photo ${version}",
+      "sign": false
     }
   }
 }

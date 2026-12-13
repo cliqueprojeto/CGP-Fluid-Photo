@@ -68,8 +68,44 @@ export function openSettings() {
     h('section', {}, h('h4', {}, t('updates')),
       toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint')),
       btn(t('update_check_now'), 'refresh', () => app.hooks.checkUpdates?.(true), 'ghost')),
+    app.info.platform === 'darwin' ? h('section', {}, h('h4', {}, t('mac_perm_title')),
+      h('p', { class: 'hint' }, t('mac_perm_hint')),
+      btn(t('mac_perm_open'), 'shield', () => openMacPermissions(), 'ghost')) : null,
   );
   modal({ title: t('settings'), kicker: 'GCP-Fluid Photo', body });
+}
+
+// ---------- permissões rápidas no macOS ----------
+export async function openMacPermissions() {
+  if (!window.prisma?.mac?.permissions) return;
+  const list = h('div', { class: 'col gap-sm' });
+  const render = async () => {
+    const st = await window.prisma.mac.permissions();
+    if (!st) return;
+    const names = { pictures: t('mac_dir_pictures'), desktop: t('mac_dir_desktop'), documents: t('mac_dir_documents'), downloads: t('mac_dir_downloads') };
+    list.replaceChildren(
+      ...st.folders.map((f) => h('div', { class: `mac-perm-row ${f.ok ? 'ok' : 'warn'}` },
+        iconEl(f.ok ? 'checkCircle' : 'alert', 16),
+        h('div', { class: 'grow' }, h('b', {}, names[f.id] || f.id), h('small', { class: 'muted mono' }, f.path)),
+        h('span', { class: `badge ${f.ok ? 'ok' : 'warn'}` }, f.ok ? t('mac_perm_ok') : t('mac_perm_locked')))),
+      h('div', { class: `mac-perm-row ${st.fullDisk ? 'ok' : 'info'}` },
+        iconEl(st.fullDisk ? 'checkCircle' : 'shield', 16),
+        h('div', { class: 'grow' }, h('b', {}, t('mac_perm_fulldisk')), h('small', { class: 'muted' }, t('mac_perm_fulldisk_hint'))),
+        h('span', { class: `badge ${st.fullDisk ? 'ok' : ''}` }, st.fullDisk ? t('mac_perm_ok') : t('mac_perm_optional'))));
+  };
+  await render();
+  modal({
+    title: t('mac_perm_title'),
+    kicker: 'macOS',
+    body: h('div', { class: 'col gap' },
+      h('p', { class: 'muted' }, t('mac_perm_intro')),
+      list,
+      h('div', { class: 'row gap wrap' },
+        btn(t('mac_open_files_privacy'), 'folder', () => window.prisma.mac.openPrivacy('files'), 'primary sm'),
+        btn(t('mac_open_fulldisk'), 'shield', () => window.prisma.mac.openPrivacy('fullDisk'), 'ghost sm'),
+        btn(t('mac_open_photos_privacy'), 'images', () => window.prisma.mac.openPrivacy('photos'), 'ghost sm'),
+        btn(t('mac_recheck'), 'refresh', async () => { await render(); toast(t('mac_rechecked'), 'ok'); }, 'ghost sm'))),
+  });
 }
 
 // ---------- IA: chaves, testes automáticos e escolha do modelo ----------

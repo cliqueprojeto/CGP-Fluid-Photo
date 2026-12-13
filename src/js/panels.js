@@ -848,7 +848,7 @@ function removePanel(el) {
   // Opções do recorte de fundo (fechadas: o padrão já serve na maioria das fotos).
   const bgEngines = ops.BG_ENGINES;
   const engName = (e) => (e === 'none' ? t('engine_none') : t(`engine_${e}`));
-  const opts = h('details', { class: 'psec rdetails', open: !!app.bgOptsOpen, ontoggle: (e) => { app.bgOptsOpen = e.target.open; } }, h('summary', {}, h('h4', {}, t('bg_options'))),
+  const opts = h('details', { class: 'psec rdetails', open: app.bgOptsOpen !== false, ontoggle: (e) => { app.bgOptsOpen = e.target.open; } }, h('summary', {}, h('h4', {}, t('bg_options'))),
     field(t('subject'), segmented([{ value: 'auto', label: t('subj_auto') }, { value: 'person', label: t('subj_person') }, { value: 'product', label: t('subj_product') }], app.bgSubject || 'auto', (v) => { app.bgSubject = v; }, 'wrap')),
     field(t('new_background'), segmented([{ value: '', label: t('bg_transparent') }, { value: '#ffffff', label: t('bg_white') }, { value: 'blur', label: t('bg_blur') }, { value: 'gradient', label: t('bg_gradient') }], app.bgReplace || '', (v) => { app.bgReplace = v || null; }, 'wrap')),
     slider({ label: t('edge_softness'), min: 0, max: 8, value: app.bgFeather ?? 1, onInput: (v) => { app.bgFeather = v; } }),

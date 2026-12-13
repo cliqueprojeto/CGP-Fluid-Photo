@@ -3,6 +3,29 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.7.0] - 2026-12-13
+
+### Corrigido (macOS Apple Silicon e Intel)
+- **Instalador macOS corrigido (chips M1/M2/M3/M4 e Intel)**: o pacote `.app` agora recebe assinatura ad-hoc limpa e verificada antes de gerar o `.dmg`, eliminando o erro de aplicativo danificado/corrompido ao instalar no Apple Silicon.
+- **Permissões fáceis e rápidas no macOS**: declaração completa de todas as permissões de sistema (Fotos, Mesa, Documentos, Downloads, Volumes removíveis e de rede, Câmera, Microfone e Localização) e assistente integrado que verifica o acesso às pastas e abre diretamente os painéis exatos nos Ajustes do Sistema (Arquivos e Pastas, Acesso Total ao Disco e Fotos).
+- **Atualização direta no macOS sem desinstalar**: o atualizador agora baixa o `.dmg`, confere o SHA-256, monta em segundo plano, atualiza o `.app` no lugar removendo quarentena e reinicia o aplicativo automaticamente (com fallback seguro caso falte permissão de escrita).
+- **Menu nativo e “Abrir com” no macOS**: suporte a `open-file` no Finder e atalhos padrão do macOS (`Cmd+C`, `Cmd+V`, `Cmd+Q`, etc.).
+
+### Novidades
+- **Vídeos em vários formatos (Desktop e Android)**: abre, lista com miniaturas e duração e reproduz vídeos (`.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.3gp`, `.wmv`, `.flv`, `.mts`, `.ts`) com streaming local suave (suporte a HTTP Range no Desktop e no Android) e permissão `READ_MEDIA_VIDEO` no Android.
+- **Editor Rápido de Vídeo (inspirado no GCP-Video Editor)**: ao clicar em **Editar** num vídeo, abre um editor rápido dedicado com linha do tempo e recorte **In/Out** (`I`/`O`), avanço quadro a quadro (`,`/`.`), velocidade (`0.25×` a `2×`), volume e mudo, 8 filtros de cor, brilho/contraste/saturação, rotação/espelhamento, texto/marca d’água, **Capturar quadro** direto para o editor de fotos e **Exportar vídeo** editado.
+- **Coleções e filtros estilo Fotos do macOS (100% adaptado ao Android)**: barra temporal **Anos | Meses | Dias | Todas** com cartões visuais, barra lateral organizada em **Fototeca**, **Salvo Recentemente**, **Mapa**, **Dias**, **Pessoas**, **Tipos de Mídia** (Fotos, Vídeos, RAW, GIFs e Capturas de tela) e **Armazenamento e Limpeza**.
+- **Mapa de fotos (GPS EXIF)**: leitura rápida de coordenadas GPS diretamente do EXIF das fotos com agrupamento por local no mapa interativo e filtro por região.
+- **Estatísticas, gráficos de tamanho e Otimização-Limpeza**: gráfico de rosca e barras mostrando o uso de espaço em MB/GB por **tipo de mídia**, **catálogo**, **pasta** e **ano** (na biblioteca inteira ou na coleção atual), lista dos **maiores arquivos** e limpeza direta para a lixeira.
+- **Detector inteligente de fotos duplicadas**: identifica cópias exatas (**SHA-256**) e fotos visualmente parecidas ou em sequência (análise perceptual **dHash**), mantendo automaticamente a de maior resolução e mostrando quanto espaço será liberado antes de mover as cópias para a lixeira.
+- **Pessoas e marcação de rostos com tags (estilo Google Fotos)**: detecta rostos localmente ou permite clicar diretamente na foto para marcar pessoas com nome e tags (ex.: Família, Amigos, Trabalho), exibe avatares circulares na coleção **Pessoas**, permite renomear, mesclar e buscar na galeria pelo nome ou tag.
+
+### Melhorias na interface e controles
+- **Deslizantes com edição numérica precisa**: clique no valor numérico à direita de qualquer deslizante (ex.: `+10`) para digitar o valor exato com `Enter` (e `Esc` para cancelar).
+- **Todos os controles expandidos por padrão + Expandir/Retrair tudo**: todas as seções do painel de Revelação e opções de recorte agora abrem expandidas, com botões **Expandir tudo** e **Retrair tudo** no topo.
+- **Correção de Lentes 100% fluida**: os controles manuais e de perfil de lente agora usam a prévia leve durante o arraste (`app.sliding`) e renderizam em resolução cheia ao soltar, eliminando travamentos.
+- **Proteção de toque no Android / mobile**: rolar os painéis verticalmente com o dedo não altera mais os deslizantes acidentalmente; o deslize só ativa em arraste claramente horizontal (ou clicando no valor para digitar).
+
 ## [1.6.0] - 2026-12-12
 
 ### Novidades

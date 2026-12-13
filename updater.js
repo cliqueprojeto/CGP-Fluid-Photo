@@ -143,7 +143,17 @@ class Updater {
       setTimeout(() => app.quit(), 600);
       return { ok: true, action: 'installer' };
     }
-    if (k === 'dmg') { await shell.openPath(file); return { ok: true, action: 'dmg' }; }
+    if (k === 'dmg') {
+      try {
+        await this.applyMacDmg(file);
+        restart();
+        return { ok: true, action: 'restart' };
+      } catch (err) {
+        console.warn('macOS auto-update fallback:', err?.message || err);
+        await shell.openPath(file);
+        return { ok: true, action: 'dmg' };
+      }
+    }
     if (k === 'appimage') {
       const target = process.env.APPIMAGE;
       if (!target) return { ok: false, error: 'appimage' };
@@ -175,6 +185,46 @@ class Updater {
     if (code !== 0) return { ok: false, error: code === 126 || code === 127 ? 'cancelled' : `exit ${code}` };
     restart();
     return { ok: true, action: 'restart' };
+  }
+
+  async applyMacDmg(dmgFile) {
+    const run = (cmd, args) => new Promise((res, rej) => {
+      let out = '', err = '';
+      const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      p.stdout.on('data', (d) => { out += d; });
+      p.stderr.on('data', (d) => { err += d; });
+      p.on('error', rej);
+      p.on('exit', (c) => (c ? rej(new Error(err.trim() || `${cmd} ${c}`)) : res(out)));
+    });
+    // Descobre o .app atualmente em execução (ex.: /Applications/GCP-Fluid Photo.app).
+    const execPath = process.execPath || '';
+    const appIdx = execPath.indexOf('.app/');
+    const targetApp = appIdx > 0 ? execPath.slice(0, appIdx + 4) : '/Applications/GCP-Fluid Photo.app';
+    const targetParent = path.dirname(targetApp);
+    // Verifica permissão de escrita na pasta pai antes de montar.
+    await fsp.access(targetParent, fs.constants.W_OK);
+
+    const mountPoint = path.join(app.getPath('temp'), `gcp-fluid-dmg-${Date.now()}`);
+    await fsp.mkdir(mountPoint, { recursive: true });
+    await run('hdiutil', ['attach', dmgFile, '-nobrowse', '-quiet', '-mountpoint', mountPoint]);
+    try {
+      const entries = await fsp.readdir(mountPoint);
+      const appName = entries.find((n) => n.endsWith('.app'));
+      if (!appName) throw new Error('no-app-in-dmg');
+      const srcApp = path.join(mountPoint, appName);
+      const stageApp = `${targetApp}.new`;
+      const backupApp = `${targetApp}.old`;
+      await fsp.rm(stageApp, { recursive: true, force: true });
+      await fsp.rm(backupApp, { recursive: true, force: true });
+      await run('ditto', [srcApp, stageApp]);
+      try { await run('xattr', ['-cr', stageApp]); } catch { /* opcional */ }
+      if (fs.existsSync(targetApp)) await fsp.rename(targetApp, backupApp);
+      await fsp.rename(stageApp, targetApp);
+      await fsp.rm(backupApp, { recursive: true, force: true }).catch(() => {});
+    } finally {
+      await run('hdiutil', ['detach', mountPoint, '-quiet', '-force']).catch(() => {});
+      await fsp.rm(mountPoint, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }
 

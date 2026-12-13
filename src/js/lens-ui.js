@@ -7,7 +7,7 @@ import { requestRender } from './stage.js';
 import { devDefaults } from './develop.js';
 import { LENS_DEFAULTS, lensDB, makers, findCamera, findLens, bestCalibration, profileOf, compatibleMounts, parseLensfunXML, parseLCP, searchProfiles, parseLensfunCameras, mergeOnline } from './lens.js';
 
-let db = null, loading = null, sliding = false;
+let db = null, loading = null, sliding = false, lensRaf = 0;
 const ui = { camMaker: '', lensMaker: '', onlyCompat: true, q: '', updating: false };
 const getDB = async () => mergeOnline(db ||= await lensDB(), app.settings.lensOnline);
 
@@ -19,9 +19,29 @@ function set(patch, label = 'lens', rer = false) {
   const dev = (d.adjust.dev ||= devDefaults());
   dev.lens = { ...L(), ...patch };
   d.adjust = { ...d.adjust, dev: { ...dev } };
-  d.touch(); requestRender();
-  if (!sliding) emit('doc-changed');
+  d.touch();
+  if (sliding) {
+    if (!lensRaf) lensRaf = requestAnimationFrame(() => { lensRaf = 0; requestRender(); });
+  } else {
+    requestRender();
+    emit('doc-changed');
+  }
   if (rer) app.hooks.renderPanel?.();
+}
+function slideLens(patch, label) {
+  if (!sliding) {
+    doc().checkpoint(label);
+    sliding = true;
+    app.sliding = true;
+  }
+  set(patch, label);
+}
+function endLensSlide() {
+  sliding = false;
+  app.sliding = false;
+  if (lensRaf) { cancelAnimationFrame(lensRaf); lensRaf = 0; }
+  requestRender();
+  emit('doc-changed');
 }
 
 // Câmera, lente, focal e abertura a partir dos dados da foto.
@@ -125,12 +145,12 @@ export function lensSection() {
 
   if (V.profile) {
     const P = V.profile;
-    if (P.fmax > P.fmin) wrap.append(slider({ label: t('lens_focal'), min: Math.floor(P.fmin), max: Math.ceil(P.fmax), value: Math.round(V.focal || P.fmin), format: (v) => `${v} mm`, reset: Math.round(ex.FocalLength || P.fmin), onInput: (v) => { set({ focal: v }, 'lens-focal'); sliding = true; }, onChange: () => { sliding = false; emit('doc-changed'); } }));
+    if (P.fmax > P.fmin) wrap.append(slider({ label: t('lens_focal'), min: Math.floor(P.fmin), max: Math.ceil(P.fmax), value: Math.round(V.focal || P.fmin), format: (v) => `${v} mm`, reset: Math.round(ex.FocalLength || P.fmin), onInput: (v) => slideLens({ focal: v }, 'lens-focal'), onChange: endLensSlide }));
     const aps = [...new Set((P.vig || []).map((r) => r[1]))].sort((a, b) => a - b);
     if (aps.length > 1) wrap.append(field(t('lens_aperture'), select(aps.map((a) => ({ value: String(a), label: `f/${a}` })), String(aps.reduce((b, a) => (Math.abs(a - (V.aperture || aps[0])) < Math.abs(b - (V.aperture || aps[0])) ? a : b), aps[0])), (v) => set({ aperture: +v }, 'lens-aperture'))));
     const has = { dist: !!P.dist?.length, vig: !!P.vig?.length, ca: !!P.tca?.length };
     wrap.append(h('h5', {}, t('lens_profile_amount')));
-    const amt = (key, label) => slider({ label, min: 0, max: 200, value: V[key], format: (v) => `${v}%`, reset: 100, onInput: (v) => { set({ [key]: v }, `lens-${key}`); sliding = true; }, onChange: () => { sliding = false; emit('doc-changed'); } });
+    const amt = (key, label) => slider({ label, min: 0, max: 200, value: V[key], format: (v) => `${v}%`, reset: 100, onInput: (v) => slideLens({ [key]: v }, `lens-${key}`), onChange: endLensSlide });
     if (has.dist) wrap.append(amt('profDist', t('lens_distortion')));
     if (has.vig) wrap.append(amt('profVig', t('lens_vignetting')));
     if (has.ca) wrap.append(amt('profCA', t('lens_ca')));
@@ -140,7 +160,7 @@ export function lensSection() {
 
   // À mão.
   wrap.append(h('h5', {}, t('lens_manual')));
-  const sl = (key, label, min, max, reset, fmt) => slider({ label, min, max, value: V[key] ?? reset, reset, format: fmt || ((v) => (v > 0 && min < 0 ? `+${v}` : `${v}`)), onInput: (v) => { set({ [key]: v }, `lens-${key}`); sliding = true; }, onChange: () => { sliding = false; emit('doc-changed'); } });
+  const sl = (key, label, min, max, reset, fmt) => slider({ label, min, max, value: V[key] ?? reset, reset, format: fmt || ((v) => (v > 0 && min < 0 ? `+${v}` : `${v}`)), onInput: (v) => slideLens({ [key]: v }, `lens-${key}`), onChange: endLensSlide });
   wrap.append(sl('distortion', t('lens_m_distortion'), -100, 100, 0));
   wrap.append(sl('vignette', t('lens_m_vignette'), -100, 100, 0));
   if (V.vignette) wrap.append(sl('vigMid', t('vig_mid'), 0, 100, 50));

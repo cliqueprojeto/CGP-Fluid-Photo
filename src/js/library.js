@@ -22,8 +22,12 @@ export function lib() {
   const l = (app.settings.library ||= {});
   l.catalogs ||= [];
   l.meta ||= {};
+  l.people ||= [];
+  l.faces ||= {};
+  l.gps ||= {};
   return l;
 }
+export function saveLib() { saveSettings(); }
 export const meta = (path) => lib().meta[path] || {};
 
 // Muda marcações de várias fotos; apaga o registro que ficou vazio.
@@ -117,6 +121,8 @@ export function duplicateCatalog(id, name) {
 export function movePath(from, to) {
   const l = lib();
   if (l.meta[from]) { if (to) l.meta[to] = l.meta[from]; delete l.meta[from]; }
+  if (l.faces[from]) { if (to) l.faces[to] = l.faces[from]; delete l.faces[from]; }
+  if (l.gps[from] !== undefined) { if (to) l.gps[to] = l.gps[from]; delete l.gps[from]; }
   for (const c of l.catalogs) {
     const i = c.paths.indexOf(from);
     if (i >= 0) { if (to) c.paths[i] = to; else c.paths.splice(i, 1); }
@@ -124,7 +130,7 @@ export function movePath(from, to) {
   saveSettings();
 }
 
-// Filtro da biblioteca: estrelas mínimas, bandeira, cor e texto (nome ou legenda).
+// Filtro da biblioteca: estrelas mínimas, bandeira, cor e texto (nome, legenda ou pessoa/tag).
 export const EMPTY_FILTER = { rating: 0, flag: '', label: '', text: '' };
 export function filterActive(f) { return !!(f && (f.rating || f.flag || f.label || f.text)); }
 export function passes(item, f) {
@@ -137,7 +143,22 @@ export function passes(item, f) {
   if (f.label && m.label !== f.label) return false;
   if (f.text) {
     const q = f.text.toLocaleLowerCase();
-    if (!item.name.toLocaleLowerCase().includes(q) && !(m.caption || '').toLocaleLowerCase().includes(q)) return false;
+    const inName = item.name.toLocaleLowerCase().includes(q);
+    const inCap = (m.caption || '').toLocaleLowerCase().includes(q);
+    let inPeople = false;
+    if (!inName && !inCap) {
+      const l = lib();
+      const faces = l.faces[item.path] || [];
+      for (const fc of faces) {
+        const person = l.people.find((p) => p.id === fc.personId);
+        if (!person) continue;
+        if ((person.name || '').toLocaleLowerCase().includes(q) || (person.tags || []).some((tg) => tg.toLocaleLowerCase().includes(q))) {
+          inPeople = true;
+          break;
+        }
+      }
+    }
+    if (!inName && !inCap && !inPeople) return false;
   }
   return true;
 }

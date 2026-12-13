@@ -741,5 +741,108 @@ await test('Detecção local: varinha precisa, caixa até o contorno e mapa de e
   assert.equal(D.colorName(D.rgbToLab(240, 220, 40)), 'yellow');
 });
 
+console.log('Versão 1.7: Vídeos, Coleções, Armazenamento, Duplicadas e Pessoas');
+
+await test('Mídia: classificação de vídeo, RAW, GIF, captura de tela e duração', async () => {
+  const M = await import(path.join(JS, 'media.js'));
+  assert.equal(M.isVideo('viagem.mp4'), true);
+  assert.equal(M.isVideo('clipe.MOV'), true);
+  assert.equal(M.isVideo('filme.mkv'), true);
+  assert.equal(M.isVideo('foto.jpg'), false);
+  assert.equal(M.mediaKind({ name: 'a.mp4' }), 'video');
+  assert.equal(M.mediaKind({ name: 'b.dng' }), 'raw');
+  assert.equal(M.mediaKind({ name: 'c.gif' }), 'gif');
+  assert.equal(M.mediaKind({ name: 'Screenshot_2026.png' }), 'screenshot');
+  assert.equal(M.mediaKind({ name: 'retrato.jpg' }), 'photo');
+  assert.equal(M.fmtDuration(65), '1:05');
+  assert.equal(M.fmtDuration(3661), '1:01:01');
+  assert.equal(M.fmtTimecode(12.4), '00:12.4');
+  assert.ok(M.VIDEO_PRESETS.length >= 6);
+});
+
+await test('Coleções temporais (Anos/Meses/Dias) e agrupamento GPS do Mapa', async () => {
+  const C = await import(path.join(JS, 'collections.js'));
+  const items = [
+    { path: '/1.jpg', name: '1.jpg', size: 1000, mtime: new Date('2026-12-10T10:00:00Z').getTime() },
+    { path: '/2.jpg', name: '2.jpg', size: 2000, mtime: new Date('2026-12-10T15:00:00Z').getTime() },
+    { path: '/3.jpg', name: '3.jpg', size: 3000, mtime: new Date('2025-06-05T12:00:00Z').getTime() },
+  ];
+  const years = C.groupByTime(items, 'years', 'pt-BR');
+  assert.equal(years.length, 2);
+  assert.equal(years[0].key, '2026');
+  assert.equal(years[0].bytes, 3000);
+  const days = C.groupByTime(items, 'days', 'pt-BR');
+  assert.equal(days.length, 2);
+  assert.equal(C.filterByTimeKey(items, '2026').length, 2);
+  assert.equal(C.filterByTimeKey(items, '2025').length, 1);
+  const clusters = C.clusterGps([
+    { lat: -23.55, lng: -46.63, item: items[0] },
+    { lat: -23.56, lng: -46.64, item: items[1] },
+    { lat: 48.85, lng: 2.35, item: items[2] },
+  ], 2.0);
+  assert.equal(clusters.length, 2);
+  assert.equal(clusters[0].items.length, 2);
+});
+
+await test('Armazenamento e detector perceptual de duplicadas (dHash)', async () => {
+  const S = await import(path.join(JS, 'storage.js'));
+  const items = [
+    { path: '/fotos/a.jpg', name: 'a.jpg', dir: '/fotos', size: 5_000_000, mtime: new Date('2026-01-10').getTime() },
+    { path: '/videos/b.mp4', name: 'b.mp4', dir: '/videos', size: 25_000_000, mtime: new Date('2026-02-10').getTime() },
+    { path: '/raw/c.dng', name: 'c.dng', dir: '/raw', size: 15_000_000, mtime: new Date('2025-03-10').getTime() },
+  ];
+  const st = S.computeStorageStats(items, [{ id: 'c1', name: 'Fav', color: '#fff', paths: ['/fotos/a.jpg', '/videos/b.mp4'] }]);
+  assert.equal(st.totalBytes, 45_000_000);
+  assert.equal(st.byType[0].id, 'video');
+  assert.equal(st.largest[0].path, '/videos/b.mp4');
+  assert.equal(st.byCatalog[0].bytes, 30_000_000);
+
+  // dHash: duas imagens com o mesmo gradiente têm distância 0; invertida tem distância máxima.
+  const g1 = new Uint8Array(72);
+  const g2 = new Uint8Array(72);
+  const g3 = new Uint8Array(72);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 9; x++) {
+    g1[y * 9 + x] = x * 25;
+    g2[y * 9 + x] = x * 25 + 1;
+    g3[y * 9 + x] = (8 - x) * 25;
+  }
+  const h1 = S.computeDHashFromGray(g1);
+  const h2 = S.computeDHashFromGray(g2);
+  const h3 = S.computeDHashFromGray(g3);
+  assert.equal(S.dHashDistance(h1, h2), 0);
+  assert.equal(S.dHashDistance(h1, h3), 64);
+  const grps = S.groupByDHash([
+    { item: { path: '/1.jpg', size: 1000, w: 100, h: 100 }, hash: h1 },
+    { item: { path: '/2.jpg', size: 800, w: 100, h: 100 }, hash: h2 },
+    { item: { path: '/3.jpg', size: 900, w: 100, h: 100 }, hash: h3 },
+  ], 5);
+  assert.equal(grps.length, 1);
+  assert.equal(grps[0].items.length, 2);
+  assert.equal(grps[0].items[0].path, '/1.jpg');
+});
+
+await test('Pessoas, marcação de rostos, tags, mesclagem e busca na biblioteca', async () => {
+  globalThis.window ||= {};
+  window.prisma ||= { settings: { set() {} } };
+  const { app } = await import(path.join(JS, 'state.js'));
+  app.settings.library = { catalogs: [], meta: {}, people: [], faces: {}, gps: {} };
+  const L = await import(path.join(JS, 'library.js'));
+  const P = await import(path.join(JS, 'people.js'));
+  const maria = P.findOrCreatePerson('Maria Silva', ['Família', 'Viagem']);
+  const joao = P.findOrCreatePerson('João', 'Amigos, Evento');
+  P.addFace('/foto1.jpg', { personId: maria.id, x: 0.2, y: 0.2, w: 0.2, h: 0.2 });
+  P.addFace('/foto2.jpg', { personId: joao.id, x: 0.5, y: 0.3, w: 0.15, h: 0.15 });
+  assert.deepEqual(P.pathsOfPerson(maria.id), ['/foto1.jpg']);
+  assert.equal(L.passes({ path: '/foto1.jpg', name: 'IMG_0001.jpg' }, { ...L.EMPTY_FILTER, text: 'maria' }), true);
+  assert.equal(L.passes({ path: '/foto1.jpg', name: 'IMG_0001.jpg' }, { ...L.EMPTY_FILTER, text: 'família' }), true);
+  assert.equal(L.passes({ path: '/foto2.jpg', name: 'IMG_0002.jpg' }, { ...L.EMPTY_FILTER, text: 'maria' }), false);
+  assert.equal(P.mergePeople(joao.id, maria.id), true);
+  assert.equal(P.pathsOfPerson(maria.id).length, 2);
+  assert.equal(P.listPeople().length, 1);
+  P.deletePerson(maria.id);
+  assert.equal(P.listPeople().length, 0);
+  assert.equal(P.facesOf('/foto1.jpg').length, 0);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

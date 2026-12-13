@@ -13,7 +13,7 @@ import { brushKey } from './brush-ui.js';
 import { setErrorInfo, errorLine } from './errors.js';
 import { normBrush } from './brush.js';
 import { initAssistant } from './assistant.js';
-import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShortcuts, creditCard } from './dialogs.js';
+import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShortcuts, openMacPermissions, creditCard } from './dialogs.js';
 import { openPrint } from './print.js';
 import { encode, FORMATS, canvasBytes, flattenOn } from './export.js';
 import { autoEnhance, ADJUST_DEFAULTS, FILTERS } from './adjust.js';
@@ -34,6 +34,10 @@ import { renderAnimBar } from './anim-ui.js';
 import { startCollage, exportProject, collageMenu } from './collage-ui.js';
 import * as WApp from './whatsapp.js';
 import * as Lib from './library.js';
+import * as Media from './media.js';
+import * as Col from './collections.js';
+import * as Sto from './storage.js';
+import * as People from './people.js';
 import { copySettings, pasteSettings } from './develop-ui.js';
 import { addBalloon, addStyledText } from './comic-ui.js';
 import { devDefaults, DEV_PRESETS, presetAdjust, BANDS, LOCAL_KEYS } from './develop.js';
@@ -97,6 +101,16 @@ async function init() {
   if (pending.length) await openTargets(pending);
   else setMode(app.images.length ? 'gallery' : 'gallery');
   document.body.classList.remove('booting');
+  // Atualiza posição das caixas de rostos ao dar zoom/pan no visualizador.
+  on('rendered', () => { if (app.faceTagMode && app.doc && app.mode === 'viewer') People.renderFacesOverlay(app.doc, { active: true, onChange: onFaceTagChange }); });
+  // macOS: verifica acesso às pastas padrão e oferece botão rápido para liberar permissões.
+  if (info.platform === 'darwin' && !info.screenshot && P.mac?.permissions) {
+    P.mac.permissions().then((st) => {
+      if (st && !st.allOk) {
+        toast(t('mac_perm_toast'), 'info', 14000, [{ label: t('mac_perm_open'), onClick: () => openMacPermissions() }]);
+      }
+    }).catch(() => {});
+  }
   // Gancho só para o modo de captura (verificação visual automatizada).
   if (info.screenshot) window.__prisma = { app, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };
   if (app.settings.updates && !info.screenshot) checkUpdates();
@@ -214,10 +228,23 @@ function buildShell() {
   $('#drop-hint').replaceChildren(h('div', {}, iconEl('upload', 34), h('b', {}, t('drop_here'))));
 }
 
+function allLibraryItems() {
+  const seen = new Set();
+  return app.sources.flatMap((s) => s.items).filter((x) => (seen.has(x.path) ? false : seen.add(x.path)));
+}
+
 function renderSidebar() {
   const sb = $('#sidebar');
   syncSidebar();
-  const allCount = app.images.length;
+  const allItems = allLibraryItems();
+  const allCount = allItems.length;
+  const countKind = (k) => allItems.filter((x) => Media.mediaKind(x) === k).length;
+  const videoCount = countKind('video');
+  const rawCount = countKind('raw');
+  const gifCount = countKind('gif');
+  const shotCount = countKind('screenshot');
+  const photoCount = countKind('photo');
+  const peopleCount = People.listPeople().length;
   const srcItem = (id, ic, label, count, extra, more = {}) => h('button', { class: `nav-item ${app.source === id ? 'on' : ''}`, onclick: () => selectSource(id), ...more, title: typeof label === 'string' ? label : '' },
     iconEl(ic, 16), h('span', { class: 'grow ellipsis' }, label), count !== undefined ? h('span', { class: 'count' }, count) : null, extra || null);
   sb.replaceChildren(
@@ -233,6 +260,17 @@ function renderSidebar() {
       h('div', { class: 'side-label' }, t('library')),
       srcItem('all', 'images', t('all_images'), allCount),
       srcItem('recent', 'clock', t('recent'), Math.min(60, allCount)),
+      srcItem('view:map', 'mapPin', t('col_map')),
+      h('div', { class: 'side-label' }, t('col_collections')),
+      srcItem('time:days', 'calendar', t('col_days')),
+      srcItem('view:people', 'users', t('col_people'), peopleCount || undefined),
+      srcItem('view:storage', 'pieChart', t('col_storage')),
+      h('div', { class: 'side-label' }, t('col_media_types')),
+      srcItem('media:photo', 'image', t('media_type_photo'), photoCount),
+      srcItem('media:video', 'video', t('media_type_video'), videoCount),
+      rawCount ? srcItem('media:raw', 'aperture', t('media_type_raw'), rawCount) : null,
+      gifCount ? srcItem('media:gif', 'film', t('media_type_gif'), gifCount) : null,
+      shotCount ? srcItem('media:screenshot', 'scan', t('media_type_screenshot'), shotCount) : null,
       catalogSection(srcItem),
       app.sources.length ? h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('folders')), iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')) : null,
       app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
@@ -261,13 +299,31 @@ function folderLabel(p) {
 const navBtn = (ic, label, fn, cls = '') => h('button', { class: `nav-item ${cls}`, onclick: fn }, iconEl(ic, 16), h('span', {}, label));
 const baseName = (p) => p.split('/').filter(Boolean).pop() || p;
 
+function onFaceTagChange(cmd) {
+  if (cmd === 'close') {
+    app.faceTagMode = false;
+    People.clearFacesOverlay();
+    renderTopbar();
+    return;
+  }
+  renderSidebar();
+}
+function toggleFaceTagMode() {
+  if (!app.doc || app.mode !== 'viewer') return;
+  app.faceTagMode = !app.faceTagMode;
+  if (app.faceTagMode) People.renderFacesOverlay(app.doc, { active: true, onChange: onFaceTagChange });
+  else People.clearFacesOverlay();
+  renderTopbar();
+}
+
 function renderTopbar() {
   const tb = $('#topbar');
   const d = app.doc;
+  const vid = Media.activeVideoItem();
   const modeSeg = segmented([
     { value: 'gallery', label: t('mode_gallery'), icon: 'grid' },
     { value: 'viewer', label: t('mode_viewer'), icon: 'eye' },
-    { value: 'edit', label: t('mode_edit'), icon: 'sliders' },
+    { value: 'edit', label: vid ? t('vid_quick_edit') : t('mode_edit'), icon: vid ? 'film' : 'sliders' },
   ], app.mode, (v) => setMode(v), 'modes');
   const langSeg = h('div', { class: 'seg lang' }, LANGS.map((l) => h('button', { class: `seg-btn ${lang() === l ? 'on' : ''}`, onclick: () => { app.settings.lang = l; saveSettings(); emit('lang'); }, title: t(`lang_${l}`) }, l.toUpperCase())));
   tb.replaceChildren(
@@ -279,28 +335,32 @@ function renderTopbar() {
         else { app.settings.sidebar = !app.settings.sidebar; saveSettings(); }
         syncSidebar();
       }),
+      vid && app.mode !== 'gallery' ? h('div', { class: 'doc-title' },
+        h('b', { class: 'ellipsis', title: vid.path || vid.name }, vid.name),
+        h('small', {}, [vid.w && vid.h ? `${vid.w} × ${vid.h}` : '', vid.duration ? Media.fmtDuration(vid.duration) : ''].filter(Boolean).join(' · '))) :
       d ? h('div', { class: 'doc-title' },
         h('b', { class: 'ellipsis', title: d.meta.path || d.meta.name }, d.meta.name),
         d.dirty ? h('span', { class: 'dirty', title: t('unsaved') }) : null,
         h('small', {}, `${d.width} × ${d.height}`)) : h('div', { class: 'doc-title' }, h('b', {}, t(`mode_${app.mode}`))),
-      d && app.mode !== 'gallery' ? h('div', { class: 'tb-group' },
+      d && !vid && app.mode !== 'gallery' ? h('div', { class: 'tb-group' },
         iconBtn('undo', KM.withKbd(t('undo'), 'undo'), () => undo(), d.history.length ? '' : 'disabled'),
         iconBtn('redo', KM.withKbd(t('redo'), 'redo'), () => redo(), d.future.length ? '' : 'disabled')) : null,
-      d && app.mode !== 'gallery' ? h('div', { class: 'tb-group zoom' },
+      d && !vid && app.mode !== 'gallery' ? h('div', { class: 'tb-group zoom' },
         iconBtn('zoomOut', t('zoom_out'), () => zoomBy(1 / 1.25)),
         h('button', { class: 'zoom-val', onclick: (e) => { const el = e.currentTarget; clearTimeout(zoomClick); zoomClick = setTimeout(() => zoomPopover(el), 230); }, ondblclick: () => { clearTimeout(zoomClick); zoomPop?.close(); if (view.fitted) zoom100(); else fit(); }, title: t('zoom_custom_hint') }, `${Math.round(view.zoom * 100)}%`),
         iconBtn('zoomIn', t('zoom_in'), () => zoomBy(1.25)),
         iconBtn('fit', t('fit'), () => fit())) : null),
     h('div', { class: 'tb-center' }, modeSeg,
-      d && app.mode === 'edit' ? segmented([
+      d && !vid && app.mode === 'edit' ? segmented([
         { value: 'simple', label: t('editor_simple'), icon: 'sliders', title: t('editor_simple_hint') },
         { value: 'develop', label: t('editor_develop'), icon: 'aperture', title: t('editor_develop_hint') },
       ], app.settings.editorMode || 'simple', (v) => setEditorMode(v), 'modes editor-mode') : null),
     h('div', { class: 'tb-right' },
-      d && app.mode === 'viewer' && app.images.length > 1 ? iconBtn('slideshow', KM.withKbd(t('slideshow'), 'slideshow'), () => toggleSlideshow(true), 'ss-open') : null,
-      d && app.mode !== 'gallery' ? iconBtn('whatsapp', t('wa_send_quick'), (e) => whatsappMenu(e.currentTarget), 'wa-btn') : null,
-      d && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: KM.withKbd(t('print'), 'print') }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
-      d ? h('button', { class: 'btn ghost tb-save', title: KM.withKbd(t('save_as'), 'save_as'), onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
+      d && !vid && app.mode === 'viewer' ? h('button', { class: `btn ${app.faceTagMode ? 'accent' : 'ghost'} sm`, onclick: () => toggleFaceTagMode(), title: t('ppl_tag_face') }, iconEl('users', 15), h('span', {}, t('col_people'))) : null,
+      d && !vid && app.mode === 'viewer' && app.images.length > 1 ? iconBtn('slideshow', KM.withKbd(t('slideshow'), 'slideshow'), () => toggleSlideshow(true), 'ss-open') : null,
+      d && !vid && app.mode !== 'gallery' ? iconBtn('whatsapp', t('wa_send_quick'), (e) => whatsappMenu(e.currentTarget), 'wa-btn') : null,
+      d && !vid && app.mode !== 'gallery' ? h('button', { class: 'btn ghost tb-print', onclick: () => printCurrent(), title: KM.withKbd(t('print'), 'print') }, iconEl('printer', 15), h('span', {}, t('print_short'))) : null,
+      d && !vid ? h('button', { class: 'btn ghost tb-save', title: KM.withKbd(t('save_as'), 'save_as'), onclick: (e) => exportMenu(e.currentTarget) }, iconEl('download', 15), h('span', { class: 'tb-fmt' }, (app.settings.export.format || 'png').toUpperCase()), iconEl('chevronDown', 12)) : null,
       h('button', { class: `btn ${$('#assistant').hidden ? 'ghost' : 'accent'} assistant-btn`, onclick: () => toggleAssistant(), title: KM.withKbd(t('assistant'), 'assistant') }, iconEl('ai', 15), h('span', {}, t('assistant'))),
       langSeg,
       iconBtn(app.themeLight ? 'moon' : 'sun', t('toggle_mode'), () => { app.settings.mode = app.themeLight ? 'dark' : 'light'; saveSettings(); emit('theme'); }, 'tb-wide'),
@@ -381,7 +441,8 @@ function syncSidebar() {
 
 // Sem nenhuma imagem, a galeria dá lugar à tela de boas-vindas (que vive no visualizador).
 function updateEmpty() {
-  const empty = !app.doc && !app.images.length;
+  const specialView = typeof app.source === 'string' && (app.source.startsWith('view:') || app.source.startsWith('time:') || app.source.startsWith('media:') || app.source.startsWith('person:') || app.source.startsWith('cluster:'));
+  const empty = !app.doc && !Media.isVideoActive() && !app.images.length && !specialView;
   const gallery = app.mode === 'gallery' && !empty;
   $('#gallery').hidden = !gallery;
   $('#viewer').hidden = gallery;
@@ -406,32 +467,46 @@ function renderEmpty() {
 
 // ---------------------------------------------------------------- modos
 function setMode(mode) {
-  if (mode !== 'gallery' && !app.doc) {
+  const vid = Media.activeVideoItem();
+  if (mode !== 'gallery' && !app.doc && !vid) {
     if (app.images.length) { openIndex(app.index >= 0 ? app.index : 0, mode); return; }
     mode = 'gallery';
   }
   noteNav(mode);
+  if (app.faceTagMode && mode !== 'viewer') { app.faceTagMode = false; People.clearFacesOverlay(); }
   if (app.animPlaying && (mode === 'gallery' || (mode !== 'edit' && !app.doc?.anim))) animPreview(false);
   // Imagem animada (GIF): toca sozinha ao abrir no visualizador.
   if (mode === 'viewer' && app.doc?.anim && !app.animPlaying) animPreview(true);
   if (app.mode === 'edit' && mode !== 'edit') { closeTextEditor(); if (app.crop) app.crop = null; app.maskActive = false; app.mask = null; app.detections = []; }
   app.mode = mode;
   document.body.dataset.mode = mode;
+  if (vid) {
+    if (mode === 'gallery') {
+      Media.closeVideoView();
+      $('#stage').hidden = false;
+    } else {
+      $('#stage').hidden = true;
+      openVideoItem(vid, app.index, mode);
+    }
+  } else {
+    $('#stage').hidden = false;
+  }
+  const activeVid = Media.isVideoActive();
   updateEmpty();
   syncSidebar();
-  $('#panel').hidden = mode !== 'edit';
+  $('#panel').hidden = mode !== 'edit' || activeVid;
   $('#filmstrip').hidden = mode !== 'viewer' || !app.settings.filmstrip || app.images.length < 2;
   const showNav = mode === 'viewer' && app.images.length > 1;
   $('#nav-prev').hidden = !showNav;
   $('#nav-next').hidden = !showNav;
   if (mode === 'gallery') renderGallery();
   if (mode === 'viewer') renderFilmstrip();
-  if (mode === 'edit') { if (app.panel === 'crop') enterCrop(); renderPanel(); }
+  if (mode === 'edit' && !activeVid) { if (app.panel === 'crop') enterCrop(); renderPanel(); }
   if (mode === 'viewer') { app.selected = null; }
   updateCursor();
   renderTopbar();
   renderStatus();
-  requestAnimationFrame(() => fit());
+  if (!activeVid) requestAnimationFrame(() => fit());
   renderFloatbar();
   renderAnimBar();
 }
@@ -457,13 +532,26 @@ function toggleAssistant(force) {
 }
 
 // ---------------------------------------------------------------- biblioteca
+app.timeLevel = 'all'; // years | months | days | all
+app.timeKey = null;    // ex.: '2026' ou '2026-12' ou '2026-12-13'
+app.mapCluster = null;
+
 function currentList() {
   let list;
   if (isVirtual(app.source)) list = app.virtualItems || [];
-  else if (app.source === 'all' || app.source === 'recent') list = app.sources.flatMap((s) => s.items);
-  else list = app.sources.find((s) => s.path === app.source)?.items || [];
+  else if (app.source.startsWith('media:')) {
+    const kind = app.source.slice(6);
+    list = app.sources.flatMap((s) => s.items).filter((x) => Media.mediaKind(x) === kind);
+  } else if (app.source.startsWith('cluster:') && app.mapCluster) {
+    list = app.mapCluster.items || [];
+  } else if (app.source === 'all' || app.source === 'recent' || app.source.startsWith('time:') || app.source.startsWith('view:')) {
+    list = app.sources.flatMap((s) => s.items);
+  } else {
+    list = app.sources.find((s) => s.path === app.source)?.items || [];
+  }
   const seen = new Set();
   list = list.filter((x) => (seen.has(x.path) ? false : seen.add(x.path)));
+  if (app.timeKey) list = Col.filterByTimeKey(list, app.timeKey);
   if (Lib.filterActive(app.libFilter)) list = list.filter((x) => Lib.passes(x, app.libFilter));
   if (app.source === 'recent') return [...list].sort((a, b) => b.mtime - a.mtime).slice(0, 60);
   const s = app.settings.sort;
@@ -472,11 +560,11 @@ function currentList() {
 }
 
 // ---------------------------------------------------------------- catálogos
-// Fontes "virtuais": catálogos (cat:<id>) e as coleções automáticas de fotos
-// escolhidas ou com estrelas. Os itens são resolvidos do disco ao abrir.
-const isVirtual = (id) => typeof id === 'string' && (id.startsWith('cat:') || id.startsWith('smart:'));
+// Fontes "virtuais": catálogos (cat:<id>), pessoas (person:<id>) e coleções automáticas.
+const isVirtual = (id) => typeof id === 'string' && (id.startsWith('cat:') || id.startsWith('smart:') || id.startsWith('person:'));
 function virtualPaths(id) {
   if (id.startsWith('cat:')) return Lib.catalogById(id.slice(4))?.paths || [];
+  if (id.startsWith('person:')) return People.pathsOfPerson(id.slice(7));
   const m = Lib.lib().meta;
   if (id === 'smart:picks') return Object.keys(m).filter((p) => m[p].flag === 'pick');
   if (id === 'smart:rated') return Object.keys(m).filter((p) => (m[p].rating || 0) > 0);
@@ -491,6 +579,12 @@ async function loadVirtual() {
 }
 async function selectSource(id) {
   app.source = id;
+  app.timeKey = null;
+  if (id === 'time:days') app.timeLevel = 'days';
+  else if (id === 'time:months') app.timeLevel = 'months';
+  else if (id === 'time:years') app.timeLevel = 'years';
+  else if (!id.startsWith('cluster:')) app.timeLevel = 'all';
+  if (!id.startsWith('cluster:')) app.mapCluster = null;
   if (isVirtual(id)) await loadVirtual();
   renderSidebar();
   if (app.mode === 'gallery') renderGallery(); else setMode('gallery');
@@ -499,6 +593,15 @@ function sourceTitle() {
   if (app.source === 'all') return t('all_images');
   if (app.source === 'recent') return t('recent');
   if (app.source === '::opened') return t('opened_files');
+  if (app.source === 'view:map') return t('col_map');
+  if (app.source === 'view:people') return t('col_people');
+  if (app.source === 'view:storage') return t('col_storage');
+  if (app.source === 'time:days') return t('col_days');
+  if (app.source === 'time:months') return t('col_months');
+  if (app.source === 'time:years') return t('col_years');
+  if (app.source.startsWith('media:')) return t(`media_type_${app.source.slice(6)}`);
+  if (app.source.startsWith('person:')) return People.personById(app.source.slice(7))?.name || t('col_people');
+  if (app.source.startsWith('cluster:') && app.mapCluster) return `${app.mapCluster.lat.toFixed(2)}°, ${app.mapCluster.lng.toFixed(2)}°`;
   if (app.source === 'smart:picks') return t('lib_picks');
   if (app.source === 'smart:rated') return t('lib_rated');
   if (app.source.startsWith('cat:')) return Lib.catalogById(app.source.slice(4))?.name || t('lib_catalog');
@@ -885,19 +988,25 @@ async function pumpThumbs() {
     thumbActive++;
     (async () => {
       try {
-        const bytes = await P.fs.read(item.path);
-        const blob = new Blob([bytes], { type: item.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : '' });
         let url;
-        try {
-          // Cru de câmera: a miniatura vem da prévia embutida (rápida).
-          const bmp = isRaw(item.name) ? await rawThumbCanvas(bytes) : await createImageBitmap(blob, { imageOrientation: 'from-image' });
-          const k = Math.min(1, 360 / Math.max(bmp.width, bmp.height));
-          const c = makeCanvas(bmp.width * k, bmp.height * k);
-          const x = ctx2d(c); x.imageSmoothingQuality = 'medium'; x.drawImage(bmp, 0, 0, c.width, c.height);
-          bmp.close?.();
-          item.w = bmp.width; item.h = bmp.height;
-          url = URL.createObjectURL(await new Promise((r) => c.toBlob(r, 'image/webp', 0.82)));
-        } catch { url = URL.createObjectURL(blob); }
+        if (Media.isVideo(item.name)) {
+          url = await Media.videoThumb(item);
+          const badge = img.parentElement?.querySelector('.tile-vid-badge');
+          if (badge && item.duration) badge.textContent = `▶ ${Media.fmtDuration(item.duration)}`;
+        } else {
+          const bytes = await P.fs.read(item.path);
+          const blob = new Blob([bytes], { type: item.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : '' });
+          try {
+            // Cru de câmera: a miniatura vem da prévia embutida (rápida).
+            const bmp = isRaw(item.name) ? await rawThumbCanvas(bytes) : await createImageBitmap(blob, { imageOrientation: 'from-image' });
+            const k = Math.min(1, 360 / Math.max(bmp.width, bmp.height));
+            const c = makeCanvas(bmp.width * k, bmp.height * k);
+            const x = ctx2d(c); x.imageSmoothingQuality = 'medium'; x.drawImage(bmp, 0, 0, c.width, c.height);
+            bmp.close?.();
+            item.w = bmp.width; item.h = bmp.height;
+            url = URL.createObjectURL(await new Promise((r) => c.toBlob(r, 'image/webp', 0.82)));
+          } catch { url = URL.createObjectURL(blob); }
+        }
         thumbs.set(item.path, url);
         img.src = url;
         img.classList.add('ready');
@@ -926,10 +1035,28 @@ function renderGallery() {
   const title = sourceTitle();
   const view = app.settings.galleryView || 'grid';
   const cat = app.source.startsWith('cat:') ? Lib.catalogById(app.source.slice(4)) : null;
+  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:storage';
+
+  // Barra temporal estilo Fotos do macOS: Anos | Meses | Dias | Todas
+  const timeSeg = !isSpecial ? segmented([
+    { value: 'years', label: t('col_years') },
+    { value: 'months', label: t('col_months') },
+    { value: 'days', label: t('col_days') },
+    { value: 'all', label: t('col_all_media') },
+  ], app.timeLevel || 'all', (v) => { app.timeLevel = v; app.timeKey = null; renderGallery(); }, 'time-seg') : null;
+
+  const totalSize = list.reduce((s, x) => s + (Number(x.size) || 0), 0);
+  const backCrumb = app.timeKey ? btn(`${t('sc_nav_back')} · ${app.timeKey}`, 'chevronLeft', () => { app.timeKey = null; renderGallery(); }, 'ghost xs')
+    : app.source.startsWith('person:') ? btn(t('col_people'), 'chevronLeft', () => selectSource('view:people'), 'ghost xs')
+    : app.source.startsWith('cluster:') ? btn(t('col_map'), 'chevronLeft', () => selectSource('view:map'), 'ghost xs')
+    : null;
+
   const head = h('div', { class: 'gal-head' },
-    h('div', {}, h('h2', {}, cat ? h('span', { class: 'cat-badge lg', style: { '--cat': cat.color } }, iconEl(Lib.catalogIcon(cat), 18)) : null, title),
-      h('small', { class: 'muted' }, tn('n_images', list.length), app.virtualMissing?.length && isVirtual(app.source) ? ` · ${tn('lib_missing', app.virtualMissing.length)}` : '')),
-    h('div', { class: 'row gap' },
+    h('div', {},
+      h('h2', {}, backCrumb, cat ? h('span', { class: 'cat-badge lg', style: { '--cat': cat.color } }, iconEl(Lib.catalogIcon(cat), 18)) : null, title),
+      !isSpecial ? h('small', { class: 'muted' }, tn('n_images', list.length), totalSize ? ` · ${fmtBytes(totalSize)}` : '', app.virtualMissing?.length && isVirtual(app.source) ? ` · ${tn('lib_missing', app.virtualMissing.length)}` : '') : null),
+    timeSeg,
+    !isSpecial ? h('div', { class: 'row gap wrap' },
       segmented([{ value: 'grid', icon: 'grid', title: t('view_grid') }, { value: 'justified', icon: 'justified', title: t('view_justified') }, { value: 'list', icon: 'list', title: t('view_list') }, { value: 'compare', icon: 'splitView', title: t('view_compare') }], view, (v) => { app.settings.galleryView = v; saveSettings(); renderGallery(); }, 'icon-seg'),
       segmented([{ value: 'date', label: t('sort_date') }, { value: 'name', label: t('sort_name') }, { value: 'size', label: t('sort_size') }, { value: 'rating', label: '★', title: t('sort_rating') }], app.settings.sort, (v) => { app.settings.sort = v; saveSettings(); renderGallery(); }),
       h('input', { type: 'range', class: 'thumb-size', min: 110, max: 320, value: app.settings.thumbSize, title: t('thumb_size'), oninput: (e) => { app.settings.thumbSize = +e.target.value; g.style.setProperty('--thumb', `${e.target.value}px`); saveSettings(); } }),
@@ -939,25 +1066,76 @@ function renderGallery() {
         '-',
         { label: t('lib_edit_catalog'), icon: 'pen', action: () => editCatalog(cat) },
         { label: t('lib_manage'), icon: 'settings', action: () => manageCatalogs() }]); }, 'ghost cat-import') : null,
-      list.length ? btn(t('slideshow'), 'slideshow', () => openSlideshow({ items: app.images, start: 0, onExit: (i) => openIndex(i, 'viewer') }), 'ghost') : null,
+      list.length ? btn(t('slideshow'), 'slideshow', () => openSlideshow({ items: app.images.filter((x) => !Media.isVideo(x.name)), start: 0, onExit: (i) => openIndex(i, 'viewer') }), 'ghost') : null,
       list.length ? btn(t('print_short'), 'printer', () => printGallery(), 'ghost') : null,
       list.length ? btn(t('print_contact'), 'grid', () => openContactSheet(), 'ghost') : null,
-      list.length ? btn(t('collage'), 'layout', () => newCollage(selItems().length ? selItems() : []), 'ghost') : null),
-    filterBar(),
-    selectionBar());
+      list.length ? btn(t('collage'), 'layout', () => newCollage(selItems().length ? selItems() : []), 'ghost') : null) : null,
+    !isSpecial ? filterBar() : null,
+    !isSpecial ? selectionBar() : null);
   g.style.setProperty('--thumb', `${app.settings.thumbSize}px`);
   g.dataset.view = view;
+  updateEmpty();
+
+  // Visualizações especiais: Mapa, Pessoas e Armazenamento & Limpeza.
+  if (app.source === 'view:map') {
+    const allItems = allLibraryItems();
+    g.replaceChildren(head, Col.renderMapView(allItems, {
+      thumbImg,
+      onPickCluster: (cl) => { app.mapCluster = cl; app.source = `cluster:${cl.key}`; app.timeLevel = 'all'; renderSidebar(); renderGallery(); },
+      onRescan: async () => { await Col.scanGps(allItems); renderGallery(); },
+    }));
+    return;
+  }
+  if (app.source === 'view:people') {
+    const allItems = allLibraryItems();
+    g.replaceChildren(head, People.renderPeopleView(allItems, {
+      thumbImg,
+      onPickPerson: (p) => selectSource(`person:${p.id}`),
+      onRefresh: () => { renderSidebar(); renderGallery(); },
+    }));
+    return;
+  }
+  if (app.source === 'view:storage') {
+    const allItems = allLibraryItems();
+    g.replaceChildren(head, Sto.renderStorageView(allItems, list, {
+      thumbImg,
+      onOpenItem: async (it) => {
+        app.source = 'all';
+        app.images = currentList();
+        const idx = app.images.findIndex((x) => x.path === it.path);
+        if (idx >= 0) await openIndex(idx, 'viewer');
+      },
+      onTrashPaths: (paths) => trashPaths(paths),
+      onFilterSource: (src) => selectSource(src),
+      onRefresh: () => renderGallery(),
+    }));
+    return;
+  }
+
+  // Modo de cartões temporais (Anos / Meses / Dias estilo Fotos do macOS)
+  if (!app.timeKey && app.timeLevel && app.timeLevel !== 'all' && list.length) {
+    g.replaceChildren(head, Col.renderTimelineCards(list, {
+      level: app.timeLevel,
+      thumbImg,
+      onPick: (grp) => {
+        app.timeKey = grp.key;
+        app.timeLevel = 'all';
+        renderGallery();
+      },
+    }));
+    return;
+  }
+
   if (!list.length) {
     const filtered = Lib.filterActive(app.libFilter);
-    g.replaceChildren(head, h('div', { class: 'gal-empty' }, filtered || isVirtual(app.source) ? h('div', { class: 'lib-empty' },
-      iconEl(filtered ? 'search' : cat ? Lib.catalogIcon(cat) : 'bookmark', 28),
+    g.replaceChildren(head, h('div', { class: 'gal-empty' }, filtered || isVirtual(app.source) || app.source.startsWith('media:') ? h('div', { class: 'lib-empty' },
+      iconEl(filtered ? 'search' : cat ? Lib.catalogIcon(cat) : 'images', 28),
       h('p', {}, filtered ? t('lib_filter_empty') : cat ? t('lib_catalog_empty') : t('lib_smart_empty')),
       filtered ? btn(t('lib_filter_clear'), 'x', () => { app.libFilter = { ...Lib.EMPTY_FILTER }; renderGallery(); }, 'ghost sm') : null,
       !filtered && cat ? h('div', { class: 'row gap wrap center' }, btn(t('lib_import_photos'), 'image', () => importToCatalog(cat, false), 'primary sm'), btn(t('lib_import_folder'), 'folderPlus', () => importToCatalog(cat, true), 'ghost sm')) : null) : null));
     updateEmpty();
     return;
   }
-  updateEmpty();
   if (view === 'list') { g.replaceChildren(head, listView(list)); return; }
   if (view === 'compare') { g.replaceChildren(head, compareView()); return; }
   // Agrupa por mês (ou por pasta na visão geral com várias pastas).
@@ -974,8 +1152,9 @@ function renderGallery() {
     const grid = h('div', { class: view === 'justified' ? 'gal-just' : 'gal-grid' });
     for (const [i, it] of items) {
       const m = Lib.meta(it.path);
+      const vid = Media.isVideo(it.name);
       const img = thumbImg(it);
-      const tile = h('button', { class: `tile ${i === app.index ? 'on' : ''} ${app.gsel.has(it.path) ? 'picked' : ''} ${m.flag === 'reject' ? 'rejected' : ''}`, title: m.caption ? `${m.caption}\n${it.name}` : it.name, dataset: { path: it.path, i },
+      const tile = h('button', { class: `tile ${vid ? 'is-video' : ''} ${i === app.index ? 'on' : ''} ${app.gsel.has(it.path) ? 'picked' : ''} ${m.flag === 'reject' ? 'rejected' : ''}`, title: m.caption ? `${m.caption}\n${it.name}` : it.name, dataset: { path: it.path, i },
         draggable: 'true',
         ondragstart: (e) => tileDragStart(e, it.path),
         onmouseenter: () => { app.hoverPath = it.path; },
@@ -983,7 +1162,9 @@ function renderGallery() {
         ondblclick: (e) => { if (!(e.ctrlKey || e.shiftKey) && !app.gsel.size) openIndex(i, 'edit'); },
         onclick: (e) => tileClick(e, i),
         oncontextmenu: (e) => { e.preventDefault(); tileMenu(e, i); } },
-        img, h('span', { class: `tile-name ${m.caption ? 'cap' : ''}` }, m.caption || it.name), tileMarks(it.path),
+        img,
+        vid ? h('span', { class: 'tile-vid-badge' }, it.duration ? `▶ ${Media.fmtDuration(it.duration)}` : '▶') : null,
+        h('span', { class: `tile-name ${m.caption ? 'cap' : ''}` }, m.caption || it.name), tileMarks(it.path),
         h('span', { class: 'tile-check', title: t('select'), onclick: (e) => { e.stopPropagation(); toggleSel(i, e.shiftKey); } }, iconEl('check', 13)));
       // Mosaico justificado: cada miniatura ocupa a largura da sua proporção.
       if (view === 'justified') {
@@ -1247,9 +1428,52 @@ async function confirmLeaveAll() {
   return confirmLeave();
 }
 
+function openVideoItem(it, i, mode = 'viewer') {
+  app.doc = null;
+  app.index = i;
+  app.mode = mode === 'gallery' ? 'viewer' : mode;
+  document.body.dataset.mode = app.mode;
+  $('#stage').hidden = true;
+  Media.openVideoView(it, app.mode, {
+    onSwitchMode: (m) => setMode(m),
+    onMeta: () => { renderTopbar(); renderStatus(); },
+    onCaptureFrame: (canvas, srcItem) => {
+      Media.closeVideoView();
+      $('#stage').hidden = false;
+      const stem = srcItem.name.replace(/\.[^.]+$/, '');
+      const doc = new Doc(canvas, { name: `${stem}-frame.png`, path: srcItem.path.replace(/[^/\\]+$/, `${stem}-frame.png`), size: 0, mtime: Date.now() });
+      doc.dirty = true;
+      openDoc(doc, 'edit');
+      toast(t('vid_frame_captured'), 'ok');
+    },
+  });
+  updateEmpty();
+  syncSidebar();
+  $('#panel').hidden = true;
+  $('#filmstrip').hidden = app.mode !== 'viewer' || !app.settings.filmstrip || app.images.length < 2;
+  const showNav = app.mode === 'viewer' && app.images.length > 1;
+  $('#nav-prev').hidden = !showNav;
+  $('#nav-next').hidden = !showNav;
+  if (app.mode === 'viewer') renderFilmstrip();
+  renderTopbar();
+  renderStatus();
+  renderFloatbar();
+  renderAnimBar();
+}
+
 async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode) {
   const it = app.images[i];
   if (!it) return;
+  if (Media.isVideo(it.name)) {
+    if (app.doc && !(await (app.project ? confirmLeaveAll() : confirmLeave()))) return;
+    if (app.project) { app.project = null; app.panel = app.panel === 'collage' ? 'adjust' : app.panel; }
+    openVideoItem(it, i, mode);
+    return;
+  }
+  if (Media.isVideoActive()) {
+    Media.closeVideoView();
+    $('#stage').hidden = false;
+  }
   if (app.doc && app.doc.meta.path === it.path) { app.index = i; setMode(mode); return; }
   if (!(await (app.project ? confirmLeaveAll() : confirmLeave()))) return;
   if (app.project) { app.project = null; app.panel = app.panel === 'collage' ? 'adjust' : app.panel; }
@@ -2163,6 +2387,11 @@ function onKey(e) {
   const combo = KM.comboFromEvent(e);
   // Com o cursor num campo, só os atalhos com Ctrl/Cmd marcados para isso.
   if (typing) { runKeyAction(e, combo, true); return; }
+  // Atalhos do player / editor rápido de vídeo (Espaço, , . quadro a quadro, I/O).
+  if (!ctrl && Media.isVideoActive() && app.mode !== 'gallery' && Media.videoKeyAction(k)) {
+    e.preventDefault();
+    return;
+  }
   // [ e ]: tamanho do pincel (Shift: dureza), em qualquer pincel ou na caneta.
   if (!ctrl && app.mode === 'edit' && (k === '[' || k === ']' || e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     const target = pixelBrushActive() ? 'pixel' : app.panel === 'draw' && app.tool === 'pen' ? 'pen' : null;

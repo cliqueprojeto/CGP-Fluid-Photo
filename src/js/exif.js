@@ -45,6 +45,7 @@ function readIFD(v, tiff, off, le, out, images, depth = 0) {
       const arr = []; for (let k = 0; k < Math.min(count, 4096); k++) arr.push(one(k)); return arr;
     };
     if (tag === 0x8769 || tag === 0xa005) { readIFD(v, tiff, tiff + v.getUint32(e + 8, le), le, out, images, depth + 1); continue; } // EXIF / Interop
+    if (tag === 0x8825) { readGpsIFD(v, tiff, tiff + v.getUint32(e + 8, le), le, out); continue; } // GPS IFD
     if (tag === 0x014a) { // SubIFDs (prévias e o cru em DNG/NEF)
       const subs = [].concat(val());
       for (const s of subs) readIFD(v, tiff, tiff + s, le, out, images, depth + 1);
@@ -59,6 +60,35 @@ function readIFD(v, tiff, off, le, out, images, depth = 0) {
   images.push({ ...ifd, tiff });
   const next = off + 2 + n * 12;
   return next + 4 <= v.byteLength ? v.getUint32(next, le) : 0;
+}
+
+function readGpsIFD(v, tiff, off, le, out) {
+  if (off <= 0 || off + 2 > v.byteLength) return;
+  const n = v.getUint16(off, le);
+  if (n > 200) return;
+  let latRef = 'N', lonRef = 'E', lat = null, lon = null;
+  const rat3 = (at) => {
+    if (at < 0 || at + 24 > v.byteLength) return null;
+    const r = (k) => { const d = v.getUint32(at + k * 8 + 4, le); return d ? v.getUint32(at + k * 8, le) / d : 0; };
+    return r(0) + r(1) / 60 + r(2) / 3600;
+  };
+  for (let i = 0; i < n; i++) {
+    const e = off + 2 + i * 12;
+    if (e + 12 > v.byteLength) break;
+    const tag = v.getUint16(e, le), type = v.getUint16(e + 2, le), count = v.getUint32(e + 4, le);
+    if (tag === 1 && type === 2) latRef = String.fromCharCode(v.getUint8(e + 8)).toUpperCase();
+    else if (tag === 3 && type === 2) lonRef = String.fromCharCode(v.getUint8(e + 8)).toUpperCase();
+    else if (tag === 2 && type === 5 && count >= 3) lat = rat3(tiff + v.getUint32(e + 8, le));
+    else if (tag === 4 && type === 5 && count >= 3) lon = rat3(tiff + v.getUint32(e + 8, le));
+  }
+  if (lat !== null && lon !== null && Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (latRef === 'S') lat = -Math.abs(lat);
+    if (lonRef === 'W') lon = -Math.abs(lon);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (lat !== 0 || lon !== 0)) {
+      out.GPSLatitude = Math.round(lat * 1e5) / 1e5;
+      out.GPSLongitude = Math.round(lon * 1e5) / 1e5;
+    }
+  }
 }
 
 function parseTIFF(v, tiff) {

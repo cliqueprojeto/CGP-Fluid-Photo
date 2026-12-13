@@ -163,7 +163,9 @@ public final class Bridge {
     }
 
     // ---------- endereços locais ----------
-    WebResourceResponse serve(Uri u) {
+    WebResourceResponse serve(Uri u) { return serve(u, null); }
+
+    WebResourceResponse serve(Uri u, Map<String, String> reqHeaders) {
         if (u == null || !MainActivity.HOST.equals(u.getHost())) return null;
         String path = u.getPath() == null ? "/" : u.getPath();
         Map<String, String> headers = new HashMap<>();
@@ -172,8 +174,75 @@ public final class Bridge {
         try {
             if (path.equals("/__fs/read")) {
                 String p = u.getQueryParameter("p");
+                String range = null;
+                if (reqHeaders != null) {
+                    for (Map.Entry<String, String> en : reqHeaders.entrySet()) {
+                        if ("range".equalsIgnoreCase(en.getKey())) { range = en.getValue(); break; }
+                    }
+                }
+                if (range != null && range.startsWith("bytes=") && !Files.isContent(p)) {
+                    File f = new File(p);
+                    if (!f.isFile()) return notFound(headers);
+                    long total = f.length();
+                    String spec = range.substring(6).trim();
+                    int dash = spec.indexOf('-');
+                    long start = dash > 0 ? Long.parseLong(spec.substring(0, dash)) : 0;
+                    long end = (dash >= 0 && dash + 1 < spec.length()) ? Math.min(total - 1, Long.parseLong(spec.substring(dash + 1))) : total - 1;
+                    if (start < 0 || start > end || start >= total) {
+                        headers.put("Content-Range", "bytes */" + total);
+                        return new WebResourceResponse("text/plain", "utf-8", 416, "Range Not Satisfiable", headers, new ByteArrayInputStream(new byte[0]));
+                    }
+                    long len = end - start + 1;
+                    InputStream fis = new java.io.FileInputStream(f);
+                    long skipped = 0;
+                    while (skipped < start) {
+                        long s = fis.skip(start - skipped);
+                        if (s <= 0) break;
+                        skipped += s;
+                    }
+                    final InputStream baseIn = fis;
+                    InputStream bounded = new InputStream() {
+                        long rem = len;
+                        @Override public int read() throws IOException { if (rem <= 0) return -1; int b = baseIn.read(); if (b >= 0) rem--; return b; }
+                        @Override public int read(byte[] b, int off, int l) throws IOException {
+                            if (rem <= 0) return -1;
+                            int n = baseIn.read(b, off, (int) Math.min(l, rem));
+                            if (n > 0) rem -= n;
+                            return n;
+                        }
+                        @Override public void close() throws IOException { baseIn.close(); }
+                    };
+                    headers.put("Accept-Ranges", "bytes");
+                    headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+                    headers.put("Content-Length", String.valueOf(len));
+                    return new WebResourceResponse(Files.mimeOf(p), null, 206, "Partial Content", headers, bounded);
+                }
+                if (!Files.isContent(p)) {
+                    File f = new File(p);
+                    if (f.isFile()) {
+                        headers.put("Accept-Ranges", "bytes");
+                        headers.put("Content-Length", String.valueOf(f.length()));
+                    }
+                }
                 InputStream in = files.open(p);
                 return new WebResourceResponse(Files.mimeOf(p), null, 200, "OK", headers, in);
+            }
+            if (path.equals("/__fs/head")) {
+                String p = u.getQueryParameter("p");
+                int max = 131072;
+                try { String ms = u.getQueryParameter("n"); if (ms != null) max = Math.max(1024, Math.min(2 * 1024 * 1024, Integer.parseInt(ms))); } catch (Exception ignored) { }
+                try (InputStream in = files.open(p)) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int left = max;
+                    while (left > 0) {
+                        int n = in.read(buf, 0, Math.min(buf.length, left));
+                        if (n <= 0) break;
+                        out.write(buf, 0, n);
+                        left -= n;
+                    }
+                    return new WebResourceResponse("application/octet-stream", null, 200, "OK", headers, new ByteArrayInputStream(out.toByteArray()));
+                }
             }
             if (path.equals("/__fs/mem")) {
                 String id = u.getQueryParameter("id");

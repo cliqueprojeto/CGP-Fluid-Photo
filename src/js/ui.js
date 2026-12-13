@@ -9,9 +9,11 @@ export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 // replaceChildren/append/prepend transformam null em texto "null"; a interface
 // monta listas com itens opcionais, então os vazios são ignorados em todo o app.
-for (const name of ['replaceChildren', 'append', 'prepend']) {
-  const orig = Element.prototype[name];
-  Element.prototype[name] = function (...nodes) { return orig.apply(this, nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false)); };
+if (typeof Element !== 'undefined') {
+  for (const name of ['replaceChildren', 'append', 'prepend']) {
+    const orig = Element.prototype[name];
+    Element.prototype[name] = function (...nodes) { return orig.apply(this, nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false)); };
+  }
 }
 
 export function h(tag, attrs = {}, ...children) {
@@ -237,7 +239,17 @@ export function fmtBytes(n) {
 }
 
 export function slider({ label, min, max, step = 1, value, onInput, onChange, format, reset = 0 }) {
-  const val = h('output', { class: 'sl-val' }, format ? format(value) : value);
+  const clamp = (n) => {
+    const c = Math.min(max, Math.max(min, n));
+    return step >= 1 ? Math.round(c / step) * step : Math.round(c * 1000) / 1000;
+  };
+  const fmtVal = (v) => (format ? format(v) : String(v));
+  const val = h('output', {
+    class: 'sl-val editable',
+    title: t('slider_edit_hint'),
+    tabindex: 0,
+    role: 'button',
+  }, fmtVal(value));
   const input = h('input', { type: 'range', min, max, step, value });
   const fill = () => {
     const p = ((input.value - min) / (max - min)) * 100;
@@ -245,12 +257,111 @@ export function slider({ label, min, max, step = 1, value, onInput, onChange, fo
     input.style.setProperty('--a', `${Math.min(p, z)}%`);
     input.style.setProperty('--b', `${Math.max(p, z)}%`);
   };
-  input.addEventListener('input', () => { val.textContent = format ? format(+input.value) : input.value; fill(); onInput?.(+input.value); });
-  input.addEventListener('change', () => onChange?.(+input.value));
-  const row = h('label', { class: 'slider', ondblclick: () => { input.value = reset; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change')); } },
+  const commitValue = (raw) => {
+    const n = clamp(raw);
+    input.value = String(n);
+    val.textContent = fmtVal(n);
+    fill();
+    onInput?.(n);
+    onChange?.(n);
+  };
+
+  // Edição direta do valor ao clicar no número (ex.: +10 → digitar 12.5 e Enter).
+  const startInlineEdit = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (val.querySelector('input')) return;
+    const cur = +input.value;
+    const num = h('input', {
+      type: 'number',
+      class: 'sl-edit',
+      min,
+      max,
+      step,
+      value: String(cur),
+    });
+    let closed = false;
+    const finish = (apply) => {
+      if (closed) return;
+      closed = true;
+      const parsed = parseFloat(String(num.value).replace(',', '.'));
+      val.classList.remove('editing');
+      if (apply && Number.isFinite(parsed)) commitValue(parsed);
+      else val.textContent = fmtVal(+input.value);
+    };
+    num.addEventListener('keydown', (ke) => {
+      ke.stopPropagation();
+      if (ke.key === 'Enter') { ke.preventDefault(); finish(true); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); finish(false); }
+    });
+    num.addEventListener('blur', () => finish(true));
+    num.addEventListener('click', (ce) => ce.stopPropagation());
+    num.addEventListener('pointerdown', (pe) => pe.stopPropagation());
+    val.classList.add('editing');
+    val.replaceChildren(num);
+    num.focus();
+    num.select();
+  };
+  val.addEventListener('click', startInlineEdit);
+  val.addEventListener('dblclick', (e) => e.stopPropagation());
+  val.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') startInlineEdit(e); });
+
+  // Proteção contra toque acidental no mobile/Android ao rolar a página verticalmente:
+  // só libera o deslize quando o movimento é claramente horizontal (ou no mouse/caneta).
+  let touchGuard = null;
+  input.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') { touchGuard = null; return; }
+    touchGuard = { x: e.clientX, y: e.clientY, start: +input.value, mode: 'pending' };
+  }, { passive: true });
+  input.addEventListener('pointermove', (e) => {
+    if (!touchGuard || e.pointerType !== 'touch') return;
+    const dx = Math.abs(e.clientX - touchGuard.x);
+    const dy = Math.abs(e.clientY - touchGuard.y);
+    if (touchGuard.mode === 'pending') {
+      if (dy > 6 && dy > dx) {
+        touchGuard.mode = 'scroll';
+        if (+input.value !== touchGuard.start) {
+          input.value = String(touchGuard.start);
+          val.textContent = fmtVal(touchGuard.start);
+          fill();
+          onInput?.(touchGuard.start);
+        }
+      } else if (dx > 8 && dx > dy * 1.25) {
+        touchGuard.mode = 'slide';
+      }
+    }
+  }, { passive: true });
+  const endTouch = () => {
+    if (touchGuard && touchGuard.mode !== 'slide') {
+      if (+input.value !== touchGuard.start) {
+        input.value = String(touchGuard.start);
+        val.textContent = fmtVal(touchGuard.start);
+        fill();
+        onInput?.(touchGuard.start);
+      }
+    }
+    touchGuard = null;
+  };
+  input.addEventListener('pointerup', endTouch, { passive: true });
+  input.addEventListener('pointercancel', endTouch, { passive: true });
+
+  input.addEventListener('input', () => {
+    if (touchGuard && touchGuard.mode === 'scroll') {
+      input.value = String(touchGuard.start);
+      return;
+    }
+    val.textContent = fmtVal(+input.value);
+    fill();
+    onInput?.(+input.value);
+  });
+  input.addEventListener('change', () => {
+    if (touchGuard && touchGuard.mode === 'scroll') return;
+    onChange?.(+input.value);
+  });
+  const row = h('label', { class: 'slider', ondblclick: (e) => { if (e.target.closest('.sl-val')) return; commitValue(reset); } },
     h('div', { class: 'sl-top' }, h('span', {}, label), val), input);
   fill();
-  row.set = (v) => { input.value = v; val.textContent = format ? format(v) : v; fill(); };
+  row.set = (v) => { input.value = v; if (!val.classList.contains('editing')) val.textContent = fmtVal(v); fill(); };
   row.input = input;
   return row;
 }

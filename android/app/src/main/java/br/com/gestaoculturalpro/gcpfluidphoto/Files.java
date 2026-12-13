@@ -44,7 +44,8 @@ final class Files {
 
     static final Set<String> IMAGE_EXT = new HashSet<>(Arrays.asList(
             "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg", "ico", "tif", "tiff", "jfif", "pjpeg", "apng", "heic", "heif",
-            "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "x3f", "3fr", "iiq", "erf", "kdc", "mef", "mos", "mrw", "rwl"));
+            "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "x3f", "3fr", "iiq", "erf", "kdc", "mef", "mos", "mrw", "rwl",
+            "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "3gp", "wmv", "flv", "mts", "m2ts", "ts"));
 
     private static final Map<String, String> MIME = new HashMap<>();
     static {
@@ -55,7 +56,9 @@ final class Files {
                 {"bmp", "image/bmp"}, {"avif", "image/avif"}, {"ico", "image/x-icon"}, {"tif", "image/tiff"}, {"tiff", "image/tiff"},
                 {"apng", "image/apng"}, {"heic", "image/heic"}, {"heif", "image/heif"}, {"ttf", "font/ttf"}, {"otf", "font/otf"},
                 {"woff", "font/woff"}, {"woff2", "font/woff2"}, {"txt", "text/plain"}, {"md", "text/markdown"}, {"pdf", "application/pdf"},
-                {"mp4", "video/mp4"}, {"webm", "video/webm"},
+                {"mp4", "video/mp4"}, {"m4v", "video/mp4"}, {"mov", "video/quicktime"}, {"webm", "video/webm"},
+                {"mkv", "video/x-matroska"}, {"avi", "video/x-msvideo"}, {"ogv", "video/ogg"}, {"3gp", "video/3gpp"},
+                {"wmv", "video/x-ms-wmv"}, {"flv", "video/x-flv"}, {"mts", "video/mp2t"}, {"m2ts", "video/mp2t"}, {"ts", "video/mp2t"},
                 {"zip", "application/zip"}, {"cbz", "application/vnd.comicbook+zip"}, {"wastickers", "application/octet-stream"},
                 {"dng", "image/x-adobe-dng"}, {"cr2", "image/x-canon-cr2"}, {"cr3", "image/x-canon-cr3"}, {"nef", "image/x-nikon-nef"},
                 {"arw", "image/x-sony-arw"}, {"raf", "image/x-fuji-raf"}, {"orf", "image/x-olympus-orf"}, {"rw2", "image/x-panasonic-rw2"},
@@ -87,6 +90,7 @@ final class Files {
         Set<String> out = new HashSet<>();
         if (extensions == null || extensions.length() == 0) {
             out.add("image/*");
+            out.add("video/*");
             for (String e : IMAGE_EXT) { String m = MIME.get(e); if (m != null) out.add(m); }
             out.add("application/octet-stream");
         } else {

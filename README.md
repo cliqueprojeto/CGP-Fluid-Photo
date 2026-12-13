@@ -4,9 +4,9 @@
 
 # GCP-Fluid Photo
 
-**Editor e visualizador de imagens premium: revelação de RAW, correções de lente, retoque de retrato, camadas, colagens e IA multi-modelo.**
+**Editor e visualizador de imagens e vídeos premium: galeria estilo Fotos, editor rápido de vídeo, pessoas, mapa, estatísticas, duplicadas, revelação RAW, lentes, retoque, camadas, colagens e IA.**
 
-Livre · Gratuito · Linux, Windows, macOS e **Android**
+Livre · Gratuito · Linux, Windows, macOS (Apple Silicon & Intel) e **Android**
 
 [![Última versão](https://img.shields.io/github/v/release/cliqueprojeto/CGP-Fluid-Photo?label=vers%C3%A3o&color=8b9cff)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/cliqueprojeto/CGP-Fluid-Photo/total?color=4cc3f5)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases)
@@ -28,27 +28,30 @@ Livre · Gratuito · Linux, Windows, macOS e **Android**
 
 ## Sobre
 
-O **GCP-Fluid Photo** faz parte da série de aplicativos **GCP** da [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br). É um visualizador rápido e um editor de fotos completo no mesmo lugar: abre a pasta inteira como galeria, revela arquivos RAW de câmeras profissionais, corrige lentes, faz retoques de retrato, monta colagens e revistas em quadrinhos, imprime e exporta em qualquer formato.
+O **GCP-Fluid Photo** faz parte da série de aplicativos **GCP** da [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br). É um visualizador rápido e um editor de fotos e vídeos completo no mesmo lugar: organiza sua biblioteca por **Anos, Meses, Dias, Pessoas, Mapa e Tipos de Mídia** (no estilo do Fotos do macOS, 100% adaptado ao Android), reproduz e edita vídeos rapidamente, analisa espaço em disco com detector inteligente de duplicadas, revela arquivos RAW de câmeras profissionais, corrige lentes, faz retoques de retrato, monta colagens e revistas em quadrinhos, imprime e exporta em qualquer formato.
 
 **O original nunca é alterado.** Toda edição sai como uma cópia, e os arquivos RAW nunca são regravados.
 
-A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Ajustes, filtros, RAW, lentes, vinhetas, camadas, colagens e boa parte das correções funcionam **sem internet e sem IA**.
+A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Ajustes, filtros, vídeos, pessoas, mapa, duplicadas, RAW, lentes, vinhetas, camadas, colagens e boa parte das correções funcionam **sem internet e sem IA**.
 
 ## 🧰 Recursos
 
 | | Ferramenta | Destaques |
 |---|---|---|
-| 🖼️ | **Galeria e visualizador** | Abre pelo "Abrir com" (a pasta vira a galeria) · grade, mosaico, lista e comparação de 2 a 4 fotos · **catálogos com ícone e cor**, fotos em vários catálogos de uma vez, mover entre catálogos e importar fotos ou pastas direto num catálogo · estrelas, bandeiras, rótulos de cor e legendas · **excluir em lote** pela seleção · **apresentação** com barra de controles que some sozinha, tempo por foto e 11 transições · folha de contatos e busca |
+| 🖼️ | **Galeria estilo Fotos (Desktop e Android)** | Visualização temporal em cartões por **Anos, Meses, Dias e Todas** · filtros por **Tipos de Mídia** (Fotos, Vídeos, RAW, GIFs e Capturas de tela) · **Mapa** com leitura de GPS EXIF · grade, mosaico, lista e comparação de 2 a 4 fotos · **catálogos com ícone e cor**, estrelas, bandeiras, rótulos de cor e legendas · **excluir em lote** · **apresentação** com 11 transições |
+| 🎬 | **Vídeos e Editor Rápido de Vídeo** | Abre e toca vídeos de vários formatos (`.mp4`, `.mov`, `.m4v`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.3gp`, `.mts`, `.ts`) no Desktop e no Android · **Editor Rápido de Vídeo** inspirado no [GCP-Video Editor](https://github.com/cliqueprojeto/GCP-Video_Editor) com recorte **In/Out**, quadro a quadro, velocidade (`0.25×`–`2×`), volume/mudo, 8 filtros de cor, brilho/contraste/saturação, rotação/espelhamento, texto sobreposto, **Capturar quadro** para o editor de fotos e exportação direta |
+| 👤 | **Pessoas e Tags de Rostos** | Detecção local de rostos e marcação manual estilo **Google Fotos** · nomeie pessoas e adicione **tags** (Família, Amigos, Trabalho…) · galeria com avatares circulares, renomear, mesclar pessoas e busca na biblioteca por nome ou tag |
+| 📊 | **Armazenamento, Gráficos e Duplicadas** | Gráficos de tamanho (MB/GB) por **tipo de mídia, catálogo, pasta e ano** (na coleção atual ou na biblioteca inteira) · lista dos **maiores arquivos** · **detector inteligente de duplicadas** (cópias exatas SHA-256 + fotos visualmente similares via dHash perceptual) com limpeza segura para a lixeira |
 | 📷 | **RAW (negativo digital)** | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW e outros, em resolução total, com o LibRaw embutido · miniaturas pela prévia do arquivo · a cópia editada sai em JPEG |
-| 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · **busca por nome e atualização pela internet** · detecção automática pelo EXIF (câmera, lente, focal e abertura) · distorção, vinheta da lente, aberração cromática e franjas roxas e verdes · importa perfis `.xml` e `.lcp` |
-| 🎚️ | **Ajustes e Revelação** | Modo *Simples* e modo *Revelação*: histograma com cortes, balanço de branco com conta-gotas, curva de tons por regiões ou pontos, mixer de cores, gradação de cores, textura, clareza, remover névoa, nitidez, redução de ruído, ajustes locais e 18 predefinições |
+| 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · **controles fluidos** com prévia rápida ao arrastar · **busca por nome e atualização pela internet** · detecção automática pelo EXIF · distorção, vinheta, aberração cromática e franjas roxas/verdes · importa perfis `.xml` e `.lcp` |
+| 🎚️ | **Ajustes e Revelação** | Modo *Simples* e modo *Revelação* com **todos os controles expandidos** (e botões *Expandir tudo* / *Retrair tudo*) · **clique no valor numérico** de qualquer deslizante para digitar o valor exato · proteção contra toque acidental ao rolar no Android · histograma, balanço de branco, curva de tons, mixer, gradação, detalhe, ajustes locais e 18 predefinições |
 | 🎭 | **Máscaras** | Objeto por clique, descrever com palavras, assunto, céu, fundo e pessoas (IA) · pincel, linear, radial, luminância e cor · somar, subtrair, cruzar e inverter |
 | 🌗 | **Vinhetas** | 12 prontas com prévia da própria foto · estilos realces, cores, tinta e desfoque · formas oval, círculo, retângulo, faixas e laterais · centro arrastável, ângulo, cor e inversão |
 | 💄 | **Correções (retoque)** | Pele (embelezar, pele lisa, espinhas, manchas) · tom de pele · olhos (vivos, aumentar, olheiras, cor) · sobrancelhas · dentes e lábios · afinar e alongar rosto · nariz · corpo · cor do cabelo · deformar, inflar, encolher, corretor e alisar à mão |
 | 🧱 | **Camadas** | Cada elemento é uma camada: miniatura, renomear, ocultar, travar, opacidade e **16 modos de mesclagem** · reordenar arrastando, mesclar e achatar · sombra, brilho externo e contorno · a **camada ativa** recebe ajustes, filtros, correções, remoção e a IA, que vê só ela |
 | 🎨 | **92 filtros** | Essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ, com intensidade de 0 a 100% |
-| ✂️ | **Remover e trocar** | **Detecção prévia**: a foto é mapeada em elementos (no aparelho ou pela IA), você toca nos que quer tirar e confere a **máscara** antes de aplicar · **intensidade da remoção** e borda suave · **varinha mágica precisa** (cor em Lab, amostra 3×3/5×5, para nos contornos, prévia ao vivo da tolerância) · fundo (com proteção do assunto), pessoas e objetos (IA), **remover o assunto**, **borracha mágica**, mudar o céu, olhos vermelhos, seleção invertida clara, preenchimento sensível ao conteúdo sem IA, varinha mágica, remoção e **troca de cor** |
-| 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, **setas afiladas e em bloco**, contorno e brilho, **estilos rápidos**, texto, numeração, desfocar e pixelizar · formas editáveis com um clique · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro · **13 efeitos de HQ** (quadrinhos, pop art, mangá, retícula, nanquim, noir vermelho, animação, lápis, HQ antiga, risografia, aquarela, gravura e neon) com **intensidade, traço e retícula** ajustáveis |
+| ✂️ | **Remover e trocar** | **Detecção prévia**: a foto é mapeada em elementos (no aparelho ou pela IA), você toca nos que quer tirar e confere a **máscara** antes de aplicar · **intensidade da remoção** e borda suave · **varinha mágica precisa** (cor em Lab, amostra 3×3/5×5, para nos contornos, prévia ao vivo da tolerância) · fundo (com proteção do assunto), pessoas e objetos (IA), **remover o assunto**, **borracha mágica**, mudar o céu, olhos vermelhos, preenchimento sensível ao conteúdo sem IA e **troca de cor** |
+| 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, **setas afiladas e em bloco**, contorno e brilho, **estilos rápidos**, texto, numeração, desfocar e pixelizar · formas editáveis com um clique · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro · **13 efeitos de HQ** com **intensidade, traço e retícula** ajustáveis |
 | 🎞️ | **Animação e GIF** | Abre, toca e **edita GIFs animados** (WebP animado e APNG também) sem perder a animação · textos, formas e adesivos animados (19 animações) · exporta **GIF animado**, **vídeo MP4**, **WebP animado** e **figurinha animada** · envia ao WhatsApp como GIF ou vídeo |
 | 🧩 | **Colagens e revistas** | 1 a 60 fotos por página, 13 famílias de disposição, 20 designs, molduras, fundos, várias páginas · exporta PDF, CBZ ou imagens |
 | 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · no Android, **Adicionar ao WhatsApp** instala o pacote como figurinhas · envio rápido da foto e do GIF animado |
@@ -61,9 +64,10 @@ A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Aj
 - Visual premium, coeso com a série GCP: o tema **Sistema** (segue as cores da área de trabalho ao vivo) e mais 13 temas, cada um em versão clara e escura.
 - **Português, inglês e espanhol**, com detecção automática do idioma do sistema.
 - Responsiva do celular ao monitor ultralargo: painéis que se reorganizam, textos que não estouram em nenhuma tradução.
+- **Assistente de permissões no macOS**: verifica automaticamente acesso a Imagens, Mesa, Documentos e Downloads e abre os painéis exatos nos Ajustes do Sistema com um clique.
 - **Navegação como nos editores profissionais**: Alt + rolagem amplia no cursor, Ctrl + rolagem e Shift + rolagem movem para os lados, a rolagem sobe e desce e, fora da imagem, o cursor vira uma mão para arrastar a tela. No Mac: Option, Cmd e a pinça do touchpad.
 - **Atalhos personalizáveis**: grave qualquer combinação ao vivo e volte ao padrão quando quiser.
-- **Toque e gestos**: toque longo com anel de tempo (sem abrir o menu sem querer), deslizar para voltar e avançar entre as telas e botões voltar/avançar do mouse.
+- **Toque e gestos**: toque longo com anel de tempo (sem abrir o menu sem querer), proteção de sliders contra rolagem acidental no Android, deslizar para voltar e avançar entre as telas e botões voltar/avançar do mouse.
 - Mensagens de erro em linguagem simples, com um código para o desenvolvedor (ex.: `GFP-AI-203`) e o botão **Copiar detalhes**.
 - As chaves de API ficam guardadas no próprio aparelho e nunca aparecem na interface.
 
@@ -74,7 +78,7 @@ Novas versões chegam direto das [Releases do GitHub](https://github.com/cliquep
 | Instalação | Como a atualização é aplicada |
 |---|---|
 | Windows (`.exe`) | Instalador silencioso, e o app abre de novo sozinho |
-| macOS (`.dmg`) | Abre a imagem nova para arrastar para Aplicativos |
+| macOS (`.dmg`) | Monta em segundo plano, atualiza o app no lugar e reinicia sozinho |
 | Debian/Ubuntu, Fedora/openSUSE, Arch/Manjaro | Instala o pacote pelo gerenciador do sistema (pede a senha uma vez) |
 | AppImage e instalação por usuário | Troca o app no lugar e reinicia |
 | Android | Instalador do próprio Android, conferindo assinatura, versão e SHA-256 |

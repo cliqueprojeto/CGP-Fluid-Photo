@@ -86,6 +86,11 @@
     if (!r.ok) throw new Error(`ENOENT: ${p}`);
     return new Uint8Array(await r.arrayBuffer());
   }
+  async function readHead(p, n = 131072) {
+    const r = await fetch(`${ORIGIN}/__fs/head?p=${encodeURIComponent(p)}&n=${encodeURIComponent(n)}`);
+    if (!r.ok) throw new Error(`ENOENT: ${p}`);
+    return new Uint8Array(await r.arrayBuffer());
+  }
 
   window.prisma = {
     info: call('info'),
@@ -111,6 +116,7 @@
       open: call('fs.open'),
       save: call('fs.save'),
       read,
+      readHead,
       stat: call('fs.stat'),
       list: call('fs.list'),
       write: call('fs.write'),
@@ -119,6 +125,7 @@
       reveal: call('fs.reveal'),
       exists: call('fs.exists'),
     },
+    mediaURL: (p) => `${ORIGIN}/__fs/read?p=${encodeURIComponent(String(p || ''))}`,
     logError: call('log.error'),
     clip: { readImage: call('clip.readImage'), writeImage: call('clip.writeImage'), writeText: call('clip.writeText'), writeFiles: call('clip.writeFiles') },
     whatsapp: call('whatsapp'),

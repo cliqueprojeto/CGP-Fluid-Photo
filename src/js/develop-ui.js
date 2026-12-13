@@ -52,12 +52,19 @@ function sl(label, get, set, { min = -100, max = 100, step = 1, reset = 0, cls =
 let refs = [];
 function refresh() { for (const r of refs) r(); scheduleHisto(); }
 
-// Seções recolhíveis; o estado fica salvo.
+// Seções recolhíveis: todas vêm expandidas por padrão; o estado fica salvo.
+const FOLD_IDS = ['presets', 'light', 'color', 'curve', 'mixer', 'grading', 'detail', 'effects', 'vignette', 'lens', 'masks'];
 function fold(id, title, ...children) {
-  const open = (app.settings.devOpen ||= { light: true, color: true, presets: false });
-  const det = h('details', { class: 'fold', open: open[id] !== false && (open[id] || ['light', 'color'].includes(id)), ontoggle: () => { open[id] = det.open; saveSettings(); } },
+  const open = (app.settings.devOpen ||= {});
+  const det = h('details', { class: 'fold', open: open[id] !== false, ontoggle: () => { open[id] = det.open; saveSettings(); } },
     h('summary', {}, h('span', {}, title), iconEl('chevronDown', 14)), h('div', { class: 'fold-body' }, ...children));
   return det;
+}
+function setAllFolds(el, expand) {
+  const open = (app.settings.devOpen ||= {});
+  for (const id of FOLD_IDS) open[id] = expand;
+  for (const det of el.querySelectorAll('details.fold')) det.open = expand;
+  saveSettings();
 }
 
 // ---------- histograma ----------
@@ -445,6 +452,10 @@ export function developPanel(el) {
     iconBtn('copy', withKbd(t('copy_settings'), 'copy_settings'), () => copySettings(), 'sm'),
     iconBtn('paste', withKbd(t('paste_settings'), 'paste_settings'), () => pasteSettings(), `sm ${app.devClipboard ? '' : 'disabled'}`),
     iconBtn('refresh', t('reset_all'), () => { d.checkpoint('reset-develop'); d.adjust = structuredClone(ADJUST_DEFAULTS); presetState = null; touched(); emit('doc-changed'); app.hooks.renderPanel?.(); }, 'sm')));
+
+  el.append(h('div', { class: 'row gap-sm fold-all-bar' },
+    btn(t('expand_all'), 'chevronDown', () => setAllFolds(el, true), 'ghost xs grow'),
+    btn(t('collapse_all'), 'arrowUp', () => setAllFolds(el, false), 'ghost xs grow')));
 
   // Histograma.
   histoCanvas = h('canvas', { class: 'histo', width: 560, height: 180 });
