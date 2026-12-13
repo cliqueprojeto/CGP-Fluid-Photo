@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' prisma:; script-src 'self' prisma: 'wasm-unsafe-eval'; worker-src 'self' prisma: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' prisma: data: blob:; media-src 'self' prisma: data: blob:; font-src 'self' prisma: data:; connect-src 'self' prisma: data: blob:;">
-<title>GCP-Fluid Photo</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' prisma:; script-src 'self' prisma: 'wasm-unsafe-eval'; worker-src 'self' prisma: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' prisma: data: blob: https:; media-src 'self' prisma: data: blob:; font-src 'self' prisma: data:; connect-src 'self' prisma: data: blob:;">
+<title>GCP-Fluid Mídia</title>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="booting">
@@ -35,9 +35,11 @@
       </aside>
       <aside id="assistant" hidden></aside>
     </div>
+    <div id="music-bar" hidden></div>
     <footer id="statusbar"></footer>
   </main>
 </div>
+<div id="music-overlay" hidden></div>
 <div id="busy" hidden>
   <div class="busy-card">
     <div class="busy-spin"></div>

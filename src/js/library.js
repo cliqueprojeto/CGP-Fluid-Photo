@@ -25,9 +25,35 @@ export function lib() {
   l.people ||= [];
   l.faces ||= {};
   l.gps ||= {};
+  l.hidden ||= [];
   return l;
 }
 export function saveLib() { saveSettings(); }
+export const hiddenSet = () => new Set(lib().hidden || []);
+export const isHidden = (p) => hiddenSet().has(p);
+export function hideFromLibrary(paths) {
+  const l = lib();
+  const s = new Set(l.hidden || []);
+  let n = 0;
+  for (const p of paths) if (!s.has(p)) { s.add(p); n++; }
+  l.hidden = [...s];
+  for (const c of l.catalogs) c.paths = c.paths.filter((p) => !s.has(p));
+  saveSettings();
+  return n;
+}
+export function unhideFromLibrary(paths) {
+  const l = lib();
+  const rm = new Set(paths);
+  l.hidden = (l.hidden || []).filter((p) => !rm.has(p));
+  saveSettings();
+}
+export function restoreAllHidden() {
+  const l = lib();
+  const n = (l.hidden || []).length;
+  l.hidden = [];
+  saveSettings();
+  return n;
+}
 export const meta = (path) => lib().meta[path] || {};
 
 // Muda marcações de várias fotos; apaga o registro que ficou vazio.

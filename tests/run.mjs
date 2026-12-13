@@ -844,5 +844,57 @@ await test('Pessoas, marcação de rostos, tags, mesclagem e busca na biblioteca
   assert.equal(P.facesOf('/foto1.jpg').length, 0);
 });
 
+console.log('Versão 2.0: GCP-Fluid Mídia (Timeline de vídeo, Músicas, Cifras, Acordes e Conversor)');
+
+await test('Timeline de vídeo: cortar na agulha (S), excluir trecho e duplicar clipe', async () => {
+  const M = await import(path.join(JS, 'media.js'));
+  assert.equal(M.isAudio('musica.mp3'), true);
+  assert.equal(M.isAudio('faixa.flac'), true);
+  assert.equal(M.mediaKind({ name: 'faixa.mp3' }), 'audio');
+  let clips = M.makeInitialClips(20);
+  assert.equal(clips.length, 1);
+  assert.equal(M.timelineDuration(clips), 20);
+  clips = M.splitClipsAt(clips, 8);
+  assert.equal(clips.length, 2);
+  assert.equal(clips[0].end, 8);
+  assert.equal(clips[1].start, 8);
+  clips = M.duplicateClipById(clips, clips[0].id);
+  assert.equal(clips.length, 3);
+  clips = M.deleteClipById(clips, clips[1].id);
+  assert.equal(clips.length, 2);
+});
+
+await test('Áudio: metadados, parser LRC, transposição de cifras e dicionário de acordes SVG', async () => {
+  const A = await import(path.join(JS, 'audio-meta.js'));
+  const m = A.readAudioMeta(null, '01 - Legião Urbana - Tempo Perdido.mp3');
+  assert.equal(m.artist, 'Legião Urbana');
+  assert.equal(m.title, 'Tempo Perdido');
+  const lrc = A.parseLRC('[00:12.50]Todos os dias quando acordo\n[00:16.00]Não tenho mais o tempo que passou');
+  assert.equal(lrc.length, 2);
+  assert.equal(lrc[0].time, 12.5);
+  assert.equal(A.transposeChord('C', 2), 'D');
+  assert.equal(A.transposeChord('Am7', 2), 'Bm7');
+  const tr = A.transposeChordSheet('C   G   Am   F\nLetra da música', 2);
+  assert.ok(tr.startsWith('D   A   Bm   G'));
+  const svg = A.chordSVG('Am');
+  assert.ok(svg.includes('<svg') && svg.includes('Am'));
+});
+
+await test('Conversor WAV PCM 16-bit, Organizador de Pastas e Retirar sem apagar', async () => {
+  const C = await import(path.join(JS, 'converter.js'));
+  const fakeBuf = { numberOfChannels: 1, sampleRate: 44100, length: 100, getChannelData: () => new Float32Array(100) };
+  const wav = C.encodeWavPCM16(fakeBuf);
+  assert.equal(String.fromCharCode(...wav.subarray(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wav.subarray(8, 12)), 'WAVE');
+  assert.equal(wav.length, 44 + 200);
+  const plan = C.buildOrganizePlan([{ path: '/a/x.mp3', name: 'x.mp3', mtime: Date.now() }], '/dest', 'artist_album', { '/a/x.mp3': { artist: 'Queen', album: 'Greatest Hits' } });
+  assert.equal(plan[0].to, '/dest/Queen/Greatest Hits/x.mp3');
+  const L = await import(path.join(JS, 'library.js'));
+  assert.equal(L.hideFromLibrary(['/a/x.mp3']), 1);
+  assert.equal(L.isHidden('/a/x.mp3'), true);
+  L.unhideFromLibrary(['/a/x.mp3']);
+  assert.equal(L.isHidden('/a/x.mp3'), false);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

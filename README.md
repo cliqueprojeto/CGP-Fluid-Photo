@@ -2,25 +2,25 @@
 
 <img src="src/assets/icon.svg" width="128" alt="GCP-Fluid Photo" />
 
-# GCP-Fluid Photo
+# GCP-Fluid Mídia
 
-**Editor e visualizador de imagens e vídeos premium: galeria estilo Fotos, editor rápido de vídeo, pessoas, mapa, estatísticas, duplicadas, revelação RAW, lentes, retoque, camadas, colagens e IA.**
+**Central completa e editor premium de fotos, vídeos e músicas: galeria estilo Fotos, editor de vídeo com timeline, player de música com Karaokê, letras sincronizadas, traduções e cifras estilo Cifra Club, conversor, pessoas, mapa, duplicadas, RAW e IA.**
 
 Livre · Gratuito · Linux, Windows, macOS (Apple Silicon & Intel) e **Android**
 
-[![Última versão](https://img.shields.io/github/v/release/cliqueprojeto/CGP-Fluid-Photo?label=vers%C3%A3o&color=8b9cff)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/cliqueprojeto/CGP-Fluid-Photo/total?color=4cc3f5)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases)
+[![Última versão](https://img.shields.io/github/v/release/cliqueprojeto/GCP-Fluid-Midia?label=vers%C3%A3o&color=8b9cff)](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/cliqueprojeto/GCP-Fluid-Midia/total?color=4cc3f5)](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-34d399)](LICENSE)
 ![Plataformas](https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Android-c49bff)
 
-[![Baixar para Windows, macOS e Linux](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-8b9cff?style=for-the-badge)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest)
-[![Baixar para Android](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Android%20(APK)-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk)
+[![Baixar para Windows, macOS e Linux](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-8b9cff?style=for-the-badge)](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest)
+[![Baixar para Android](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Baixar-Android%20(APK)-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk)
 
 **[⬇️ Baixar](#️-download-e-instalação)** · **[📱 Android](#-android-celulares-tablets-e-chromebooks)** · **[🧰 Recursos](#-recursos)** · **[🖼️ Telas](#️-telas)** · **[📜 Versões](CHANGELOG.md)** · **[❤️ Apoie](#️-apoie-o-projeto)**
 
 🇧🇷 Português · [🇺🇸 English](#-english) · [🇪🇸 Español](#-español)
 
-<img src="docs/screenshots/02-editor.png" width="900" alt="Editor do GCP-Fluid Photo" />
+<img src="docs/screenshots/02-editor.png" width="900" alt="Editor do GCP-Fluid Mídia" />
 
 </div>
 
@@ -28,52 +28,26 @@ Livre · Gratuito · Linux, Windows, macOS (Apple Silicon & Intel) e **Android**
 
 ## Sobre
 
-O **GCP-Fluid Photo** faz parte da série de aplicativos **GCP** da [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br). É um visualizador rápido e um editor de fotos e vídeos completo no mesmo lugar: organiza sua biblioteca por **Anos, Meses, Dias, Pessoas, Mapa e Tipos de Mídia** (no estilo do Fotos do macOS, 100% adaptado ao Android), reproduz e edita vídeos rapidamente, analisa espaço em disco com detector inteligente de duplicadas, revela arquivos RAW de câmeras profissionais, corrige lentes, faz retoques de retrato, monta colagens e revistas em quadrinhos, imprime e exporta em qualquer formato.
+O **GCP-Fluid Mídia** (evolução do *GCP-Fluid Photo*) faz parte da série de aplicativos **GCP** da [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br). É a sua central completa de **fotos, vídeos e músicas**: organiza a biblioteca por **Anos, Meses, Dias, Pessoas, Mapa, Músicas e Tipos de Mídia** com mapeamento automático em tempo real, edita vídeos com timeline visual e efeitos estilo iMovie/GCP, reproduz músicas com **Player Premium, Karaokê em tempo real, letras sincronizadas com tradução e cifras com dicionário de acordes**, converte formatos, analisa armazenamento com detector inteligente de duplicadas, revela arquivos RAW, corrige lentes e faz retoques de retrato.
 
-**O original nunca é alterado.** Toda edição sai como uma cópia, e os arquivos RAW nunca são regravados.
-
-A IA é opcional e roda na nuvem, com a chave do provedor que você escolher. Ajustes, filtros, vídeos, pessoas, mapa, duplicadas, RAW, lentes, vinhetas, camadas, colagens e boa parte das correções funcionam **sem internet e sem IA**.
+**O original nunca é alterado.** Toda edição e conversão sai como uma cópia, e você pode retirar arquivos da biblioteca mantendo o arquivo físico intacto ou movê-los para a lixeira.
 
 ## 🧰 Recursos
 
 | | Ferramenta | Destaques |
 |---|---|---|
-| 🖼️ | **Galeria estilo Fotos (Desktop e Android)** | Visualização temporal em cartões por **Anos, Meses, Dias e Todas** · filtros por **Tipos de Mídia** (Fotos, Vídeos, RAW, GIFs e Capturas de tela) · **Mapa** com leitura de GPS EXIF · grade, mosaico, lista e comparação de 2 a 4 fotos · **catálogos com ícone e cor**, estrelas, bandeiras, rótulos de cor e legendas · **excluir em lote** · **apresentação** com 11 transições |
-| 🎬 | **Vídeos e Editor Rápido de Vídeo** | Abre e toca vídeos de vários formatos (`.mp4`, `.mov`, `.m4v`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.3gp`, `.mts`, `.ts`) no Desktop e no Android · **Editor Rápido de Vídeo** inspirado no [GCP-Video Editor](https://github.com/cliqueprojeto/GCP-Video_Editor) com recorte **In/Out**, quadro a quadro, velocidade (`0.25×`–`2×`), volume/mudo, 8 filtros de cor, brilho/contraste/saturação, rotação/espelhamento, texto sobreposto, **Capturar quadro** para o editor de fotos e exportação direta |
-| 👤 | **Pessoas e Tags de Rostos** | Detecção local de rostos e marcação manual estilo **Google Fotos** · nomeie pessoas e adicione **tags** (Família, Amigos, Trabalho…) · galeria com avatares circulares, renomear, mesclar pessoas e busca na biblioteca por nome ou tag |
-| 📊 | **Armazenamento, Gráficos e Duplicadas** | Gráficos de tamanho (MB/GB) por **tipo de mídia, catálogo, pasta e ano** (na coleção atual ou na biblioteca inteira) · lista dos **maiores arquivos** · **detector inteligente de duplicadas** (cópias exatas SHA-256 + fotos visualmente similares via dHash perceptual) com limpeza segura para a lixeira |
-| 📷 | **RAW (negativo digital)** | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW e outros, em resolução total, com o LibRaw embutido · miniaturas pela prévia do arquivo · a cópia editada sai em JPEG |
-| 🔭 | **Correções de lente** | **1.062 câmeras e 1.579 perfis de lente** reais · **controles fluidos** com prévia rápida ao arrastar · **busca por nome e atualização pela internet** · detecção automática pelo EXIF · distorção, vinheta, aberração cromática e franjas roxas/verdes · importa perfis `.xml` e `.lcp` |
-| 🎚️ | **Ajustes e Revelação** | Modo *Simples* e modo *Revelação* com **todos os controles expandidos** (e botões *Expandir tudo* / *Retrair tudo*) · **clique no valor numérico** de qualquer deslizante para digitar o valor exato · proteção contra toque acidental ao rolar no Android · histograma, balanço de branco, curva de tons, mixer, gradação, detalhe, ajustes locais e 18 predefinições |
-| 🎭 | **Máscaras** | Objeto por clique, descrever com palavras, assunto, céu, fundo e pessoas (IA) · pincel, linear, radial, luminância e cor · somar, subtrair, cruzar e inverter |
-| 🌗 | **Vinhetas** | 12 prontas com prévia da própria foto · estilos realces, cores, tinta e desfoque · formas oval, círculo, retângulo, faixas e laterais · centro arrastável, ângulo, cor e inversão |
-| 💄 | **Correções (retoque)** | Pele (embelezar, pele lisa, espinhas, manchas) · tom de pele · olhos (vivos, aumentar, olheiras, cor) · sobrancelhas · dentes e lábios · afinar e alongar rosto · nariz · corpo · cor do cabelo · deformar, inflar, encolher, corretor e alisar à mão |
-| 🧱 | **Camadas** | Cada elemento é uma camada: miniatura, renomear, ocultar, travar, opacidade e **16 modos de mesclagem** · reordenar arrastando, mesclar e achatar · sombra, brilho externo e contorno · a **camada ativa** recebe ajustes, filtros, correções, remoção e a IA, que vê só ela |
-| 🎨 | **92 filtros** | Essenciais, cinema, vintage, monocromático, emulações de negativo colorido, diapositivo, filme P&B, filme de cinema, instantâneo, Lomo, negativos e HQ, com intensidade de 0 a 100% |
-| ✂️ | **Remover e trocar** | **Detecção prévia**: a foto é mapeada em elementos (no aparelho ou pela IA), você toca nos que quer tirar e confere a **máscara** antes de aplicar · **intensidade da remoção** e borda suave · **varinha mágica precisa** (cor em Lab, amostra 3×3/5×5, para nos contornos, prévia ao vivo da tolerância) · fundo (com proteção do assunto), pessoas e objetos (IA), **remover o assunto**, **borracha mágica**, mudar o céu, olhos vermelhos, preenchimento sensível ao conteúdo sem IA e **troca de cor** |
-| 🖌️ | **Desenho e HQ** | Caneta, marca-texto, formas, **setas afiladas e em bloco**, contorno e brilho, **estilos rápidos**, texto, numeração, desfocar e pixelizar · formas editáveis com um clique · pincéis com **13 pontas**, tamanho, dureza, fluxo e ângulo · balões, onomatopeias e 14 estilos de letreiro · **13 efeitos de HQ** com **intensidade, traço e retícula** ajustáveis |
-| 🎞️ | **Animação e GIF** | Abre, toca e **edita GIFs animados** (WebP animado e APNG também) sem perder a animação · textos, formas e adesivos animados (19 animações) · exporta **GIF animado**, **vídeo MP4**, **WebP animado** e **figurinha animada** · envia ao WhatsApp como GIF ou vídeo |
-| 🧩 | **Colagens e revistas** | 1 a 60 fotos por página, 13 famílias de disposição, 20 designs, molduras, fundos, várias páginas · exporta PDF, CBZ ou imagens |
-| 😀 | **Figurinhas e WhatsApp** | Selos com o seu texto, todos os emojis · figurinhas estáticas e **animadas** no formato do WhatsApp, em pacotes `.wastickers` · no Android, **Adicionar ao WhatsApp** instala o pacote como figurinhas · envio rápido da foto e do GIF animado |
-| 🔳 | **QR Code** | Link, texto, Wi-Fi, Pix, WhatsApp, contato, e-mail, telefone, SMS, localização e evento · estilos, degradê e logotipo · PNG, JPG ou SVG |
-| 🖨️ | **Impressão e exportação** | A4, A3, A5, A6, Carta, Ofício, fotos 10×15 a 20×30, 3×4 de documento, várias por página e marcas de corte · PNG, JPG, WebP, GIF, AVIF, BMP, TIFF, ICO, SVG e PDF |
-| 🧠 | **IA multi-modelo e Assistente** | Gemini, OpenAI, Anthropic, OpenRouter, xAI, Mistral, Groq, Ollama, remove.bg e Photoroom · o app testa a chave e escolhe o melhor modelo · o **Assistente** vê a foto (ou só a camada ativa) e faz as edições pedidas em linguagem natural · [chaves grátis](#-ia-grátis-como-conseguir-uma-chave) |
-
-### Interface
-
-- Visual premium, coeso com a série GCP: o tema **Sistema** (segue as cores da área de trabalho ao vivo) e mais 13 temas, cada um em versão clara e escura.
-- **Português, inglês e espanhol**, com detecção automática do idioma do sistema.
-- Responsiva do celular ao monitor ultralargo: painéis que se reorganizam, textos que não estouram em nenhuma tradução.
-- **Assistente de permissões no macOS**: verifica automaticamente acesso a Imagens, Mesa, Documentos e Downloads e abre os painéis exatos nos Ajustes do Sistema com um clique.
-- **Navegação como nos editores profissionais**: Alt + rolagem amplia no cursor, Ctrl + rolagem e Shift + rolagem movem para os lados, a rolagem sobe e desce e, fora da imagem, o cursor vira uma mão para arrastar a tela. No Mac: Option, Cmd e a pinça do touchpad.
-- **Atalhos personalizáveis**: grave qualquer combinação ao vivo e volte ao padrão quando quiser.
-- **Toque e gestos**: toque longo com anel de tempo (sem abrir o menu sem querer), proteção de sliders contra rolagem acidental no Android, deslizar para voltar e avançar entre as telas e botões voltar/avançar do mouse.
-- Mensagens de erro em linguagem simples, com um código para o desenvolvedor (ex.: `GFP-AI-203`) e o botão **Copiar detalhes**.
-- As chaves de API ficam guardadas no próprio aparelho e nunca aparecem na interface.
+| 🖼️ | **Galeria estilo Fotos (Desktop e Android)** | Visualização temporal em cartões por **Anos, Meses, Dias e Todas** · **mapeamento automático de pastas** com sincronização em tempo real · **retirar da biblioteca sem apagar do disco** ou mover para a lixeira · filtros por **Tipos de Mídia** (Fotos, Vídeos, Músicas, RAW, GIFs, Capturas) · **Mapa** com GPS EXIF · catálogos com ícone e cor, estrelas, bandeiras e apresentação com 11 transições |
+| 🎬 | **Editor de Vídeo com Timeline (iMovie / GCP)** | Abre e toca vídeos de vários formatos no Desktop e no Android · **timeline visual multi-clipe** com agulha arrastável, **cortar na agulha (`S`)**, **excluir trechos (`Delete`)**, duplicar (`Ctrl+D`), desfazer/refazer · **6 transições**, **12 filtros**, **7 estilos de textos animados**, velocidade (`0.25×`–`4×`), **Capturar quadro** para o editor de fotos e exportação direta |
+| 🎵 | **Central de Músicas, Karaokê & Cifras** | Suporte a **MP3, FLAC, WAV, OGG, OPUS, M4A, AAC, WMA, AIFF, ALAC** · **Player Premium** persistente + tela expandida com espectro de ondas e **equalizador 5 bandas** · **Modo Karaokê em tempo real** (remoção vocal Mid/Side preservando graves) · **letras sincronizadas estilo Spotify** + **tradução ao vivo** · **cifras e tablaturas estilo Cifra Club** com **dicionário de acordes SVG**, transposição de tom e rolagem automática · download de capas, edição de metadados e **Playlists** |
+| 🔁 | **Conversor & Organizador de Pastas** | Converte imagens em lote (`WebP`, `JPEG`, `PNG`, `BMP`, `GIF`) e áudios/vídeos (`WAV PCM`, `WebM/Opus`, `OGG/Opus`, extração de áudio) · **Organizador de Pastas** por *Artista / Álbum*, *Ano / Mês* ou *Tipo de mídia* (copiar ou mover, com prévia) |
+| 👤 | **Pessoas e Tags de Rostos** | Detecção local de rostos e marcação manual estilo **Google Fotos** · nomeie pessoas e adicione **tags** · galeria com avatares circulares, renomear, mesclar pessoas e busca na biblioteca por nome ou tag |
+| 📊 | **Armazenamento, Gráficos e Duplicadas** | Gráficos de tamanho (MB/GB) por **tipo de mídia, catálogo, pasta e ano** · lista dos **maiores arquivos** · **detector inteligente de duplicadas** (exatas SHA-256 + similares visuais dHash) |
+| 📷 | **RAW e Correções de Lente** | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, SRW com LibRaw embutido · **1.062 câmeras e 1.579 perfis de lente** com **controles fluidos** |
+| 🎚️ | **Ajustes, Revelação, Camadas, Retoque e IA** | Todos os controles expandidos (+ *Expandir/Retrair tudo*), **clique no valor numérico** para digitar exato, proteção de toque no Android, 92 filtros, máscaras, vinhetas, 13 efeitos de HQ, colagens, QR Code, impressão/PDF e IA multi-modelo opcional |
 
 ### Atualizações automáticas
 
-Novas versões chegam direto das [Releases do GitHub](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases). Ao abrir, o app procura uma versão nova e mostra um aviso com **Atualizar agora** e **Novidades**. Ele baixa o pacote certo para o seu sistema, confere o SHA-256 publicado e aplica a atualização **sem desinstalar**:
+Novas versões chegam direto das [Releases do GitHub](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases). Ao abrir, o app procura uma versão nova e mostra um aviso com **Atualizar agora** e **Novidades**. Ele baixa o pacote certo para o seu sistema, confere o SHA-256 publicado e aplica a atualização **sem desinstalar**:
 
 | Instalação | Como a atualização é aplicada |
 |---|---|
@@ -83,23 +57,21 @@ Novas versões chegam direto das [Releases do GitHub](https://github.com/cliquep
 | AppImage e instalação por usuário | Troca o app no lugar e reinicia |
 | Android | Instalador do próprio Android, conferindo assinatura, versão e SHA-256 |
 
-Em **Configurações → Atualizações** dá para ligar ou desligar a verificação ao iniciar e **procurar atualizações agora**.
-
 ## ⬇️ Download e instalação
 
-Baixe o arquivo do seu sistema na [página da última versão](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest).
+Baixe o arquivo do seu sistema na [página da última versão](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest).
 
 | Sistema | Arquivo | Como instalar |
 |---|---|---|
-| **📱 Android (celulares, tablets e Chromebooks)** | [`GCP-Fluid-Photo-Android.apk`](https://github.com/cliqueprojeto/CGP-Fluid-Photo/releases/latest/download/GCP-Fluid-Photo-Android.apk) | Baixe no aparelho, toque no arquivo e confirme **Instalar**. [Mais detalhes](#-android-celulares-tablets-e-chromebooks). |
-| **Windows 10/11** | `GCP-Fluid-Photo-Setup-x.y.z-x64.exe` | Dê dois cliques e siga o instalador. |
-| **macOS Apple Silicon (M1, M2, M3, M4…)** | `GCP-Fluid-Photo-x.y.z-arm64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Photo para **Aplicativos**. |
-| **macOS Intel** | `GCP-Fluid-Photo-x.y.z-x64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Photo para **Aplicativos**. |
-| **Debian, Ubuntu, Mint, Pop!_OS** | `GCP-Fluid-Photo-x.y.z-amd64.deb` | Dê dois cliques e escolha **Instalar**. |
-| **Fedora, openSUSE, RHEL** | `GCP-Fluid-Photo-x.y.z-x86_64.rpm` | Dê dois cliques e escolha **Instalar**. |
-| **Arch, BigLinux, Manjaro** | `GCP-Fluid-Photo-x.y.z-x86_64.pkg.tar.zst` | Dê dois cliques (abre no gerenciador de pacotes) e confirme. |
-| **Linux, instalação por usuário** | `Instalar-GCP-Fluid-Photo` | Dê dois cliques no gerenciador de arquivos. Instala para o seu usuário, sem senha, usando o Electron do sistema. |
-| **Qualquer Linux** | `GCP-Fluid-Photo-x.y.z-x86_64.AppImage` | Torne executável e dê dois cliques. |
+| **📱 Android (celulares, tablets e Chromebooks)** | [`GCP-Fluid-Midia-Android.apk`](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk) | Baixe no aparelho, toque no arquivo e confirme **Instalar**. |
+| **Windows 10/11** | `GCP-Fluid-Midia-Setup-x.y.z-x64.exe` | Dê dois cliques e siga o instalador. |
+| **macOS Apple Silicon (M1, M2, M3, M4…)** | `GCP-Fluid-Midia-x.y.z-arm64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Mídia para **Aplicativos**. |
+| **macOS Intel** | `GCP-Fluid-Midia-x.y.z-x64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Mídia para **Aplicativos**. |
+| **Debian, Ubuntu, Mint, Pop!_OS** | `GCP-Fluid-Midia-x.y.z-amd64.deb` | Dê dois cliques e escolha **Instalar**. |
+| **Fedora, openSUSE, RHEL** | `GCP-Fluid-Midia-x.y.z-x86_64.rpm` | Dê dois cliques e escolha **Instalar**. |
+| **Arch, BigLinux, Manjaro** | `GCP-Fluid-Midia-x.y.z-x86_64.pkg.tar.zst` | Dê dois cliques (abre no gerenciador de pacotes) e confirme. |
+| **Linux, instalação por usuário** | `Instalar-GCP-Fluid-Photo` | Dê dois cliques no gerenciador de arquivos. |
+| **Qualquer Linux** | `GCP-Fluid-Midia-x.y.z-x86_64.AppImage` | Torne executável e dê dois cliques. |
 
 `SHA256SUMS`, na mesma página, traz a soma de verificação de cada arquivo.
 

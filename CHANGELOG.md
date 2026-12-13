@@ -3,6 +3,32 @@
 Todas as mudanças relevantes do GCP-Fluid Photo são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.0.0] - 2026-12-13
+
+### Nova Identidade: GCP-Fluid Mídia
+- O **GCP-Fluid Photo** evoluiu para **GCP-Fluid Mídia**, reunindo **Fotos, Vídeos e Músicas** em uma única central premium para Linux, Windows, macOS (Apple Silicon & Intel) e Android.
+- **Migração transparente**: quem já tem o GCP-Fluid Photo instalado recebe a atualização diretamente por cima sem precisar desinstalar e sem perder configurações, catálogos, pessoas ou chaves.
+- Botão principal atualizado para **Abrir Arquivo** (suportando fotos, RAW, vídeos e músicas).
+
+### Central de Músicas, Player Premium, Karaokê e Cifras
+- **Suporte a todos os formatos de música** (`.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, `.aac`, `.wma`, `.aiff`, `.alac`, `.amr`), com permissão `READ_MEDIA_AUDIO` no Android e streaming suave.
+- **Player de Música Premium**: mini-player persistente no rodapé enquanto você navega por fotos/vídeos + tela expandida com fundo borrado dinâmico da capa, visualizador de espectro em tempo real, **equalizador de 5 bandas** (7 presets) e fila de reprodução.
+- **Modo Karaokê em tempo real**: remove a voz principal instantaneamente via processamento estéreo Mid/Side preservando os graves e instrumentos, com controle de intensidade (0–100%).
+- **Letras sincronizadas (estilo Spotify) + Tradução ao vivo**: busca letras sincronizadas (LRCLIB), destaca cada verso no tempo exato (com modo **Sincronizada** ou **Tela inteira** e clique para pular) e traduz a letra em paralelo exibindo original + tradução enquanto toca.
+- **Cifras e Tablaturas (estilo Cifra Club)**: pesquise cifras na internet, importe `.txt`/`.pro` ou cole a cifra; detecta automaticamente os acordes e exibe o **dicionário interativo de acordes em SVG** (braço de violão/guitarra), com **transposição de tom (± semitons)** e **rolagem automática** com ajuste de velocidade.
+- **Capas online, Metadados e Playlists**: leitura de tags ID3v2/FLAC, edição de metadados (título, artista, álbum, ano, gênero, faixa), download automático de capas em alta resolução e criação de **Playlists (Listas)**.
+
+### Editor de Vídeo com Timeline (estilo iMovie / GCP-Video Editor)
+- **Timeline visual multi-clipe** com **agulha vermelha arrastável**, **cortar na agulha (`S`)**, **excluir trechos visualmente (`Delete`)** com fechamento automático (*Ripple*), **duplicar clipe (`Ctrl+D`)** e **Desfazer/Refazer (`Ctrl+Z` / `Ctrl+Shift+Z`)**.
+- **Banco de Efeitos Visuais**: **6 transições** entre cortes (`Dissolver`, `Preto`, `Deslizar`, `Zoom`, `Flash`), **12 filtros de cor** (`Cinema`, `Teal & Orange`, `Quente`, `Frio`, `Vívido`, `P&B`, `Sépia`, `Retrô`, `Sonho`, `Dramático`, `Neon`), sliders editáveis de brilho/contraste/saturação/desfoque, rotação/espelhamento e **7 estilos de textos animados** (`Surgimento`, `Subir suave`, `Zoom impacto`, `Máquina de escrever`, `Cartão Cinema`, `Legenda inferior`, `Letreiro Neon`).
+- Exportação da timeline completa em `.mp4`/`.webm` + **Capturar quadro** direto para o editor de fotos.
+
+### Biblioteca Inteligente, Conversor e Organizador de Pastas
+- **Mapeamento automático de mídias (opcional) + sincronização em tempo real**: mapeia automaticamente Imagens, Vídeos, Músicas e Downloads e observa alterações nas pastas para atualizar os arquivos no app automaticamente.
+- **Retirar da biblioteca sem apagar o arquivo físico**: agora o menu oferece claramente **Retirar da biblioteca (manter arquivo)** (com Desfazer) e **Mover para a lixeira (apagar arquivo)**.
+- **Conversor de Mídia**: converte imagens em lote (`WebP`, `JPEG`, `PNG`, `BMP`, `GIF`) e áudios/vídeos (`WAV PCM 16-bit`, `WebM/Opus`, `OGG/Opus`, incluindo extração de áudio de vídeos) preservando os originais.
+- **Organizador de Pastas**: organiza músicas e mídias automaticamente em subpastas por **Artista / Álbum**, **Ano / Mês** ou **Tipo de mídia** (modo copiar seguro ou mover), com prévia antes de aplicar.
+
 ## [1.7.0] - 2026-12-13
 
 ### Corrigido (macOS Apple Silicon e Intel)

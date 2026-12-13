@@ -143,11 +143,14 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
           export GCP_ANDROID_KEYSTORE="$RUNNER_TEMP/release.p12"
           bash android/build-apk.sh release dist
+          cp dist/GCP-Fluid-Photo-Android.apk dist/GCP-Fluid-Midia-Android.apk
           rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: dist/GCP-Fluid-Photo-Android.apk
+          path: |
+            dist/GCP-Fluid-Midia-Android.apk
+            dist/GCP-Fluid-Photo-Android.apk
 
   release:
     needs: [check, linux, windows, macos, android]
@@ -174,15 +177,15 @@ jobs:
 
           | Sistema | Arquivo |
           |---|---|
-          | Windows 10/11 | `GCP-Fluid-Photo-Setup-*-x64.exe` |
-          | macOS Apple Silicon (M1+) | `GCP-Fluid-Photo-*-arm64.dmg` |
-          | macOS Intel | `GCP-Fluid-Photo-*-x64.dmg` |
-          | Debian / Ubuntu / Mint | `GCP-Fluid-Photo-*-amd64.deb` |
-          | Fedora / openSUSE | `GCP-Fluid-Photo-*-x86_64.rpm` |
-          | Arch / BigLinux / Manjaro | `GCP-Fluid-Photo-*-x86_64.pkg.tar.zst` |
-          | Qualquer Linux | `GCP-Fluid-Photo-*-x86_64.AppImage` |
+          | Windows 10/11 | `GCP-Fluid-Midia-Setup-*-x64.exe` |
+          | macOS Apple Silicon (M1+) | `GCP-Fluid-Midia-*-arm64.dmg` |
+          | macOS Intel | `GCP-Fluid-Midia-*-x64.dmg` |
+          | Debian / Ubuntu / Mint | `GCP-Fluid-Midia-*-amd64.deb` |
+          | Fedora / openSUSE | `GCP-Fluid-Midia-*-x86_64.rpm` |
+          | Arch / BigLinux / Manjaro | `GCP-Fluid-Midia-*-x86_64.pkg.tar.zst` |
+          | Qualquer Linux | `GCP-Fluid-Midia-*-x86_64.AppImage` |
           | Linux, instalação por usuário (dois cliques) | `Instalar-GCP-Fluid-Photo` |
-          | Android 11+ (celular, tablet, Chromebook) | `GCP-Fluid-Photo-Android.apk` |
+          | Android 11+ (celular, tablet, Chromebook) | `GCP-Fluid-Midia-Android.apk` |
 
           Os apps instalados avisam quando há versão nova e se atualizam sozinhos, sem desinstalar.
           `SHA256SUMS` traz a soma de verificação de cada arquivo.
@@ -198,5 +201,5 @@ jobs:
           TAG="v${{ needs.check.outputs.version }}"
           gh release create "$TAG" artifacts/* \
             --target "$GITHUB_SHA" \
-            --title "GCP-Fluid Photo $TAG" \
+            --title "GCP-Fluid Mídia $TAG" \
             --notes-file notes.md

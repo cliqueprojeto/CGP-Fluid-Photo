@@ -38,6 +38,8 @@ import * as Media from './media.js';
 import * as Col from './collections.js';
 import * as Sto from './storage.js';
 import * as People from './people.js';
+import * as Music from './music.js';
+import * as Conv from './converter.js';
 import { copySettings, pasteSettings } from './develop-ui.js';
 import { addBalloon, addStyledText } from './comic-ui.js';
 import { devDefaults, DEV_PRESETS, presetAdjust, BANDS, LOCAL_KEYS } from './develop.js';
@@ -72,14 +74,16 @@ async function init() {
   P.onOpenFiles((files) => openTargets(files));
   // Fontes salvas (pastas importadas).
   app.sources = (app.settings.sources || []).map((s) => ({ ...s, items: [] }));
-  // Android: a primeira abertura já mostra a Câmera, as Imagens e os Downloads.
+  // Android: a primeira abertura já mostra a Câmera, Imagens, Vídeos, Músicas e Downloads.
   if (info.platform === 'android' && !app.settings.androidFolders) {
     app.settings.androidFolders = true;
-    for (const p of [info.camera, info.pictures, info.downloads]) if (p && !app.sources.some((s) => s.path === p)) app.sources.push({ path: p, recursive: p !== info.downloads, items: [] });
+    for (const p of [info.camera, info.pictures, info.videos, info.music, info.downloads]) if (p && !app.sources.some((s) => s.path === p)) app.sources.push({ path: p, recursive: p !== info.downloads, items: [] });
     app.settings.sources = app.sources.filter((s) => !s.temp).map(({ path: p, recursive: r }) => ({ path: p, recursive: r }));
     saveSettings();
   }
   P.onMediaPermission?.((ok) => { if (ok) refreshSources(true); });
+  P.onSourcesChanged?.(() => refreshSources(true));
+  if (app.settings.autoMapMedia) ensureAutoMappedFolders();
   app.hooks.navigate = (dir) => navigate(dir);
   // Botão/gesto de voltar do Android: fecha o que estiver aberto, um passo por vez.
   window.__gcpBack = () => {
@@ -230,7 +234,52 @@ function buildShell() {
 
 function allLibraryItems() {
   const seen = new Set();
-  return app.sources.flatMap((s) => s.items).filter((x) => (seen.has(x.path) ? false : seen.add(x.path)));
+  const hidden = Lib.hiddenSet();
+  return app.sources.flatMap((s) => s.items).filter((x) => (!hidden.has(x.path) && (seen.has(x.path) ? false : seen.add(x.path))));
+}
+
+function ensureAutoMappedFolders() {
+  const i = app.info || {};
+  const cands = [i.pictures, i.videos, i.music, i.camera, i.downloads].filter(Boolean);
+  let added = 0;
+  for (const p of cands) {
+    if (!app.sources.some((s) => s.path === p)) {
+      app.sources.push({ path: p, recursive: p !== i.downloads, items: [] });
+      added++;
+    }
+  }
+  if (added) {
+    app.settings.sources = app.sources.filter((s) => !s.temp).map(({ path: p, recursive: r }) => ({ path: p, recursive: r }));
+    saveSettings();
+  }
+  return added;
+}
+
+async function toggleAutoMapMedia() {
+  app.settings.autoMapMedia = !app.settings.autoMapMedia;
+  saveSettings();
+  if (app.settings.autoMapMedia) {
+    ensureAutoMappedFolders();
+    await refreshSources(true);
+    toast(t('lib_automap_on'), 'ok');
+  } else {
+    toast(t('lib_automap_off'), 'info');
+  }
+  renderSidebar();
+}
+
+function removeFromLibrary(paths) {
+  paths = [...new Set(paths)].filter(Boolean);
+  if (!paths.length) return;
+  const n = Lib.hideFromLibrary(paths);
+  for (const p of paths) app.gsel.delete(p);
+  app.images = currentList();
+  renderSidebar();
+  if (app.mode === 'gallery') renderGallery();
+  toast(t('lib_removed_only_n', n), 'ok', 6000, [{
+    label: t('undo'),
+    onClick: () => { Lib.unhideFromLibrary(paths); app.images = currentList(); renderSidebar(); if (app.mode === 'gallery') renderGallery(); },
+  }]);
 }
 
 function renderSidebar() {
@@ -240,6 +289,7 @@ function renderSidebar() {
   const allCount = allItems.length;
   const countKind = (k) => allItems.filter((x) => Media.mediaKind(x) === k).length;
   const videoCount = countKind('video');
+  const audioCount = countKind('audio');
   const rawCount = countKind('raw');
   const gifCount = countKind('gif');
   const shotCount = countKind('screenshot');
@@ -250,10 +300,11 @@ function renderSidebar() {
   sb.replaceChildren(
     h('div', { class: 'brand' },
       h('img', { class: 'app-icon', src: app.iconURL || 'assets/icon.svg', alt: '' }),
-      h('div', {}, h('div', { class: 'brand-name' }, 'GCP-Fluid Photo'), h('div', { class: 'brand-sub' }, t('tagline')))),
+      h('div', {}, h('div', { class: 'brand-name' }, 'GCP-Fluid Mídia'), h('div', { class: 'brand-sub' }, t('tagline')))),
     h('div', { class: 'side-actions' },
       btn(t('open_images'), 'open', () => openDialog(), 'primary full', KM.kbd('open')),
       btn(t('import_folder'), 'folderPlus', () => openFolderDialog(), 'ghost full', KM.kbd('open_folder')),
+      btn(t('conv_title'), 'zap', () => Conv.openConverterDialog(selItems()), 'ghost full'),
       btn(t('new_collage'), 'layout', () => newCollage(selItems()), 'ghost full'),
       btn(t('qr_title'), 'qr', () => openQR(), 'ghost full')),
     h('div', { class: 'side-scroll' },
@@ -264,16 +315,22 @@ function renderSidebar() {
       h('div', { class: 'side-label' }, t('col_collections')),
       srcItem('time:days', 'calendar', t('col_days')),
       srcItem('view:people', 'users', t('col_people'), peopleCount || undefined),
+      srcItem('view:music', 'music', t('col_music'), audioCount || undefined),
       srcItem('view:storage', 'pieChart', t('col_storage')),
       h('div', { class: 'side-label' }, t('col_media_types')),
       srcItem('media:photo', 'image', t('media_type_photo'), photoCount),
       srcItem('media:video', 'video', t('media_type_video'), videoCount),
+      srcItem('media:audio', 'music', t('media_type_audio'), audioCount),
       rawCount ? srcItem('media:raw', 'aperture', t('media_type_raw'), rawCount) : null,
       gifCount ? srcItem('media:gif', 'film', t('media_type_gif'), gifCount) : null,
       shotCount ? srcItem('media:screenshot', 'scan', t('media_type_screenshot'), shotCount) : null,
       catalogSection(srcItem),
-      app.sources.length ? h('div', { class: 'side-label row' }, h('span', { class: 'grow' }, t('folders')), iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')) : null,
-      app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
+      h('div', { class: 'side-label row' },
+        h('span', { class: 'grow' }, t('folders')),
+        iconBtn('zap', t('lib_automap_hint'), () => toggleAutoMapMedia(), `xs ${app.settings.autoMapMedia ? 'on' : ''}`),
+        allItems.length ? iconBtn('folder', t('org_title'), () => Conv.openFolderOrganizer(allItems, { onDone: () => refreshSources(true) }), 'xs') : null,
+        iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')),
+      app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : s.path === app.info.music ? 'music' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
         iconBtn('x', t('remove_folder'), (e) => { e.stopPropagation(); removeSource(s.path); }, 'xs hover-only')))),
     h('nav', { class: 'side-nav' },
       navBtn('ai', t('ai_and_models'), () => openAISetup()),
@@ -550,7 +607,8 @@ function currentList() {
     list = app.sources.find((s) => s.path === app.source)?.items || [];
   }
   const seen = new Set();
-  list = list.filter((x) => (seen.has(x.path) ? false : seen.add(x.path)));
+  const hidden = Lib.hiddenSet();
+  list = list.filter((x) => (!hidden.has(x.path) && (seen.has(x.path) ? false : seen.add(x.path))));
   if (app.timeKey) list = Col.filterByTimeKey(list, app.timeKey);
   if (Lib.filterActive(app.libFilter)) list = list.filter((x) => Lib.passes(x, app.libFilter));
   if (app.source === 'recent') return [...list].sort((a, b) => b.mtime - a.mtime).slice(0, 60);
@@ -595,6 +653,7 @@ function sourceTitle() {
   if (app.source === '::opened') return t('opened_files');
   if (app.source === 'view:map') return t('col_map');
   if (app.source === 'view:people') return t('col_people');
+  if (app.source === 'view:music') return t('col_music');
   if (app.source === 'view:storage') return t('col_storage');
   if (app.source === 'time:days') return t('col_days');
   if (app.source === 'time:months') return t('col_months');
@@ -893,6 +952,7 @@ async function refreshSources(quiet) {
     if (s.temp) continue;
     s.items = await P.fs.list(s.path, s.recursive);
   }
+  P.fs.watchSources?.(app.sources.filter((s) => !s.temp).map((s) => s.path));
   app.images = currentList();
   if (!quiet) toast(tn('n_images', app.images.length), 'info');
   renderSidebar();
@@ -989,7 +1049,10 @@ async function pumpThumbs() {
     (async () => {
       try {
         let url;
-        if (Media.isVideo(item.name)) {
+        if (Media.isAudio(item.name)) {
+          const m = await Music.ensureTrackMeta(item);
+          url = m.cover || 'assets/icon.svg';
+        } else if (Media.isVideo(item.name)) {
           url = await Media.videoThumb(item);
           const badge = img.parentElement?.querySelector('.tile-vid-badge');
           if (badge && item.duration) badge.textContent = `▶ ${Media.fmtDuration(item.duration)}`;
@@ -1035,7 +1098,7 @@ function renderGallery() {
   const title = sourceTitle();
   const view = app.settings.galleryView || 'grid';
   const cat = app.source.startsWith('cat:') ? Lib.catalogById(app.source.slice(4)) : null;
-  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:storage';
+  const isSpecial = app.source === 'view:map' || app.source === 'view:people' || app.source === 'view:music' || app.source === 'view:storage';
 
   // Barra temporal estilo Fotos do macOS: Anos | Meses | Dias | Todas
   const timeSeg = !isSpecial ? segmented([
@@ -1092,6 +1155,17 @@ function renderGallery() {
       thumbImg,
       onPickPerson: (p) => selectSource(`person:${p.id}`),
       onRefresh: () => { renderSidebar(); renderGallery(); },
+    }));
+    return;
+  }
+  if (app.source === 'view:music') {
+    const allItems = allLibraryItems();
+    g.replaceChildren(head, Music.renderMusicLibrary(allItems, {
+      onRefresh: () => { renderSidebar(); renderGallery(); },
+      onOpenOrganizer: (items) => Conv.openFolderOrganizer(items, { onDone: () => refreshSources(true) }),
+      onOpenConverter: (items) => Conv.openConverterDialog(items),
+      onRemoveFromLib: (paths) => removeFromLibrary(paths),
+      onTrash: (paths) => trashPaths(paths),
     }));
     return;
   }
@@ -1378,12 +1452,14 @@ function tileMenu(e, i) {
     '-',
     { label: t('print_short'), icon: 'printer', action: () => openPrint({ current: { name: it.name, path: it.path }, selected: selItems(), all: app.images, source: 'current' }) },
     { label: t('copy_image'), icon: 'copy', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); await P.clip.writeImage(await canvasBytes(c)); toast(t('copied'), 'ok'); } },
+    { label: t('conv_title'), icon: 'zap', action: () => Conv.openConverterDialog(app.gsel.size > 1 && app.gsel.has(it.path) ? selItems() : [it]) },
     { label: t('show_in_folder'), icon: 'folder', action: () => P.fs.reveal(it.path) },
     '-',
     { head: t('wa_share') },
     { label: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('wa_send')} (${app.gsel.size})` : t('wa_send'), icon: 'whatsapp', action: () => (app.gsel.size > 1 && app.gsel.has(it.path) ? shareSelection() : shareSelection([it.path])) },
     { label: t('wa_make_sticker'), icon: 'sticker', action: async () => { const c = await decodeBytes(await P.fs.read(it.path), it.name); WApp.stickerDialog(c, it.name); } },
     '-',
+    { label: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('lib_remove_only')} (${app.gsel.size})` : t('lib_remove_only'), icon: 'x', action: () => removeFromLibrary(app.gsel.size > 1 && app.gsel.has(it.path) ? [...app.gsel] : [it.path]) },
     { label: app.gsel.size > 1 && app.gsel.has(it.path) ? `${t('move_to_trash')} (${app.gsel.size})` : t('move_to_trash'), icon: 'trash', danger: true, action: () => (app.gsel.size > 1 && app.gsel.has(it.path) ? trashPaths([...app.gsel]) : trashItem(i)) },
   ]);
 }
@@ -1464,6 +1540,12 @@ function openVideoItem(it, i, mode = 'viewer') {
 async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode) {
   const it = app.images[i];
   if (!it) return;
+  if (Media.isAudio(it.name)) {
+    const queue = app.images.filter((x) => Media.isAudio(x.name));
+    await Music.playTrack(it, queue.length ? queue : [it]);
+    if (mode === 'edit') Music.openExpandedPlayer();
+    return;
+  }
   if (Media.isVideo(it.name)) {
     if (app.doc && !(await (app.project ? confirmLeaveAll() : confirmLeave()))) return;
     if (app.project) { app.project = null; app.panel = app.panel === 'collage' ? 'adjust' : app.panel; }
@@ -2387,8 +2469,8 @@ function onKey(e) {
   const combo = KM.comboFromEvent(e);
   // Com o cursor num campo, só os atalhos com Ctrl/Cmd marcados para isso.
   if (typing) { runKeyAction(e, combo, true); return; }
-  // Atalhos do player / editor rápido de vídeo (Espaço, , . quadro a quadro, I/O).
-  if (!ctrl && Media.isVideoActive() && app.mode !== 'gallery' && Media.videoKeyAction(k)) {
+  // Atalhos do player / editor de vídeo (Espaço, , . quadro a quadro, S cortar, Del excluir trecho, Ctrl+D duplicar, Ctrl+Z desfazer).
+  if (Media.isVideoActive() && app.mode !== 'gallery' && Media.videoKeyAction(k, ctrl, e.shiftKey)) {
     e.preventDefault();
     return;
   }

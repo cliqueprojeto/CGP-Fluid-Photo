@@ -1,4 +1,4 @@
-// Atualizações direto das Releases do GitHub (cliqueprojeto/CGP-Fluid-Photo).
+// Atualizações direto das Releases do GitHub (cliqueprojeto/GCP-Fluid-Midia).
 // Descobre como o app foi instalado e aplica o pacote certo, sem desinstalar:
 // .exe (Windows, silencioso), .dmg (macOS), .deb, .rpm, .pacman, AppImage ou a
 // instalação por usuário (.tar.gz). Confere o SHA-256 publicado.
@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 const { app, shell, net } = require('electron');
 
-const REPO = 'cliqueprojeto/CGP-Fluid-Photo';
+const REPO = 'cliqueprojeto/GCP-Fluid-Midia';
 const API = `https://api.github.com/repos/${REPO}`;
 const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
 

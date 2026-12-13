@@ -375,6 +375,8 @@ public final class Bridge {
                 .put("home", ext.getPath())
                 .put("pictures", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).getPath())
                 .put("camera", new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Camera").getPath())
+                .put("videos", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).getPath())
+                .put("music", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).getPath())
                 .put("downloads", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).getPath())
                 .put("mediaPermission", act.hasMediaPermission())
                 .put("screenshot", false);

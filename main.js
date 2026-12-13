@@ -17,9 +17,10 @@ const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.a
   // Arquivos crus de câmera (negativo digital): revelados pelo LibRaw no app.
   '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf', '.kdc', '.mef', '.mos', '.mrw', '.rwl']);
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.ogv', '.3gp', '.wmv', '.flv', '.mts', '.m2ts', '.ts']);
-const MEDIA_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT]);
+const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.opus', '.m4a', '.aac', '.wma', '.aiff', '.aif', '.alac', '.amr']);
+const MEDIA_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT, ...AUDIO_EXT]);
 
-app.setName('GCP-Fluid Photo');
+app.setName('GCP-Fluid Mídia');
 // Um esquema próprio dá à página um contexto seguro (Cache API, WebGPU, WASM com
 // threads) e permite carregar os modelos locais com fetch.
 protocol.registerSchemesAsPrivileged([{ scheme: 'prisma', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
@@ -47,11 +48,11 @@ function argValue(name) {
 }
 
 // Perfil do usuário: preferências e chaves.
-const PROFILE_DIR = path.join(app.getPath('appData'), 'GCP-Fluid-Photo');
+const PROFILE_DIR = path.join(app.getPath('appData'), 'GCP-Fluid-Midia');
 // Nomes anteriores do app. Na primeira execução com o nome novo, o perfil antigo
 // muda de pasta sem perder nada; se a versão antiga ainda estiver aberta, ele é
 // copiado (preferências e chaves) e o original fica com ela.
-const OLD_PROFILES = ['GCP-Prisma'].map((n) => path.join(app.getPath('appData'), n));
+const OLD_PROFILES = ['GCP-Fluid-Photo', 'GCP-Prisma'].map((n) => path.join(app.getPath('appData'), n));
 function migrateProfile() {
   if (fs.existsSync(PROFILE_DIR)) return;
   const old = OLD_PROFILES.find((p) => fs.existsSync(p));
@@ -485,7 +486,15 @@ app.whenReady().then(removeOldModels);
 app.on('will-quit', () => abortAI());
 handle('ai:abort', () => { abortAI(); return true; });
 
-handle('app:info', () => ({ version: VERSION, platform: process.platform, locale: app.getLocale(), systemLocales: app.getPreferredSystemLanguages?.() || [], omarchyLanguage: omarchyLanguage(), home: HOME, pictures: app.getPath('pictures'), screenshot: !!SCREENSHOT }));
+handle('app:info', () => {
+  const safePath = (k) => { try { return app.getPath(k); } catch { return ''; } };
+  return {
+    version: VERSION, platform: process.platform, locale: app.getLocale(),
+    systemLocales: app.getPreferredSystemLanguages?.() || [], omarchyLanguage: omarchyLanguage(),
+    home: HOME, pictures: safePath('pictures'), videos: safePath('videos'), music: safePath('music'),
+    downloads: safePath('downloads'), desktop: safePath('desktop'), screenshot: !!SCREENSHOT,
+  };
+});
 handle('app:pending-files', () => { const f = pendingFiles; pendingFiles = []; return f; });
 handle('settings:get', () => readJSON(settingsFile(), {}));
 handle('settings:set', async (s) => { await writeAtomic(settingsFile(), JSON.stringify(s, null, 2)); return true; });
@@ -568,6 +577,43 @@ handle('fs:write', async (p, bytes) => {
 handle('fs:trash', async (p) => { await shell.trashItem(p); return true; });
 handle('fs:reveal', (p) => shell.showItemInFolder(p));
 handle('fs:exists', (p) => fs.existsSync(p));
+handle('fs:move', async (from, to) => {
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  try { await fsp.rename(from, to); }
+  catch (err) {
+    if (err?.code === 'EXDEV') { await fsp.copyFile(from, to); await fsp.unlink(from); }
+    else throw err;
+  }
+  return true;
+});
+handle('fs:copy', async (from, to) => {
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  await fsp.copyFile(from, to);
+  return true;
+});
+
+// Observação automática das pastas da biblioteca (atualiza no app quando arquivos entram/saem).
+const sourceWatchers = new Map();
+let watchDebounce = null;
+function setWatchedSources(dirs) {
+  const wanted = new Set((Array.isArray(dirs) ? dirs : []).filter((d) => typeof d === 'string' && path.isAbsolute(d) && fs.existsSync(d)));
+  for (const [dir, w] of sourceWatchers.entries()) {
+    if (!wanted.has(dir)) { try { w.close(); } catch { /* fechado */ } sourceWatchers.delete(dir); }
+  }
+  for (const dir of wanted) {
+    if (sourceWatchers.has(dir)) continue;
+    try {
+      const w = fs.watch(dir, { persistent: false }, () => {
+        clearTimeout(watchDebounce);
+        watchDebounce = setTimeout(() => { try { win?.webContents.send('sources-changed', dir); } catch { /* janela fechada */ } }, 900);
+      });
+      w.on('error', () => { try { w.close(); } catch { /* ok */ } sourceWatchers.delete(dir); });
+      sourceWatchers.set(dir, w);
+    } catch { /* pasta sem suporte a watch */ }
+  }
+  return sourceWatchers.size;
+}
+handle('fs:watch-sources', (dirs) => setWatchedSources(dirs));
 
 // ---------- permissões rápidas no macOS ----------
 async function checkMacPermissions() {
@@ -810,6 +856,8 @@ const MIME = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
   '.avi': 'video/x-msvideo', '.ogv': 'video/ogg', '.3gp': 'video/3gpp', '.wmv': 'video/x-ms-wmv', '.flv': 'video/x-flv',
   '.mts': 'video/mp2t', '.m2ts': 'video/mp2t', '.ts': 'video/mp2t',
+  '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/opus',
+  '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wma': 'audio/x-ms-wma', '.aiff': 'audio/aiff', '.aif': 'audio/aiff', '.alac': 'audio/mp4', '.amr': 'audio/amr',
 };
 const { Readable } = require('node:stream');
 function serveApp() {

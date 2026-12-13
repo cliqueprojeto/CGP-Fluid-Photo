@@ -11,6 +11,7 @@ import * as Lib from './library.js';
 const TYPE_META = [
   { id: 'photo', color: '#4dabf7' },
   { id: 'video', color: '#ff6b6b' },
+  { id: 'audio', color: '#34d399' },
   { id: 'raw', color: '#ffa94d' },
   { id: 'gif', color: '#b197fc' },
   { id: 'screenshot', color: '#2dd4bf' },

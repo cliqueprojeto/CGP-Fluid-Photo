@@ -4,6 +4,7 @@
 import { MORE } from './i18n-more.js';
 import { V14 } from './i18n-14.js';
 import { V17 } from './i18n-17.js';
+import { V20 } from './i18n-20.js';
 
 export const LANGS = ['pt', 'en', 'es'];
 let current = 'pt';
@@ -210,7 +211,7 @@ const ES = {
 Object.assign(PT, MORE.pt);
 Object.assign(EN, MORE.en);
 Object.assign(ES, MORE.es);
-Object.assign(PT, V14.pt, V17.pt);
-Object.assign(EN, V14.en, V17.en);
-Object.assign(ES, V14.es, V17.es);
+Object.assign(PT, V14.pt, V17.pt, V20.pt);
+Object.assign(EN, V14.en, V17.en, V20.en);
+Object.assign(ES, V14.es, V17.es, V20.es);
 export const DICT = { pt: PT, en: EN, es: ES };

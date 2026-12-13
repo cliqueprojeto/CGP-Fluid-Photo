@@ -1,10 +1,10 @@
 {
   "name": "gcp-fluid-photo",
-  "productName": "GCP-Fluid Photo",
-  "version": "1.7.0",
-  "description": "Editor e visualizador de imagens e vídeos premium: galeria estilo Fotos, pessoas, mapa, estatísticas, duplicadas, RAW, camadas, retoque e IA.",
+  "productName": "GCP-Fluid Mídia",
+  "version": "2.0.0",
+  "description": "Central completa e editor premium de fotos, vídeos e músicas: galeria estilo Fotos, editor de vídeo com timeline, player de música com letras e traduções, conversor, pessoas, mapa, duplicadas, RAW e IA.",
   "main": "main.js",
-  "homepage": "https://github.com/cliqueprojeto/CGP-Fluid-Photo",
+  "homepage": "https://github.com/cliqueprojeto/GCP-Fluid-Midia",
   "author": {
     "name": "Bruno Albertini | Gestão Cultural Pro",
     "email": "cliqueprojeto@gmail.com",
@@ -13,7 +13,7 @@
   "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "https://github.com/cliqueprojeto/CGP-Fluid-Photo.git"
+    "url": "https://github.com/cliqueprojeto/GCP-Fluid-Midia.git"
   },
   "desktopName": "gcp-fluid-photo.desktop",
   "scripts": {
@@ -33,10 +33,10 @@
   },
   "build": {
     "appId": "br.com.gestaoculturalpro.gcpfluidphoto",
-    "productName": "GCP-Fluid Photo",
+    "productName": "GCP-Fluid Mídia",
     "executableName": "gcp-fluid-photo",
     "copyright": "Copyright © 2026 Bruno Albertini | Gestão Cultural Pro",
-    "artifactName": "GCP-Fluid-Photo-${version}-${arch}.${ext}",
+    "artifactName": "GCP-Fluid-Midia-${version}-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -104,6 +104,24 @@
           "flv"
         ],
         "name": "Video",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mp3",
+          "flac",
+          "wav",
+          "ogg",
+          "opus",
+          "m4a",
+          "aac",
+          "wma",
+          "aiff",
+          "aif",
+          "alac",
+          "amr"
+        ],
+        "name": "Audio",
         "role": "Viewer"
       }
     ],
@@ -115,18 +133,18 @@
         "pacman",
         "AppImage"
       ],
-      "category": "Graphics",
+      "category": "AudioVideo;Graphics",
       "icon": "build/icons",
       "maintainer": "Bruno Albertini <cliqueprojeto@gmail.com>",
       "vendor": "Gestão Cultural Pro",
-      "synopsis": "Editor e visualizador de imagens e vídeos premium",
-      "description": "Editor e visualizador de imagens e vídeos: galeria por anos/meses/dias, mapa, pessoas, estatísticas, duplicadas, revelação RAW, camadas, retoque e IA.",
+      "synopsis": "Central e editor de fotos, vídeos e músicas premium",
+      "description": "Central e editor de fotos, vídeos e músicas: galeria por anos/meses/dias, editor de vídeo com timeline, player de música com letras e traduções, conversor, mapa, pessoas, estatísticas, duplicadas, RAW e IA.",
       "desktop": {
         "entry": {
-          "Name": "GCP-Fluid Photo",
-          "GenericName": "Editor de imagens e vídeos",
-          "Comment": "Edite, revele, assista e organize suas fotos e vídeos",
-          "Keywords": "foto;imagem;video;editor;raw;dng;camadas;retoque;photo;image;editor;",
+          "Name": "GCP-Fluid Mídia",
+          "GenericName": "Central e editor de mídias",
+          "Comment": "Organize, assista, ouça, edite e converta suas fotos, vídeos e músicas",
+          "Keywords": "foto;imagem;video;musica;audio;player;editor;raw;dng;camadas;photo;media;",
           "StartupWMClass": "gcp-fluid-photo"
         }
       },
@@ -154,7 +172,16 @@
         "video/x-matroska",
         "video/x-msvideo",
         "video/ogg",
-        "video/3gpp"
+        "video/3gpp",
+        "audio/mpeg",
+        "audio/flac",
+        "audio/wav",
+        "audio/ogg",
+        "audio/opus",
+        "audio/mp4",
+        "audio/aac",
+        "audio/x-ms-wma",
+        "audio/aiff"
       ],
       "syncDesktopName": true
     },
@@ -165,22 +192,22 @@
         "libxss1",
         "libasound2 | libasound2t64"
       ],
-      "artifactName": "GCP-Fluid-Photo-${version}-amd64.deb"
+      "artifactName": "GCP-Fluid-Midia-${version}-amd64.deb"
     },
     "rpm": {
       "fpm": [
         "--rpm-rpmbuild-define",
         "_build_id_links none"
       ],
-      "artifactName": "GCP-Fluid-Photo-${version}-x86_64.rpm"
+      "artifactName": "GCP-Fluid-Midia-${version}-x86_64.rpm"
     },
     "pacman": {
-      "artifactName": "GCP-Fluid-Photo-${version}-x86_64.pkg.tar.zst",
+      "artifactName": "GCP-Fluid-Midia-${version}-x86_64.pkg.tar.zst",
       "fpm": [
         "--pacman-compression",
         "zstd",
         "--description",
-        "Editor e visualizador de imagens e vídeos premium"
+        "Central e editor de fotos, vídeos e músicas premium"
       ],
       "depends": [
         "gtk3",
@@ -204,7 +231,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "GCP-Fluid-Photo-Setup-${version}-${arch}.${ext}"
+      "artifactName": "GCP-Fluid-Midia-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -212,7 +239,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "GCP-Fluid Photo",
+      "shortcutName": "GCP-Fluid Mídia",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
     },
@@ -226,20 +253,21 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
-        "NSPhotoLibraryUsageDescription": "O GCP-Fluid Photo precisa de acesso à sua biblioteca de Fotos para visualizar, organizar e editar suas imagens e vídeos.",
-        "NSPhotoLibraryAddUsageDescription": "O GCP-Fluid Photo precisa de permissão para salvar imagens e vídeos editados na sua biblioteca de Fotos.",
-        "NSDesktopFolderUsageDescription": "O GCP-Fluid Photo precisa de acesso à Mesa para abrir e salvar fotos e vídeos dessa pasta.",
-        "NSDocumentsFolderUsageDescription": "O GCP-Fluid Photo precisa de acesso à pasta Documentos para abrir e salvar fotos e vídeos.",
-        "NSDownloadsFolderUsageDescription": "O GCP-Fluid Photo precisa de acesso à pasta Downloads para abrir e salvar imagens e vídeos baixados.",
-        "NSRemovableVolumesUsageDescription": "O GCP-Fluid Photo precisa de acesso a pendrives, cartões SD e HDs externos para importar e editar suas fotos e vídeos.",
-        "NSNetworkVolumesUsageDescription": "O GCP-Fluid Photo precisa de acesso a volumes de rede para visualizar e editar mídias armazenadas na rede.",
-        "NSCameraUsageDescription": "O GCP-Fluid Photo pode usar a câmera quando você escolher capturar imagens diretamente.",
-        "NSMicrophoneUsageDescription": "O GCP-Fluid Photo pode usar o microfone durante gravações ou reprodução de mídia quando solicitado.",
-        "NSLocationUsageDescription": "O GCP-Fluid Photo usa os dados de localização das fotos (EXIF) para exibi-las no Mapa."
+        "NSPhotoLibraryUsageDescription": "O GCP-Fluid Mídia precisa de acesso à sua biblioteca de Fotos para visualizar, organizar e editar suas imagens, vídeos e músicas.",
+        "NSPhotoLibraryAddUsageDescription": "O GCP-Fluid Mídia precisa de permissão para salvar mídias editadas na sua biblioteca.",
+        "NSAppleMusicUsageDescription": "O GCP-Fluid Mídia precisa de acesso à sua biblioteca de Músicas para organizar e reproduzir suas faixas.",
+        "NSDesktopFolderUsageDescription": "O GCP-Fluid Mídia precisa de acesso à Mesa para abrir e salvar fotos, vídeos e músicas.",
+        "NSDocumentsFolderUsageDescription": "O GCP-Fluid Mídia precisa de acesso à pasta Documentos para abrir e salvar suas mídias.",
+        "NSDownloadsFolderUsageDescription": "O GCP-Fluid Mídia precisa de acesso à pasta Downloads para abrir e salvar mídias baixadas.",
+        "NSRemovableVolumesUsageDescription": "O GCP-Fluid Mídia precisa de acesso a pendrives, cartões SD e HDs externos para importar e organizar suas mídias.",
+        "NSNetworkVolumesUsageDescription": "O GCP-Fluid Mídia precisa de acesso a volumes de rede para visualizar e reproduzir mídias armazenadas na rede.",
+        "NSCameraUsageDescription": "O GCP-Fluid Mídia pode usar a câmera quando você escolher capturar imagens diretamente.",
+        "NSMicrophoneUsageDescription": "O GCP-Fluid Mídia pode usar o microfone durante gravações ou reprodução de mídia quando solicitado.",
+        "NSLocationUsageDescription": "O GCP-Fluid Mídia usa os dados de localização das fotos (EXIF) para exibi-las no Mapa."
       }
     },
     "dmg": {
-      "title": "GCP-Fluid Photo ${version}",
+      "title": "GCP-Fluid Mídia ${version}",
       "sign": false
     }
   }

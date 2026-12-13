@@ -1523,3 +1523,87 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
   .vid-editor-dock { max-height: 52vh; padding: 8px 10px; }
   .sto-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- 2.0: Timeline do Editor de Vídeo (estilo iMovie / GCP) ---------- */
+.tl-wrap { width: 100%; padding: 6px 0; }
+.tl-track { position: relative; display: flex; gap: 3px; height: 54px; padding: 4px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); overflow: hidden; cursor: ew-resize; user-select: none; }
+.tl-clip { position: relative; height: 100%; min-width: 28px; border-radius: 6px; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 32%, var(--bg)), color-mix(in srgb, var(--accent) 16%, var(--bg))); border: 1.5px solid color-mix(in srgb, var(--accent) 55%, var(--border)); display: flex; flex-direction: column; justify-content: center; padding: 0 8px; overflow: hidden; cursor: pointer; }
+.tl-clip.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 52%, var(--bg)), color-mix(in srgb, var(--accent) 26%, var(--bg))); }
+.tl-clip-name { font: 700 11px/1.2 var(--mono, monospace); color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-tr-badge { font-size: 10px; color: rgba(255,255,255,.85); opacity: .9; }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ff3b30; box-shadow: 0 0 8px rgba(255,59,48,.8); pointer-events: none; z-index: 4; }
+.tl-playhead::before { content: ''; position: absolute; top: -1px; left: -5px; width: 12px; height: 10px; background: #ff3b30; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.vid-text-ov[data-style="cinema"], .vid-text-ov[data-style="lower"] { background: rgba(0,0,0,.72); border-left: 3px solid var(--accent); }
+.vid-text-ov[data-style="neon"] { text-shadow: 0 0 12px currentColor, 0 0 24px currentColor; background: transparent; }
+
+/* ---------- 2.0: Mini-Player Persistente (#music-bar) ---------- */
+#music-bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--panel, var(--bg)); border-top: 1px solid var(--border); z-index: 8; }
+#music-bar[hidden] { display: none; }
+.mb-track { display: flex; align-items: center; gap: 10px; min-width: 160px; max-width: 260px; cursor: pointer; }
+.mb-cover { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; flex: none; background: var(--bg-2, #181c26); }
+.mb-cover.empty { display: inline-flex; align-items: center; justify-content: center; color: var(--fg-dim); }
+.mb-meta { display: flex; flex-direction: column; min-width: 0; }
+.mb-meta b { font-size: 13px; }
+.mb-meta small { font-size: 11px; }
+.mb-center { flex: 1; display: flex; flex-direction: column; gap: 4px; max-width: 520px; min-width: 160px; }
+.mb-prog-row { align-items: center; }
+.mb-seek { flex: 1; touch-action: pan-y; }
+.mb-right { display: flex; align-items: center; gap: 6px; }
+.mb-vol { width: 76px; touch-action: pan-y; }
+.mb-play { border-radius: 99px; }
+
+/* ---------- 2.0: Player Expandido Premium (#music-overlay) ---------- */
+#music-overlay { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(8,10,16,.88); backdrop-filter: blur(18px); padding: 18px; }
+#music-overlay[hidden] { display: none; }
+.ov-bg { position: absolute; inset: 0; background-size: cover; background-position: center; filter: blur(48px) saturate(1.4); opacity: .28; pointer-events: none; }
+.ov-card { position: relative; z-index: 1; width: min(1160px, 100%); height: min(820px, 94vh); display: grid; grid-template-columns: 360px 1fr; gap: 20px; padding: 20px; border-radius: calc(var(--radius, 12px) + 6px); border: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(20px); overflow: hidden; }
+.ov-left { display: flex; flex-direction: column; gap: 12px; overflow: auto; padding-right: 4px; }
+.ov-cover-wrap { width: 100%; aspect-ratio: 1; max-width: 280px; margin: 0 auto; border-radius: var(--radius); overflow: hidden; box-shadow: 0 18px 44px rgba(0,0,0,.45); background: var(--bg-2, #181c26); }
+.ov-cover { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ov-cover.empty { display: flex; align-items: center; justify-content: center; color: var(--fg-dim); }
+.ov-title-block { text-align: center; }
+.ov-title-block h2 { margin: 0 0 2px; font-size: 20px; }
+.ov-title-block p { margin: 0; font-size: 13px; }
+.ov-viz { width: 100%; height: 52px; border-radius: 8px; background: rgba(0,0,0,.22); }
+.ov-play { width: 46px; height: 46px; border-radius: 50%; padding: 0; justify-content: center; }
+.karaoke-box { padding: 10px 12px; }
+.ov-right { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: hidden; }
+.ov-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+
+/* Letras estilo Spotify + Tradução */
+.lyr-box { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px 8px; }
+.lyr-line { display: flex; flex-direction: column; gap: 3px; text-align: left; border: 0; background: none; color: var(--fg-dim); font: 700 20px/1.35 inherit; padding: 6px 10px; border-radius: 10px; cursor: pointer; transition: color .18s, transform .18s, background .18s; }
+.lyr-line:hover { background: var(--hover, rgba(127,127,127,.1)); color: var(--fg); }
+.lyr-line.active { color: var(--fg-bright, #fff); font-size: 25px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.lyr-line.past { opacity: .55; }
+.lyr-line.static { font-size: 16px; font-weight: 500; cursor: default; color: var(--fg); }
+.lyr-tr { font-size: 14px; font-weight: 500; color: var(--accent); opacity: .92; }
+
+/* Cifras & Dicionário de Acordes SVG (estilo Cifra Club) */
+.cs-scroll { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 8px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); }
+.cs-dict-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.cs-dict-card { flex: none; padding: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-2, rgba(127,127,127,.06)); }
+.cs-sheet { font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.cs-line.chords { color: var(--accent); font-weight: 700; }
+.cs-chord { display: inline; padding: 0 3px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font: inherit; font-weight: 800; cursor: pointer; }
+.cs-chord:hover { background: var(--accent); color: var(--accent-fg, #000); }
+
+/* Lista de Músicas, Fila e Organizador de Pastas */
+.mus-list { display: flex; flex-direction: column; gap: 6px; }
+.mus-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-2, rgba(127,127,127,.05)); cursor: pointer; }
+.mus-row:hover { border-color: var(--accent); }
+.mus-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.mus-thumb { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; flex: none; background: var(--bg); }
+.mus-thumb.empty { display: inline-flex; align-items: center; justify-content: center; color: var(--fg-dim); }
+.queue-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
+.queue-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.queue-row.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg-bright); }
+.org-preview { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); }
+.org-row { display: flex; align-items: center; gap: 6px; }
+
+@media (max-width: 860px) {
+  .ov-card { grid-template-columns: 1fr; height: 96vh; overflow: auto; padding: 14px; }
+  .ov-cover-wrap { max-width: 180px; }
+  #music-bar { flex-wrap: wrap; gap: 8px; padding: 6px 10px; }
+  .mb-vol { display: none; }
+}

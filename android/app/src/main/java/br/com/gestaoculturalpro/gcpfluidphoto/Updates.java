@@ -36,8 +36,8 @@ import java.util.regex.Pattern;
  * instalado, e entrega ao instalador do Android (atualiza por cima, sem desinstalar).
  */
 final class Updates {
-    static final String REPO = "cliqueprojeto/CGP-Fluid-Photo";
-    static final String APK = "GCP-Fluid-Photo-Android.apk";
+    static final String REPO = "cliqueprojeto/GCP-Fluid-Midia";
+    static final String APK = "GCP-Fluid-Midia-Android.apk";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String DOWNLOAD = "https://github.com/" + REPO + "/releases/download/";
     private static final Pattern VERSION = Pattern.compile("v?(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})");

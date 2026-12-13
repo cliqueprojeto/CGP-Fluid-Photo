@@ -45,7 +45,8 @@ final class Files {
     static final Set<String> IMAGE_EXT = new HashSet<>(Arrays.asList(
             "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "svg", "ico", "tif", "tiff", "jfif", "pjpeg", "apng", "heic", "heif",
             "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "x3f", "3fr", "iiq", "erf", "kdc", "mef", "mos", "mrw", "rwl",
-            "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "3gp", "wmv", "flv", "mts", "m2ts", "ts"));
+            "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "3gp", "wmv", "flv", "mts", "m2ts", "ts",
+            "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "wma", "aiff", "aif", "alac", "amr"));
 
     private static final Map<String, String> MIME = new HashMap<>();
     static {
@@ -59,6 +60,9 @@ final class Files {
                 {"mp4", "video/mp4"}, {"m4v", "video/mp4"}, {"mov", "video/quicktime"}, {"webm", "video/webm"},
                 {"mkv", "video/x-matroska"}, {"avi", "video/x-msvideo"}, {"ogv", "video/ogg"}, {"3gp", "video/3gpp"},
                 {"wmv", "video/x-ms-wmv"}, {"flv", "video/x-flv"}, {"mts", "video/mp2t"}, {"m2ts", "video/mp2t"}, {"ts", "video/mp2t"},
+                {"mp3", "audio/mpeg"}, {"flac", "audio/flac"}, {"wav", "audio/wav"}, {"ogg", "audio/ogg"}, {"opus", "audio/opus"},
+                {"m4a", "audio/mp4"}, {"aac", "audio/aac"}, {"wma", "audio/x-ms-wma"}, {"aiff", "audio/aiff"}, {"aif", "audio/aiff"},
+                {"alac", "audio/mp4"}, {"amr", "audio/amr"},
                 {"zip", "application/zip"}, {"cbz", "application/vnd.comicbook+zip"}, {"wastickers", "application/octet-stream"},
                 {"dng", "image/x-adobe-dng"}, {"cr2", "image/x-canon-cr2"}, {"cr3", "image/x-canon-cr3"}, {"nef", "image/x-nikon-nef"},
                 {"arw", "image/x-sony-arw"}, {"raf", "image/x-fuji-raf"}, {"orf", "image/x-olympus-orf"}, {"rw2", "image/x-panasonic-rw2"},
@@ -91,6 +95,7 @@ final class Files {
         if (extensions == null || extensions.length() == 0) {
             out.add("image/*");
             out.add("video/*");
+            out.add("audio/*");
             for (String e : IMAGE_EXT) { String m = MIME.get(e); if (m != null) out.add(m); }
             out.add("application/octet-stream");
         } else {

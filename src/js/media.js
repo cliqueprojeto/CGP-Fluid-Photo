@@ -1,12 +1,16 @@
-// Mídias: classificação (foto, vídeo, RAW, GIF, captura de tela), miniaturas de
-// vídeo, player integrado e Editor Rápido de Vídeo inspirado no GCP-Video Editor.
+// Mídias: classificação (foto, vídeo, música/áudio, RAW, GIF, captura de tela),
+// miniaturas de vídeo, player integrado e Editor de Vídeo estilo iMovie / GCP-Video Editor
+// com timeline visual, agulha arrastável, cortes com atalho S, exclusão visual de trechos,
+// transições, filtros e banco de textos animados.
 import { isRaw } from './exif.js';
 import { t } from './i18n.js';
-import { h, $, iconEl, iconBtn, btn, toast, busy, fmtBytes } from './ui.js';
+import { h, $, iconEl, iconBtn, btn, toast, busy, fmtBytes, slider, segmented } from './ui.js';
 import { makeCanvas, ctx2d } from './doc.js';
 
 export const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', '3gp', 'wmv', 'flv', 'mts', 'm2ts', 'ts'];
+export const AUDIO_EXT = ['mp3', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'alac', 'amr'];
 const VIDEO_SET = new Set(VIDEO_EXT);
+const AUDIO_SET = new Set(AUDIO_EXT);
 
 export function extOf(name) {
   const s = String(name || '').split('?')[0];
@@ -15,12 +19,14 @@ export function extOf(name) {
 }
 
 export const isVideo = (name) => VIDEO_SET.has(extOf(name));
+export const isAudio = (name) => AUDIO_SET.has(extOf(name));
 export const isGif = (name) => extOf(name) === 'gif' || extOf(name) === 'apng';
 export function isScreenshot(name) {
   return /(screenshot|captura|screen[\s_-]?shot|gravacao|print[\s_-]?screen|snip)/i.test(String(name || ''));
 }
 export function mediaKind(item) {
   const n = typeof item === 'string' ? item : item?.name || item?.path || '';
+  if (isAudio(n)) return 'audio';
   if (isVideo(n)) return 'video';
   if (isRaw(n)) return 'raw';
   if (isGif(n)) return 'gif';
@@ -46,7 +52,7 @@ export function fmtTimecode(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${d}`;
 }
 
-// Miniatura de vídeo sob demanda usando o streaming local (Range 206).
+// Miniatura de vídeo sob demanda usando streaming local (Range 206).
 export async function videoThumb(item) {
   const url = window.prisma?.mediaURL?.(item.path);
   if (!url) throw new Error('no-media-url');
@@ -57,17 +63,8 @@ export async function videoThumb(item) {
     v.preload = 'metadata';
     v.crossOrigin = 'anonymous';
     let settled = false;
-    const cleanup = () => {
-      v.pause();
-      v.removeAttribute('src');
-      v.load();
-    };
-    const fail = (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err || new Error('video-thumb'));
-    };
+    const cleanup = () => { v.pause(); v.removeAttribute('src'); v.load(); };
+    const fail = (err) => { if (settled) return; settled = true; cleanup(); reject(err || new Error('video-thumb')); };
     const timer = setTimeout(() => fail(new Error('timeout')), 12000);
     v.onerror = () => { clearTimeout(timer); fail(new Error('video-error')); };
     v.onloadedmetadata = () => {
@@ -86,31 +83,85 @@ export async function videoThumb(item) {
         const k = Math.min(1, 360 / Math.max(vw, vh));
         const c = makeCanvas(Math.max(1, Math.round(vw * k)), Math.max(1, Math.round(vh * k)));
         ctx2d(c).drawImage(v, 0, 0, c.width, c.height);
-        c.toBlob((blob) => {
-          cleanup();
-          if (blob) resolve(URL.createObjectURL(blob));
-          else reject(new Error('blob'));
-        }, 'image/webp', 0.8);
-      } catch (e) {
-        cleanup();
-        reject(e);
-      }
+        c.toBlob((blob) => { cleanup(); if (blob) resolve(URL.createObjectURL(blob)); else reject(new Error('blob')); }, 'image/webp', 0.8);
+      } catch (e) { cleanup(); reject(e); }
     };
     v.src = url;
   });
 }
 
-// Predefinições de cor do Editor Rápido de Vídeo.
+// ---------- Banco de Efeitos Visuais do Editor de Vídeo ----------
 export const VIDEO_PRESETS = [
   { id: 'none', filter: '' },
-  { id: 'cinema', filter: 'contrast(1.14) saturate(1.12) sepia(0.08)' },
-  { id: 'warm', filter: 'sepia(0.18) saturate(1.22) brightness(1.03)' },
-  { id: 'cool', filter: 'hue-rotate(12deg) saturate(1.08) contrast(1.05)' },
-  { id: 'vivid', filter: 'saturate(1.42) contrast(1.1)' },
-  { id: 'bw', filter: 'grayscale(1) contrast(1.15)' },
+  { id: 'cinema', filter: 'contrast(1.16) saturate(1.12) sepia(0.08)' },
+  { id: 'teal', filter: 'contrast(1.18) saturate(1.25) hue-rotate(-10deg)' },
+  { id: 'warm', filter: 'sepia(0.22) saturate(1.25) brightness(1.04)' },
+  { id: 'cool', filter: 'hue-rotate(14deg) saturate(1.08) contrast(1.06)' },
+  { id: 'vivid', filter: 'saturate(1.48) contrast(1.12)' },
+  { id: 'bw', filter: 'grayscale(1) contrast(1.22)' },
   { id: 'sepia', filter: 'sepia(0.85) contrast(1.05)' },
-  { id: 'retro', filter: 'sepia(0.35) contrast(0.92) brightness(1.06) saturate(0.85)' },
+  { id: 'retro', filter: 'sepia(0.38) contrast(0.92) brightness(1.06) saturate(0.82)' },
+  { id: 'dream', filter: 'brightness(1.08) contrast(0.9) saturate(1.18) blur(0.6px)' },
+  { id: 'drama', filter: 'contrast(1.32) saturate(0.85) brightness(0.95)' },
+  { id: 'neon', filter: 'saturate(1.8) contrast(1.2) hue-rotate(18deg)' },
 ];
+
+export const VIDEO_TRANSITIONS = ['none', 'fade', 'black', 'slide', 'zoom', 'flash'];
+export const VIDEO_TEXT_STYLES = ['fade', 'slideUp', 'zoom', 'typewriter', 'cinema', 'lower', 'neon'];
+
+// Funções puras de timeline (testáveis em Node!).
+let clipSeq = 1;
+export function makeInitialClips(duration) {
+  const d = Math.max(0.1, Number(duration) || 10);
+  return [{ id: `c${clipSeq++}`, start: 0, end: d, speed: 1, volume: 100, muted: false, transition: 'none' }];
+}
+
+export function timelineDuration(clips) {
+  return clips.reduce((s, c) => s + Math.max(0.05, (c.end - c.start) / (c.speed || 1)), 0);
+}
+
+// Mapeia tempo da timeline (tOut) -> { clip, index, sourceTime, localTime, clipDur }.
+export function mapTimelineTime(clips, tOut) {
+  let acc = 0;
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    const dur = Math.max(0.05, (c.end - c.start) / (c.speed || 1));
+    if (tOut <= acc + dur || i === clips.length - 1) {
+      const local = Math.max(0, Math.min(dur, tOut - acc));
+      return { clip: c, index: i, sourceTime: c.start + local * (c.speed || 1), localTime: local, clipDur: dur, offset: acc };
+    }
+    acc += dur;
+  }
+  return null;
+}
+
+// Corta o clipe exatamente na agulha (tOut), dividindo em dois clipes independentes.
+export function splitClipsAt(clips, tOut) {
+  const hit = mapTimelineTime(clips, tOut);
+  if (!hit) return clips;
+  const { clip, index, sourceTime } = hit;
+  if (sourceTime - clip.start < 0.15 || clip.end - sourceTime < 0.15) return clips;
+  const left = { ...clip, end: sourceTime };
+  const right = { ...clip, id: `c${clipSeq++}`, start: sourceTime };
+  const next = [...clips];
+  next.splice(index, 1, left, right);
+  return next;
+}
+
+// Exclui o clipe selecionado (Ripple Delete — fecha o espaço automaticamente).
+export function deleteClipById(clips, id) {
+  if (clips.length <= 1) return clips;
+  return clips.filter((c) => c.id !== id);
+}
+
+export function duplicateClipById(clips, id) {
+  const idx = clips.findIndex((c) => c.id === id);
+  if (idx < 0) return clips;
+  const copy = { ...clips[idx], id: `c${clipSeq++}` };
+  const next = [...clips];
+  next.splice(idx + 1, 0, copy);
+  return next;
+}
 
 export function videoFilterCSS(st) {
   const preset = VIDEO_PRESETS.find((p) => p.id === st.preset)?.filter || '';
@@ -118,6 +169,7 @@ export function videoFilterCSS(st) {
   if (st.brightness !== 100) parts.push(`brightness(${(st.brightness / 100).toFixed(2)})`);
   if (st.contrast !== 100) parts.push(`contrast(${(st.contrast / 100).toFixed(2)})`);
   if (st.saturation !== 100) parts.push(`saturate(${(st.saturation / 100).toFixed(2)})`);
+  if (st.blur > 0) parts.push(`blur(${(st.blur * 0.25).toFixed(1)}px)`);
   if (preset) parts.push(preset);
   return parts.join(' ') || 'none';
 }
@@ -131,125 +183,148 @@ export function videoTransformCSS(st) {
 
 // Estado ativo do player/editor de vídeo.
 let activeVideo = null;
-
-export function isVideoActive() {
-  return !!activeVideo;
-}
-
-export function activeVideoItem() {
-  return activeVideo?.item || null;
-}
+export const isVideoActive = () => !!activeVideo;
+export const activeVideoItem = () => activeVideo?.item || null;
 
 export function closeVideoView() {
   if (!activeVideo) return;
   try {
+    if (activeVideo.raf) cancelAnimationFrame(activeVideo.raf);
     activeVideo.video.pause();
     activeVideo.video.removeAttribute('src');
     activeVideo.video.load();
   } catch { /* já encerrado */ }
   activeVideo = null;
   const wrap = $('#video-stage');
-  if (wrap) {
-    wrap.replaceChildren();
-    wrap.hidden = true;
-  }
+  if (wrap) { wrap.replaceChildren(); wrap.hidden = true; }
 }
 
 export function toggleVideoPlay() {
   if (!activeVideo) return false;
-  const v = activeVideo.video;
-  if (v.paused) {
-    if (activeVideo.mode === 'edit' && v.currentTime >= activeVideo.state.out - 0.05) {
-      v.currentTime = activeVideo.state.in;
-    }
-    v.play().catch(() => {});
+  const { video, state, seekTimeline } = activeVideo;
+  if (video.paused) {
+    const total = timelineDuration(state.clips);
+    if (state.playhead >= total - 0.05) seekTimeline(0);
+    video.play().catch(() => {});
   } else {
-    v.pause();
+    video.pause();
   }
   return true;
 }
 
-export function videoKeyAction(key) {
+export function videoKeyAction(key, ctrl = false, shift = false) {
   if (!activeVideo) return false;
-  const { video, state, syncUI } = activeVideo;
+  const { video, state, seekTimeline, pushHistory, undo, redo, renderEditor } = activeVideo;
   if (key === ' ') { toggleVideoPlay(); return true; }
-  if (key === ',' || key === '<') { video.pause(); video.currentTime = Math.max(0, video.currentTime - 1 / 30); syncUI(); return true; }
-  if (key === '.' || key === '>') { video.pause(); video.currentTime = Math.min(video.duration || 0, video.currentTime + 1 / 30); syncUI(); return true; }
-  if (activeVideo.mode === 'edit') {
-    if (key.toLowerCase() === 'i') { state.in = Math.min(video.currentTime, Math.max(0, state.out - 0.2)); syncUI(); return true; }
-    if (key.toLowerCase() === 'o') { state.out = Math.max(video.currentTime, Math.min(video.duration || 0, state.in + 0.2)); syncUI(); return true; }
+  if (key === ',' || key === '<') { video.pause(); seekTimeline(Math.max(0, state.playhead - 1 / 30)); return true; }
+  if (key === '.' || key === '>') { video.pause(); seekTimeline(Math.min(timelineDuration(state.clips), state.playhead + 1 / 30)); return true; }
+  if (activeVideo.mode !== 'edit') return false;
+  if (ctrl && key.toLowerCase() === 'z') { if (shift) redo(); else undo(); return true; }
+  if (ctrl && key.toLowerCase() === 'd') {
+    if (!state.selectedClip) return false;
+    pushHistory();
+    state.clips = duplicateClipById(state.clips, state.selectedClip);
+    renderEditor();
+    return true;
+  }
+  if (!ctrl && key.toLowerCase() === 's') {
+    const next = splitClipsAt(state.clips, state.playhead);
+    if (next !== state.clips) {
+      pushHistory();
+      state.clips = next;
+      const hit = mapTimelineTime(state.clips, state.playhead + 0.01);
+      if (hit) state.selectedClip = hit.clip.id;
+      toast(t('vid_split_done'), 'ok', 1500);
+      renderEditor();
+    }
+    return true;
+  }
+  if (!ctrl && (key === 'Delete' || key === 'Backspace')) {
+    if (state.clips.length <= 1) { toast(t('vid_cannot_delete_last'), 'info', 2000); return true; }
+    const targetId = state.selectedClip || mapTimelineTime(state.clips, state.playhead)?.clip.id;
+    if (targetId) {
+      pushHistory();
+      state.clips = deleteClipById(state.clips, targetId);
+      state.selectedClip = state.clips[0]?.id || null;
+      seekTimeline(Math.min(state.playhead, timelineDuration(state.clips)));
+      toast(t('vid_clip_deleted'), 'ok', 1500);
+      renderEditor();
+    }
+    return true;
   }
   return false;
 }
 
-// Abre o player ou o Editor Rápido de Vídeo (inspirado no GCP-Video Editor).
+// Abre o Player ou o Editor de Vídeo com Timeline (estilo iMovie / GCP-Video Editor).
 export function openVideoView(item, mode = 'viewer', hooks = {}) {
   const wrap = $('#video-stage');
   if (!wrap) return;
   const reuse = activeVideo && activeVideo.item.path === item.path;
   const st = reuse ? activeVideo.state : {
-    in: 0,
-    out: item.duration || 0,
-    speed: 1,
-    volume: 100,
-    muted: false,
+    clips: makeInitialClips(item.duration || 10),
+    selectedClip: null,
+    playhead: 0,
+    tab: 'timeline', // timeline | effects | titles
     preset: 'none',
     brightness: 100,
     contrast: 100,
     saturation: 100,
+    blur: 0,
     rotate: 0,
     flipH: false,
     flipV: false,
+    volume: 100,
+    muted: false,
+    speed: 1,
     text: '',
+    textStyle: 'fade',
     textPos: 'bottom',
-    textSize: 36,
+    textColor: '#ffffff',
+    history: [],
+    future: [],
+    initialized: false,
   };
-  const prevTime = reuse ? activeVideo.video.currentTime : 0;
+  if (!st.selectedClip && st.clips.length) st.selectedClip = st.clips[0].id;
   const wasPlaying = reuse ? !activeVideo.video.paused : mode === 'viewer';
   if (activeVideo) closeVideoView();
 
   const url = window.prisma?.mediaURL?.(item.path) || '';
-  const video = h('video', {
-    class: 'vid-el',
-    src: url,
-    playsInline: true,
-    preload: 'auto',
-    crossOrigin: 'anonymous',
-  });
-
+  const video = h('video', { class: 'vid-el', src: url, playsInline: true, preload: 'auto', crossOrigin: 'anonymous' });
   const textPreview = h('div', { class: 'vid-text-ov', hidden: true });
-  const viewport = h('div', { class: 'vid-viewport', onclick: () => toggleVideoPlay() }, video, textPreview);
+  const transOverlay = h('div', { class: 'vid-trans-ov' });
+  const viewport = h('div', { class: 'vid-viewport', onclick: () => toggleVideoPlay() }, video, transOverlay, textPreview);
 
-  // Controles de transporte e linha do tempo
   const playBtn = h('button', { class: 'icon-btn sm', title: t('vid_play_pause'), onclick: () => toggleVideoPlay() }, iconEl('play', 18));
   const timeLbl = h('span', { class: 'vid-time mono' }, '00:00.0 / 00:00.0');
   const seekRange = h('input', {
     type: 'range', class: 'vid-seek', min: 0, max: 1000, value: 0,
     oninput: (e) => {
-      if (!Number.isFinite(video.duration) || !video.duration) return;
-      video.currentTime = (+e.target.value / 1000) * video.duration;
-      syncUI();
+      const total = timelineDuration(st.clips);
+      if (total > 0) seekTimeline((+e.target.value / 1000) * total);
     },
   });
-  const trimHighlight = h('div', { class: 'vid-trim-bar' });
-  const timelineWrap = h('div', { class: 'vid-timeline' }, trimHighlight, seekRange);
-
   const muteBtn = h('button', {
     class: 'icon-btn sm', title: t('vid_mute'),
     onclick: () => { st.muted = !st.muted; applyLive(); syncUI(); },
   }, iconEl('volume', 16));
   const speedSel = h('select', {
     class: 'select sm', title: t('vid_speed'),
-    onchange: (e) => { st.speed = Number(e.target.value) || 1; applyLive(); syncUI(); },
-  }, [0.25, 0.5, 1, 1.5, 2].map((sp) => h('option', { value: sp, selected: sp === st.speed }, `${sp}×`)));
+    onchange: (e) => {
+      const sp = Number(e.target.value) || 1;
+      st.speed = sp;
+      const sel = st.clips.find((c) => c.id === st.selectedClip);
+      if (sel && mode === 'edit') sel.speed = sp;
+      applyLive();
+      syncUI();
+      if (mode === 'edit') renderEditor();
+    },
+  }, [0.25, 0.5, 1, 1.5, 2, 4].map((sp) => h('option', { value: sp, selected: sp === st.speed }, `${sp}×`)));
 
   const captureFrame = () => {
     if (!video.videoWidth || !video.videoHeight) { toast(t('vid_loading'), 'info'); return; }
     const rot90 = st.rotate === 90 || st.rotate === 270;
-    const cw = rot90 ? video.videoHeight : video.videoWidth;
-    const ch = rot90 ? video.videoWidth : video.videoHeight;
-    const c = makeCanvas(cw, ch);
-    drawProcessedFrame(c, video, st);
+    const c = makeCanvas(rot90 ? video.videoHeight : video.videoWidth, rot90 ? video.videoWidth : video.videoHeight);
+    drawProcessedFrame(c, video, st, st.playhead);
     hooks.onCaptureFrame?.(c, item);
   };
 
@@ -260,219 +335,322 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
 
   const controls = h('div', { class: 'vid-controls' },
     playBtn,
-    mode === 'edit' ? iconBtn('chevronLeft', t('vid_prev_frame'), () => videoKeyAction(','), 'sm') : null,
-    mode === 'edit' ? iconBtn('chevronRight', t('vid_next_frame'), () => videoKeyAction('.'), 'sm') : null,
-    timelineWrap,
+    iconBtn('chevronLeft', t('vid_prev_frame'), () => videoKeyAction(','), 'sm'),
+    iconBtn('chevronRight', t('vid_next_frame'), () => videoKeyAction('.'), 'sm'),
+    h('div', { class: 'vid-timeline' }, seekRange),
     timeLbl,
     muteBtn,
     speedSel,
     btn(t('vid_capture_frame'), 'camera', captureFrame, 'ghost sm'),
-    mode === 'viewer' ? btn(t('vid_quick_edit'), 'sliders', () => hooks.onSwitchMode?.('edit'), 'primary sm') : null,
+    mode === 'viewer' ? btn(t('vid_quick_edit'), 'film', () => hooks.onSwitchMode?.('edit'), 'primary sm') : null,
     fsBtn);
 
-  // Painel do Editor Rápido de Vídeo (inspirado no GCP-Video Editor)
-  let editorDock = null;
-  let inLbl, outLbl, durLbl, inSlider, outSlider;
-  if (mode === 'edit') {
-    inLbl = h('span', { class: 'mono small' }, '00:00.0');
-    outLbl = h('span', { class: 'mono small' }, '00:00.0');
-    durLbl = h('span', { class: 'badge' }, '00:00.0');
-    inSlider = h('input', {
-      type: 'range', min: 0, max: 1000, value: 0,
-      oninput: (e) => {
-        if (!video.duration) return;
-        st.in = Math.min((+e.target.value / 1000) * video.duration, Math.max(0, st.out - 0.2));
-        video.currentTime = st.in;
-        syncUI();
-      },
-    });
-    outSlider = h('input', {
-      type: 'range', min: 0, max: 1000, value: 1000,
-      oninput: (e) => {
-        if (!video.duration) return;
-        st.out = Math.max((+e.target.value / 1000) * video.duration, Math.min(video.duration, st.in + 0.2));
-        video.currentTime = st.out;
-        syncUI();
-      },
-    });
+  const editorHost = h('div', { class: 'vid-editor-dock', hidden: mode !== 'edit' });
 
-    const mkSlider = (label, key, min, max, unit = '%') => {
-      const val = h('small', { class: 'mono muted' }, `${st[key]}${unit}`);
-      const inp = h('input', {
-        type: 'range', min, max, value: st[key],
-        oninput: (e) => { st[key] = +e.target.value; val.textContent = `${st[key]}${unit}`; applyLive(); },
-      });
-      return h('label', { class: 'vid-slider' }, h('span', { class: 'row' }, h('span', { class: 'grow' }, label), val), inp);
-    };
+  const snapshot = () => JSON.stringify(st.clips);
+  const pushHistory = () => {
+    st.history.push(snapshot());
+    if (st.history.length > 40) st.history.shift();
+    st.future = [];
+  };
+  const undo = () => {
+    if (!st.history.length) return;
+    st.future.push(snapshot());
+    st.clips = JSON.parse(st.history.pop());
+    st.selectedClip = st.clips[0]?.id || null;
+    renderEditor();
+  };
+  const redo = () => {
+    if (!st.future.length) return;
+    st.history.push(snapshot());
+    st.clips = JSON.parse(st.future.pop());
+    st.selectedClip = st.clips[0]?.id || null;
+    renderEditor();
+  };
 
-    const presetRow = h('div', { class: 'vid-presets' }, VIDEO_PRESETS.map((p) => {
-      const b = h('button', {
-        class: `chip ${st.preset === p.id ? 'on' : ''}`,
-        onclick: () => {
-          st.preset = p.id;
-          for (const el of presetRow.children) el.classList.remove('on');
-          b.classList.add('on');
-          applyLive();
-        },
-      }, t(`vid_preset_${p.id}`));
-      return b;
-    }));
-
-    const textInput = h('input', {
-      class: 'text sm', value: st.text, maxlength: 80, placeholder: t('vid_text_ph'),
-      oninput: (e) => { st.text = e.target.value; applyLive(); },
-    });
-    const posSel = h('select', {
-      class: 'select sm',
-      onchange: (e) => { st.textPos = e.target.value; applyLive(); },
-    }, ['top', 'center', 'bottom'].map((pos) => h('option', { value: pos, selected: st.textPos === pos }, t(`vid_pos_${pos}`))));
-
-    editorDock = h('div', { class: 'vid-editor-dock' },
-      h('div', { class: 'vid-ed-head' },
-        h('div', { class: 'row gap-sm' },
-          iconEl('film', 16),
-          h('b', {}, t('vid_editor_title')),
-          durLbl),
-        h('div', { class: 'row gap-sm wrap' },
-          btn(t('vid_set_in'), 'scissors', () => videoKeyAction('i'), 'ghost xs'),
-          btn(t('vid_set_out'), 'scissors', () => videoKeyAction('o'), 'ghost xs'),
-          btn(t('rotate_left'), 'rotateCcw', () => { st.rotate = (st.rotate + 270) % 360; applyLive(); }, 'ghost xs'),
-          btn(t('rotate_right'), 'rotateCw', () => { st.rotate = (st.rotate + 90) % 360; applyLive(); }, 'ghost xs'),
-          btn(t('flip_h'), 'flipH', () => { st.flipH = !st.flipH; applyLive(); }, 'ghost xs'),
-          btn(t('reset'), 'refresh', () => {
-            Object.assign(st, { in: 0, out: video.duration || 0, speed: 1, volume: 100, muted: false, preset: 'none', brightness: 100, contrast: 100, saturation: 100, rotate: 0, flipH: false, flipV: false, text: '' });
-            openVideoView(item, 'edit', hooks);
-          }, 'ghost xs'),
-          btn(t('vid_export'), 'download', () => exportEditedVideo(video, item, st), 'primary sm'))),
-      h('div', { class: 'vid-ed-grid' },
-        h('div', { class: 'vid-ed-sec' },
-          h('div', { class: 'vid-ed-label' }, t('vid_trim_section')),
-          h('div', { class: 'row gap-sm' }, h('span', { class: 'small muted' }, 'In'), inSlider, inLbl),
-          h('div', { class: 'row gap-sm' }, h('span', { class: 'small muted' }, 'Out'), outSlider, outLbl),
-          mkSlider(t('vid_volume'), 'volume', 0, 100, '%')),
-        h('div', { class: 'vid-ed-sec' },
-          h('div', { class: 'vid-ed-label' }, t('vid_color_section')),
-          presetRow,
-          h('div', { class: 'vid-sliders-row' },
-            mkSlider(t('adj_brightness'), 'brightness', 50, 160),
-            mkSlider(t('adj_contrast'), 'contrast', 50, 160),
-            mkSlider(t('adj_saturation'), 'saturation', 0, 200))),
-        h('div', { class: 'vid-ed-sec' },
-          h('div', { class: 'vid-ed-label' }, t('vid_overlay_section')),
-          h('div', { class: 'row gap-sm' }, textInput, posSel))));
+  function seekTimeline(tOut) {
+    const total = timelineDuration(st.clips);
+    st.playhead = Math.max(0, Math.min(total, tOut));
+    const hit = mapTimelineTime(st.clips, st.playhead);
+    if (hit && Number.isFinite(video.duration)) {
+      if (Math.abs(video.currentTime - hit.sourceTime) > 0.04) video.currentTime = hit.sourceTime;
+      video.playbackRate = mode === 'edit' ? (hit.clip.speed || 1) : (st.speed || 1);
+      video.muted = st.muted || !!hit.clip.muted;
+      video.volume = Math.max(0, Math.min(1, ((hit.clip.volume ?? st.volume) / 100)));
+    }
+    syncUI();
   }
 
   function applyLive() {
     video.style.filter = videoFilterCSS(st);
     video.style.transform = videoTransformCSS(st);
-    video.playbackRate = st.speed;
-    video.muted = st.muted;
-    video.volume = Math.max(0, Math.min(1, st.volume / 100));
+    const hit = mapTimelineTime(st.clips, st.playhead);
+    video.playbackRate = mode === 'edit' && hit ? (hit.clip.speed || 1) : st.speed;
+    video.muted = st.muted || !!(hit && hit.clip.muted);
+    video.volume = Math.max(0, Math.min(1, (st.volume / 100)));
     if (st.text.trim()) {
       textPreview.textContent = st.text;
       textPreview.dataset.pos = st.textPos;
+      textPreview.dataset.style = st.textStyle;
+      textPreview.style.color = st.textColor || '#ffffff';
       textPreview.hidden = false;
     } else {
       textPreview.hidden = true;
     }
   }
 
+  let playheadLine = null;
   function syncUI() {
-    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : (item.duration || 0);
-    if (dur > 0 && (!st.out || st.out > dur)) st.out = dur;
-    const cur = video.currentTime || 0;
+    const total = mode === 'edit' ? timelineDuration(st.clips) : (Number.isFinite(video.duration) ? video.duration : (item.duration || 0));
+    const cur = mode === 'edit' ? st.playhead : (video.currentTime || 0);
     playBtn.replaceChildren(iconEl(video.paused ? 'play' : 'pause', 18));
     muteBtn.classList.toggle('on', st.muted);
-    timeLbl.textContent = `${fmtTimecode(cur)} / ${fmtTimecode(dur)}`;
-    if (dur > 0) {
-      seekRange.value = Math.round((cur / dur) * 1000);
-      const pIn = (st.in / dur) * 100;
-      const pOut = (st.out / dur) * 100;
-      trimHighlight.style.left = `${pIn}%`;
-      trimHighlight.style.width = `${Math.max(0, pOut - pIn)}%`;
-      if (mode === 'edit') {
-        inSlider.value = Math.round((st.in / dur) * 1000);
-        outSlider.value = Math.round((st.out / dur) * 1000);
-        inLbl.textContent = fmtTimecode(st.in);
-        outLbl.textContent = fmtTimecode(st.out);
-        const effDur = Math.max(0, (st.out - st.in) / (st.speed || 1));
-        durLbl.textContent = `${fmtTimecode(effDur)} (${st.speed}×)`;
-      }
+    timeLbl.textContent = `${fmtTimecode(cur)} / ${fmtTimecode(total)}`;
+    if (total > 0) {
+      seekRange.value = Math.round((cur / total) * 1000);
+      if (playheadLine) playheadLine.style.left = `${Math.max(0, Math.min(100, (cur / total) * 100))}%`;
     }
   }
 
+  function renderEditor() {
+    if (mode !== 'edit') return;
+    const total = Math.max(0.1, timelineDuration(st.clips));
+    const sel = st.clips.find((c) => c.id === st.selectedClip) || st.clips[0];
+    if (sel) st.selectedClip = sel.id;
+
+    // Régua + pista visual de clipes + agulha vermelha arrastável (estilo iMovie / GCP-Video Editor)
+    playheadLine = h('div', { class: 'tl-playhead', style: { left: `${Math.min(100, (st.playhead / total) * 100)}%` } });
+    const track = h('div', { class: 'tl-track' },
+      st.clips.map((c, idx) => {
+        const dur = Math.max(0.05, (c.end - c.start) / (c.speed || 1));
+        const pct = (dur / total) * 100;
+        return h('div', {
+          class: `tl-clip ${c.id === st.selectedClip ? 'on' : ''}`,
+          style: { width: `${pct}%` },
+          onclick: (e) => { e.stopPropagation(); st.selectedClip = c.id; renderEditor(); },
+          title: `${t('vid_clip')} #${idx + 1} (${fmtTimecode(c.start)} → ${fmtTimecode(c.end)})`,
+        },
+          h('span', { class: 'tl-clip-name' }, `#${idx + 1} · ${fmtTimecode(dur)}${c.speed !== 1 ? ` · ${c.speed}×` : ''}`),
+          c.transition && c.transition !== 'none' ? h('span', { class: 'tl-tr-badge' }, t(`vid_tr_${c.transition}`)) : null);
+      }),
+      playheadLine);
+
+    const scrubAt = (clientX) => {
+      const r = track.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+      video.pause();
+      seekTimeline(frac * total);
+    };
+    track.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.tl-clip') && e.detail === 1) {
+        // Permite selecionar o clipe e mover a agulha para o ponto clicado.
+        scrubAt(e.clientX);
+      } else {
+        scrubAt(e.clientX);
+      }
+      const onMove = (me) => scrubAt(me.clientX);
+      const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
+    const toolbar = h('div', { class: 'vid-ed-head' },
+      h('div', { class: 'row gap-sm wrap' },
+        iconEl('film', 16),
+        h('b', {}, t('vid_editor_title')),
+        h('span', { class: 'badge' }, `${st.clips.length} ${t('vid_clips')} · ${fmtTimecode(total)}`),
+        segmented([
+          { value: 'timeline', label: t('vid_tab_timeline'), icon: 'scissors' },
+          { value: 'effects', label: t('vid_tab_effects'), icon: 'sparkles' },
+          { value: 'titles', label: t('vid_tab_titles'), icon: 'type' },
+        ], st.tab, (v) => { st.tab = v; renderEditor(); }, 'sm')),
+      h('div', { class: 'row gap-sm wrap' },
+        btn(t('vid_split'), 'scissors', () => videoKeyAction('s'), 'ghost xs', 'S'),
+        btn(t('vid_delete_clip'), 'trash', () => videoKeyAction('Delete'), `ghost xs danger ${st.clips.length <= 1 ? 'disabled' : ''}`, 'Del'),
+        btn(t('duplicate'), 'copy', () => videoKeyAction('d', true), 'ghost xs', 'Ctrl+D'),
+        iconBtn('undo', t('undo'), undo, `xs ${st.history.length ? '' : 'disabled'}`),
+        iconBtn('redo', t('redo'), redo, `xs ${st.future.length ? '' : 'disabled'}`),
+        btn(t('vid_export'), 'download', () => exportTimelineVideo(video, item, st), 'primary sm')));
+
+    let tabBody;
+    if (st.tab === 'timeline') {
+      tabBody = h('div', { class: 'vid-ed-grid' },
+        sel ? h('div', { class: 'vid-ed-sec' },
+          h('div', { class: 'vid-ed-label' }, `${t('vid_selected_clip')} (${fmtTimecode(sel.start)} → ${fmtTimecode(sel.end)})`),
+          slider({
+            label: t('vid_speed'), min: 0.25, max: 4, step: 0.25, value: sel.speed || 1, reset: 1, format: (v) => `${v}×`,
+            onInput: (v) => { sel.speed = v; applyLive(); syncUI(); }, onChange: () => renderEditor(),
+          }),
+          slider({
+            label: t('vid_volume'), min: 0, max: 150, step: 5, value: sel.volume ?? 100, reset: 100, format: (v) => `${v}%`,
+            onInput: (v) => { sel.volume = v; st.volume = Math.min(100, v); applyLive(); },
+          })) : null,
+        sel ? h('div', { class: 'vid-ed-sec' },
+          h('div', { class: 'vid-ed-label' }, t('vid_transitions')),
+          h('div', { class: 'vid-presets' }, VIDEO_TRANSITIONS.map((tr) =>
+            h('button', {
+              class: `chip sm ${sel.transition === tr ? 'on' : ''}`,
+              onclick: () => { pushHistory(); sel.transition = tr; renderEditor(); },
+            }, t(`vid_tr_${tr}`)))),
+          h('div', { class: 'row gap-sm wrap', style: { marginTop: '6px' } },
+            btn(t('rotate_left'), 'rotateCcw', () => { st.rotate = (st.rotate + 270) % 360; applyLive(); }, 'ghost xs'),
+            btn(t('rotate_right'), 'rotateCw', () => { st.rotate = (st.rotate + 90) % 360; applyLive(); }, 'ghost xs'),
+            btn(t('flip_h'), 'flipH', () => { st.flipH = !st.flipH; applyLive(); }, 'ghost xs'),
+            btn(t('flip_v'), 'flipV', () => { st.flipV = !st.flipV; applyLive(); }, 'ghost xs'))) : null);
+    } else if (st.tab === 'effects') {
+      tabBody = h('div', { class: 'vid-ed-grid' },
+        h('div', { class: 'vid-ed-sec' },
+          h('div', { class: 'vid-ed-label' }, t('vid_color_section')),
+          h('div', { class: 'vid-presets' }, VIDEO_PRESETS.map((p) =>
+            h('button', {
+              class: `chip sm ${st.preset === p.id ? 'on' : ''}`,
+              onclick: () => { st.preset = p.id; applyLive(); renderEditor(); },
+            }, t(`vid_preset_${p.id}`))))),
+        h('div', { class: 'vid-ed-sec' },
+          h('div', { class: 'vid-ed-label' }, t('tab_adjust')),
+          slider({ label: t('adj_brightness'), min: 50, max: 160, value: st.brightness, reset: 100, format: (v) => `${v}%`, onInput: (v) => { st.brightness = v; applyLive(); } }),
+          slider({ label: t('adj_contrast'), min: 50, max: 160, value: st.contrast, reset: 100, format: (v) => `${v}%`, onInput: (v) => { st.contrast = v; applyLive(); } }),
+          slider({ label: t('adj_saturation'), min: 0, max: 200, value: st.saturation, reset: 100, format: (v) => `${v}%`, onInput: (v) => { st.saturation = v; applyLive(); } }),
+          slider({ label: t('adj_blur'), min: 0, max: 20, value: st.blur, reset: 0, format: (v) => `${v}`, onInput: (v) => { st.blur = v; applyLive(); } })));
+    } else {
+      tabBody = h('div', { class: 'vid-ed-grid' },
+        h('div', { class: 'vid-ed-sec' },
+          h('div', { class: 'vid-ed-label' }, t('vid_overlay_section')),
+          h('input', {
+            class: 'text sm', value: st.text, maxlength: 90, placeholder: t('vid_text_ph'),
+            oninput: (e) => { st.text = e.target.value; applyLive(); },
+          }),
+          h('div', { class: 'row gap-sm wrap' },
+            h('select', { class: 'select sm', onchange: (e) => { st.textPos = e.target.value; applyLive(); } },
+              ['top', 'center', 'bottom'].map((pos) => h('option', { value: pos, selected: st.textPos === pos }, t(`vid_pos_${pos}`)))),
+            h('input', { type: 'color', value: st.textColor || '#ffffff', oninput: (e) => { st.textColor = e.target.value; applyLive(); } }))),
+        h('div', { class: 'vid-ed-sec' },
+          h('div', { class: 'vid-ed-label' }, t('vid_text_anim')),
+          h('div', { class: 'vid-presets' }, VIDEO_TEXT_STYLES.map((ts) =>
+            h('button', {
+              class: `chip sm ${st.textStyle === ts ? 'on' : ''}`,
+              onclick: () => { st.textStyle = ts; applyLive(); renderEditor(); },
+            }, t(`vid_tstyle_${ts}`))))));
+    }
+
+    editorHost.replaceChildren(toolbar, h('div', { class: 'tl-wrap' }, track), tabBody);
+  }
+
+  // Avança pela timeline multi-clipe automaticamente durante a reprodução no modo Editar.
+  let rafId = 0;
+  const tickPlay = () => {
+    if (!activeVideo || activeVideo.video !== video) return;
+    if (mode === 'edit' && !video.paused && Number.isFinite(video.duration)) {
+      const hit = mapTimelineTime(st.clips, st.playhead);
+      if (hit) {
+        const { clip, index, offset } = hit;
+        if (video.currentTime >= clip.end - 0.04) {
+          if (index + 1 < st.clips.length) {
+            const nxt = st.clips[index + 1];
+            st.playhead = offset + (clip.end - clip.start) / (clip.speed || 1) + 0.001;
+            video.currentTime = nxt.start;
+            video.playbackRate = nxt.speed || 1;
+            video.muted = st.muted || !!nxt.muted;
+          } else {
+            video.pause();
+            seekTimeline(0);
+          }
+        } else {
+          st.playhead = offset + Math.max(0, (video.currentTime - clip.start) / (clip.speed || 1));
+        }
+        syncUI();
+      }
+    }
+    rafId = requestAnimationFrame(tickPlay);
+    if (activeVideo) activeVideo.raf = rafId;
+  };
+
   video.onloadedmetadata = () => {
-    if (Number.isFinite(video.duration)) {
+    if (Number.isFinite(video.duration) && video.duration > 0) {
       item.duration = video.duration;
-      if (!st.out || st.out > video.duration) st.out = video.duration;
+      if (!st.initialized) {
+        st.clips = makeInitialClips(video.duration);
+        st.selectedClip = st.clips[0].id;
+        st.initialized = true;
+      }
     }
     item.w = video.videoWidth || item.w;
     item.h = video.videoHeight || item.h;
-    if (prevTime > 0 && prevTime < (video.duration || 0)) video.currentTime = prevTime;
     applyLive();
-    syncUI();
+    renderEditor();
+    seekTimeline(st.playhead);
     hooks.onMeta?.(item);
     if (wasPlaying) video.play().catch(() => {});
   };
-  video.ontimeupdate = () => {
-    if (mode === 'edit' && st.out > 0 && !video.paused && video.currentTime >= st.out) {
-      video.pause();
-      video.currentTime = st.in;
-    }
-    syncUI();
-  };
-  video.onplay = syncUI;
+  video.ontimeupdate = () => { if (mode !== 'edit') syncUI(); };
+  video.onplay = () => { syncUI(); rafId = requestAnimationFrame(tickPlay); };
   video.onpause = syncUI;
   video.onerror = () => toast(t('vid_unsupported'), 'warn', 6000);
 
-  wrap.replaceChildren(h('div', { class: `vid-shell ${mode}` }, viewport, controls, editorDock));
+  wrap.replaceChildren(h('div', { class: `vid-shell ${mode}` }, viewport, controls, editorHost));
   wrap.hidden = false;
-  activeVideo = { item, mode, video, state: st, syncUI, applyLive };
+  activeVideo = { item, mode, video, state: st, syncUI, applyLive, seekTimeline, pushHistory, undo, redo, renderEditor, raf: rafId };
   applyLive();
+  renderEditor();
   syncUI();
 }
 
-function drawProcessedFrame(canvas, video, st) {
+function drawProcessedFrame(canvas, video, st, tOut = 0, transAlpha = 1, transKind = 'none') {
   const x = ctx2d(canvas);
   const w = canvas.width, h0 = canvas.height;
   x.save();
-  x.fillStyle = '#000';
+  x.fillStyle = transKind === 'flash' && transAlpha < 1 ? '#ffffff' : '#000000';
   x.fillRect(0, 0, w, h0);
+  x.globalAlpha = transKind === 'fade' || transKind === 'black' || transKind === 'flash' ? transAlpha : 1;
   x.filter = videoFilterCSS(st);
-  x.translate(w / 2, h0 / 2);
+  const slideOff = transKind === 'slide' ? (1 - transAlpha) * w * 0.25 : 0;
+  const zoomK = transKind === 'zoom' ? 1 + (1 - transAlpha) * 0.14 : 1;
+  x.translate(w / 2 + slideOff, h0 / 2);
+  x.scale(zoomK, zoomK);
   if (st.rotate) x.rotate((st.rotate * Math.PI) / 180);
   x.scale(st.flipH ? -1 : 1, st.flipV ? -1 : 1);
   const rot90 = st.rotate === 90 || st.rotate === 270;
-  const dw = rot90 ? h0 : w;
-  const dh = rot90 ? w : h0;
+  const dw = rot90 ? h0 : w, dh = rot90 ? w : h0;
   x.drawImage(video, -dw / 2, -dh / 2, dw, dh);
   x.restore();
+
   if (st.text && st.text.trim()) {
-    const fs = Math.max(18, Math.round((Math.min(w, h0) / 18) * ((st.textSize || 36) / 36)));
+    const raw = st.text.trim();
+    const prog = Math.min(1, (tOut % 4) / 0.8);
+    const txt = st.textStyle === 'typewriter' ? raw.slice(0, Math.max(1, Math.ceil(raw.length * prog))) : raw;
+    const fs = Math.max(18, Math.round(Math.min(w, h0) / 16));
     x.save();
     x.font = `700 ${fs}px system-ui, -apple-system, sans-serif`;
     x.textAlign = 'center';
     x.textBaseline = 'middle';
-    const y = st.textPos === 'top' ? fs * 1.4 : st.textPos === 'center' ? h0 / 2 : h0 - fs * 1.4;
+    const baseY = st.textPos === 'top' ? fs * 1.5 : st.textPos === 'center' ? h0 / 2 : h0 - fs * 1.5;
+    const dy = st.textStyle === 'slideUp' ? (1 - prog) * fs : 0;
+    const sc = st.textStyle === 'zoom' ? 0.75 + 0.25 * prog : 1;
+    x.globalAlpha = st.textStyle === 'fade' ? prog : 1;
+    x.translate(w / 2, baseY + dy);
+    x.scale(sc, sc);
+    if (st.textStyle === 'cinema' || st.textStyle === 'lower') {
+      const m = x.measureText(txt);
+      x.fillStyle = 'rgba(0,0,0,0.62)';
+      x.fillRect(-m.width / 2 - 18, -fs * 0.7, m.width + 36, fs * 1.4);
+    }
+    if (st.textStyle === 'neon') {
+      x.shadowColor = st.textColor || '#3bc9db';
+      x.shadowBlur = 18;
+    }
     x.lineWidth = Math.max(3, fs * 0.14);
     x.strokeStyle = 'rgba(0,0,0,0.75)';
-    x.strokeText(st.text.trim(), w / 2, y, w * 0.9);
-    x.fillStyle = '#ffffff';
-    x.fillText(st.text.trim(), w / 2, y, w * 0.9);
+    x.strokeText(txt, 0, 0, w * 0.9);
+    x.fillStyle = st.textColor || '#ffffff';
+    x.fillText(txt, 0, 0, w * 0.9);
     x.restore();
   }
 }
 
-// Exporta o trecho editado do vídeo (In → Out) com filtros, rotação, velocidade, texto e áudio.
-async function exportEditedVideo(video, item, st) {
-  if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) {
-    toast(t('vid_loading'), 'info');
-    return;
-  }
-  if (typeof MediaRecorder === 'undefined') {
-    toast(t('vid_export_unsupported'), 'warn');
-    return;
-  }
+// Exporta toda a timeline (todos os clipes ativos em sequência, com transições, filtros e textos animados).
+async function exportTimelineVideo(video, item, st) {
+  if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) { toast(t('vid_loading'), 'info'); return; }
+  if (typeof MediaRecorder === 'undefined') { toast(t('vid_export_unsupported'), 'warn'); return; }
   const mimeCandidates = [
     { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
     { mime: 'video/mp4', ext: 'mp4' },
@@ -483,80 +661,70 @@ async function exportEditedVideo(video, item, st) {
   const chosen = mimeCandidates.find((c) => MediaRecorder.isTypeSupported(c.mime)) || { mime: 'video/webm', ext: 'webm' };
   const stem = item.name.replace(/\.[^.]+$/, '');
   const defPath = item.path.replace(/[^/\\]+$/, `${stem}-editado.${chosen.ext}`);
-  const dest = await window.prisma.fs.save({
-    title: t('vid_export'),
-    defaultPath: defPath,
-    filters: [{ name: chosen.ext.toUpperCase(), extensions: [chosen.ext] }],
-  });
+  const dest = await window.prisma.fs.save({ title: t('vid_export'), defaultPath: defPath, filters: [{ name: chosen.ext.toUpperCase(), extensions: [chosen.ext] }] });
   if (!dest) return;
 
   const rot90 = st.rotate === 90 || st.rotate === 270;
-  const maxDim = 1280;
   const rawW = rot90 ? video.videoHeight : video.videoWidth;
   const rawH = rot90 ? video.videoWidth : video.videoHeight;
-  const k = Math.min(1, maxDim / Math.max(rawW, rawH));
+  const k = Math.min(1, 1280 / Math.max(rawW, rawH));
   const canvas = makeCanvas(Math.max(2, Math.round((rawW * k) / 2) * 2), Math.max(2, Math.round((rawH * k) / 2) * 2));
 
-  const b = busy(t('vid_exporting'), `${fmtTimecode(st.in)} → ${fmtTimecode(st.out)}`, { cancelable: true });
-  const prevPaused = video.paused;
-  const prevTime = video.currentTime;
-  const prevMuted = video.muted;
-  let cancelled = false;
-  let raf = 0;
+  const totalOut = Math.max(0.1, timelineDuration(st.clips));
+  const b = busy(t('vid_exporting'), `${st.clips.length} ${t('vid_clips')} · ${fmtTimecode(totalOut)}`, { cancelable: true });
+  const prevPaused = video.paused, prevTime = video.currentTime, prevMuted = video.muted;
+  let cancelled = false, raf = 0;
 
   try {
     video.pause();
-    video.currentTime = st.in;
-    await new Promise((r) => { video.onseeked = r; setTimeout(r, 400); });
-    video.onseeked = null;
-
     const stream = canvas.captureStream(30);
-    // Captura áudio se não estiver mudo e suportado.
-    if (!st.muted && st.volume > 0) {
+    if (!st.muted) {
       try {
         const vs = video.captureStream?.() || video.mozCaptureStream?.();
         for (const tr of vs?.getAudioTracks?.() || []) stream.addTrack(tr);
-      } catch { /* vídeo sem áudio ou restrição do motor */ }
+      } catch { /* sem áudio */ }
     }
-
     const chunks = [];
-    const rec = new MediaRecorder(stream, { mimeType: chosen.mime, videoBitsPerSecond: 4_500_000 });
+    const rec = new MediaRecorder(stream, { mimeType: chosen.mime, videoBitsPerSecond: 4_800_000 });
     rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     const stopped = new Promise((res) => { rec.onstop = res; });
-
-    const totalSpan = Math.max(0.1, st.out - st.in);
     rec.start(250);
-    video.playbackRate = st.speed;
-    video.muted = st.muted;
-    video.volume = Math.max(0, Math.min(1, st.volume / 100));
-    await video.play();
 
-    await new Promise((resolve) => {
-      const tick = () => {
-        if (b.cancelled?.()) { cancelled = true; resolve(); return; }
-        drawProcessedFrame(canvas, video, st);
-        const pct = Math.max(0, Math.min(1, (video.currentTime - st.in) / totalSpan));
-        b.progress?.(pct, `${Math.round(pct * 100)}%`);
-        if (video.paused || video.ended || video.currentTime >= st.out) {
-          resolve();
-          return;
-        }
+    let elapsed = 0;
+    for (const clip of st.clips) {
+      if (b.cancelled?.()) { cancelled = true; break; }
+      video.currentTime = clip.start;
+      await new Promise((r) => { video.onseeked = r; setTimeout(r, 400); });
+      video.onseeked = null;
+      video.playbackRate = clip.speed || 1;
+      video.muted = st.muted || !!clip.muted;
+      video.volume = Math.max(0, Math.min(1, ((clip.volume ?? st.volume) / 100)));
+      await video.play();
+
+      const clipDur = Math.max(0.05, (clip.end - clip.start) / (clip.speed || 1));
+      await new Promise((resolve) => {
+        const tick = () => {
+          if (b.cancelled?.()) { cancelled = true; resolve(); return; }
+          const local = Math.max(0, (video.currentTime - clip.start) / (clip.speed || 1));
+          const tOut = elapsed + local;
+          const trans = clip.transition || 'none';
+          const alpha = trans !== 'none' && local < 0.45 ? Math.max(0.05, local / 0.45) : 1;
+          drawProcessedFrame(canvas, video, st, tOut, alpha, trans);
+          b.progress?.(Math.min(1, tOut / totalOut), `${Math.round(Math.min(1, tOut / totalOut) * 100)}%`);
+          if (video.paused || video.ended || video.currentTime >= clip.end - 0.03) { resolve(); return; }
+          raf = requestAnimationFrame(tick);
+        };
         raf = requestAnimationFrame(tick);
-      };
-      raf = requestAnimationFrame(tick);
-    });
+      });
+      cancelAnimationFrame(raf);
+      video.pause();
+      elapsed += clipDur;
+    }
 
-    cancelAnimationFrame(raf);
-    video.pause();
     if (rec.state !== 'inactive') rec.stop();
     await stopped;
-
-    if (cancelled) {
-      toast(t('cancelled'), 'info');
-      return;
-    }
-    const blob = new Blob(chunks, { type: chosen.mime });
-    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (cancelled) { toast(t('cancelled'), 'info'); return; }
+    const bytes = new Uint8Array(await new Blob(chunks, { type: chosen.mime }).arrayBuffer());
     await window.prisma.fs.write(dest, bytes);
     toast(`${t('saved_to', dest.split(/[/\\]/).pop())} (${fmtBytes(bytes.length)})`, 'ok', 6000);
   } catch (err) {
