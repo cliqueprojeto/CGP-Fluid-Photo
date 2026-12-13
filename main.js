@@ -17,7 +17,7 @@ const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.a
   // Arquivos crus de câmera (negativo digital): revelados pelo LibRaw no app.
   '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf', '.kdc', '.mef', '.mos', '.mrw', '.rwl']);
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.ogv', '.3gp', '.wmv', '.flv', '.mts', '.m2ts', '.ts']);
-const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.opus', '.m4a', '.aac', '.wma', '.aiff', '.aif', '.alac', '.amr']);
+const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.m4b', '.aac', '.wma', '.aiff', '.aif', '.alac', '.amr', '.mp2', '.ape', '.wv', '.mpc', '.caf', '.ac3', '.mka', '.spx']);
 const MEDIA_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT, ...AUDIO_EXT]);
 
 app.setName('GCP-Fluid Mídia');
@@ -356,17 +356,31 @@ function writeAppIcon(t) {
 }
 
 // ---------- arquivos ----------
-async function listImages(dir, recursive, depth = 0, out = []) {
+async function listImages(dir, recursive, depth = 0, out = [], seenDirs = new Set()) {
+  let real = dir;
+  try { real = await fsp.realpath(dir); } catch { /* segue */ }
+  if (seenDirs.has(real)) return out;
+  seenDirs.add(real);
+
   let entries;
   try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of entries) {
     if (e.name.startsWith('.')) continue;
+    if (out.length >= 100000) break;
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) {
-      if (recursive && depth < 6 && out.length < 20000) await listImages(p, recursive, depth + 1, out);
+    let isDir = e.isDirectory();
+    let st = null;
+    if (e.isSymbolicLink()) {
+      try {
+        st = await fsp.stat(p);
+        isDir = st.isDirectory();
+      } catch { continue; }
+    }
+    if (isDir) {
+      if (recursive && depth < 16) await listImages(p, recursive, depth + 1, out, seenDirs);
     } else if (MEDIA_EXT.has(path.extname(e.name).toLowerCase())) {
       try {
-        const st = await fsp.stat(p);
+        if (!st) st = await fsp.stat(p);
         out.push({ path: p, name: e.name, size: st.size, mtime: st.mtimeMs, dir });
       } catch { /* arquivo sumiu */ }
     }

@@ -978,16 +978,29 @@ async function refreshSources(quiet) {
   if (app.mode === 'gallery') renderGallery();
 }
 
-async function addFolder(path, recursive = true) {
-  if (!app.sources.find((s) => s.path === path)) {
-    app.sources.push({ path, recursive, items: [] });
-    app.settings.sources = app.sources.filter((s) => !s.temp).map(({ path: p, recursive: r }) => ({ path: p, recursive: r }));
-    saveSettings();
+async function addFolder(path, recursive = true, opts = {}) {
+  const rec = typeof recursive === 'boolean' ? recursive : true;
+  let s = app.sources.find((x) => x.path === path);
+  if (!s) {
+    s = { path, recursive: rec, items: [] };
+    app.sources.push(s);
+  } else if (rec && !s.recursive) {
+    s.recursive = true;
   }
-  const s = app.sources.find((x) => x.path === path);
+  app.settings.sources = app.sources.filter((x) => !x.temp).map(({ path: p, recursive: r }) => ({ path: p, recursive: r }));
+  saveSettings();
+
   const b = busy(t('reading_folder'), path);
-  try { s.items = await P.fs.list(path, recursive); } finally { b.done(); }
-  app.source = path;
+  try { s.items = await P.fs.list(path, s.recursive); } finally { b.done(); }
+  if (s.items.length) Lib.unhideFromLibrary(s.items.map((x) => x.path));
+  P.fs.watchSources?.(app.sources.filter((x) => !x.temp).map((x) => x.path));
+  app.timeKey = null;
+
+  if (opts.select !== false) {
+    const audioCount = s.items.filter((x) => Media.isAudio(x.name)).length;
+    const isMusicContext = app.source === 'view:music' || app.source === 'media:audio';
+    app.source = (isMusicContext || (audioCount > 0 && audioCount >= s.items.length * 0.5)) ? 'view:music' : path;
+  }
   app.images = currentList();
   renderSidebar();
   return s;
@@ -1045,9 +1058,14 @@ async function openDialog() {
 async function openFolderDialog() {
   const paths = await P.fs.open({ title: t('import_folder'), folder: true });
   if (!paths.length) return;
-  for (const p of paths) await addFolder(p, true);
+  let totalImported = 0;
+  for (const p of paths) {
+    const s = await addFolder(p, true);
+    totalImported += s?.items?.length || 0;
+  }
   setMode('gallery');
-  toast(tn('n_images', app.images.length), 'ok');
+  renderGallery();
+  toast(totalImported ? t('lib_imported_n', totalImported) : t('lib_folder_empty'), totalImported ? 'ok' : 'info');
 }
 
 // Miniaturas: geradas sob demanda, quatro por vez.

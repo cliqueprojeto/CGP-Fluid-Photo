@@ -233,6 +233,8 @@ const ROWS = {
   pause: ['Pausar', 'Pause', 'Pausar'],
   conv_short: ['Conv.', 'Conv.', 'Conv.'],
   collage_short: ['Colagem', 'Collage', 'Collage'],
+  lib_imported_n: ['{0} arquivo(s) de mídia importado(s)', '{0} media file(s) imported', '{0} archivo(s) multimedia importado(s)'],
+  lib_folder_empty: ['Nenhuma foto, vídeo ou música encontrada nesta pasta.', 'No photos, videos, or music found in this folder.', 'No se encontraron fotos, vídeos ni música en esta carpeta.'],
 };
 
 function build(i) {

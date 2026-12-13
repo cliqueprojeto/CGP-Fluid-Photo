@@ -9,7 +9,7 @@ import { h, $, iconEl, iconBtn, btn, toast, busy, slider, segmented } from './ui
 import { makeCanvas, ctx2d } from './doc.js';
 
 export const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', '3gp', 'wmv', 'flv', 'mts', 'm2ts', 'ts'];
-export const AUDIO_EXT = ['mp3', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'aac', 'wma', 'aiff', 'aif', 'alac', 'amr'];
+export const AUDIO_EXT = ['mp3', 'flac', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'aac', 'wma', 'aiff', 'aif', 'alac', 'amr', 'mp2', 'ape', 'wv', 'mpc', 'caf', 'ac3', 'mka', 'spx'];
 const VIDEO_SET = new Set(VIDEO_EXT);
 const AUDIO_SET = new Set(AUDIO_EXT);
 

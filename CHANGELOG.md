@@ -3,6 +3,11 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.2.2] - 2026-12-13
+
+### Corrigido
+- **Importação recursiva de pasta raiz de músicas e subpastas**: o leitor de pastas agora segue **links simbólicos (symlinks)** de diretórios/arquivos com proteção contra loops, percorre até 16 níveis de subpastas (até 100.000 arquivos), suporta ainda mais extensões de áudio (`.m4b`, `.oga`, `.mp2`, `.ape`, `.wv`, `.mpc`, `.caf`, `.ac3`, `.mka`, `.spx`), força varredura recursiva ao reimportar pastas, restaura itens previamente ocultados, limpa filtros temporais e abre diretamente em **Músicas & Player** mostrando a contagem correta de arquivos de mídia importados.
+
 ## [2.2.1] - 2026-12-13
 
 ### Melhorias de UI/UX na Barra Lateral
