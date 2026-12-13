@@ -287,7 +287,7 @@ export async function runKaraokeHD(tr, useAI = false) {
   } catch (err) {
     toast(err?.message || t('mus_karaoke_fail'), 'err');
   } finally {
-    b.close();
+    b.done();
   }
 }
 
@@ -1059,7 +1059,7 @@ export function renderMusicLibrary(allItems, { onRefresh, onOpenOrganizer, onOpe
       }
       toast(t('mus_enrich_done', ok), 'ok');
       onRefresh();
-    } finally { b.close(); }
+    } finally { b.done(); }
   };
 
   // Agrupamento dinâmico por Pastas, Artistas ou Álbuns

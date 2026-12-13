@@ -101,7 +101,7 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
           } else {
             toast(r?.error || t('yt_install_fail'), 'err', 5000);
           }
-        } finally { b.close(); }
+        } finally { b.done(); }
       }, 'primary sm')) : null;
 
     const urlInp = h('input', {
@@ -284,7 +284,7 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
       onRefresh();
     } catch (err) {
       toast(err?.message || t('mus_karaoke_fail'), 'err');
-    } finally { b.close(); }
+    } finally { b.done(); }
   };
 
   const runAI4Stems = async () => {
@@ -300,7 +300,7 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
       } else {
         toast(t('mus_karaoke_ai_fallback'), 'info', 4500);
       }
-    } finally { b.close(); }
+    } finally { b.done(); }
   };
 
   const toggleRebalancePreview = () => {

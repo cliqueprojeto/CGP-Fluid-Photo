@@ -3,6 +3,13 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.2.3] - 2026-12-13
+
+### Corrigido (Editor de Vídeo e Progresso)
+- **Trava pós-exportação de vídeo corrigida**: corrigida a chamada `busy().done()` ao encerrar a exportação (e também no Karaokê HD e YT Studio), com botão **Cancelar (Esc)** funcional e timeout seguro para que a janela de progresso nunca fique presa na tela.
+- **Textos livres em qualquer canto do Preview**: agora você pode **arrastar o texto diretamente sobre o Preview do vídeo** (mouse ou toque) para posicioná-lo em qualquer lugar da tela, mantendo exatamente a mesma posição na exportação.
+- **Cores dos textos corrigidas**: paleta de 8 cores rápidas clicáveis + seletor de cor livre (`input` + `change`) aplicados imediatamente tanto na prévia ao vivo quanto no vídeo exportado.
+
 ## [2.2.2] - 2026-12-13
 
 ### Corrigido

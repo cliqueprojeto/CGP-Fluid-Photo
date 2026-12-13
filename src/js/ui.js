@@ -209,6 +209,7 @@ export function busy(msg, sub = '', opts = {}) {
       if (!busyDepth) el.hidden = true;
       syncCancel();
     },
+    close() { this.done(); },
   };
 }
 function syncCancel() {

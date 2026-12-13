@@ -235,6 +235,7 @@ const ROWS = {
   collage_short: ['Colagem', 'Collage', 'Collage'],
   lib_imported_n: ['{0} arquivo(s) de mídia importado(s)', '{0} media file(s) imported', '{0} archivo(s) multimedia importado(s)'],
   lib_folder_empty: ['Nenhuma foto, vídeo ou música encontrada nesta pasta.', 'No photos, videos, or music found in this folder.', 'No se encontraron fotos, vídeos ni música en esta carpeta.'],
+  vid_drag_text_hint: ['Dica: arraste o texto diretamente no Preview do vídeo para colocá-lo em qualquer canto.', 'Tip: drag the text directly on the video preview to place it anywhere.', 'Consejo: arrastra el texto directamente en la vista previa del vídeo para colocarlo donde quieras.'],
 };
 
 function build(i) {

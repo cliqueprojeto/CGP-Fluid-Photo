@@ -130,13 +130,17 @@ export function makeInitialClips(duration) {
 }
 
 export function makeTitleItem(text, start, end, opts = {}) {
+  const pos = opts.pos || 'bottom';
+  const defY = pos === 'top' ? 14 : pos === 'center' ? 50 : 85;
   return {
     id: `t${titleSeq++}`,
     text: String(text || '').trim() || 'Título',
     start: Math.max(0, Number(start) || 0),
     end: Math.max((Number(start) || 0) + 0.4, Number(end) || (Number(start) || 0) + 3),
     style: opts.style || 'fade',
-    pos: opts.pos || 'bottom',
+    pos,
+    x: Number.isFinite(opts.x) ? opts.x : 50,
+    y: Number.isFinite(opts.y) ? opts.y : defY,
     color: opts.color || '#ffffff',
     size: Number(opts.size) || 44,
   };
@@ -434,7 +438,39 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
   const video = h('video', { class: 'vid-el', src: url, playsInline: true, preload: 'auto', crossOrigin: 'anonymous' });
   const textPreview = h('div', { class: 'vid-text-ov', hidden: true });
   const transOverlay = h('div', { class: 'vid-trans-ov' });
-  const viewport = h('div', { class: 'vid-viewport', onclick: () => toggleVideoPlay() }, video, transOverlay, textPreview);
+  const viewport = h('div', {
+    class: 'vid-viewport',
+    onclick: (e) => { if (e.target.closest('.vid-text-ov')) return; toggleVideoPlay(); },
+  }, video, transOverlay, textPreview);
+
+  // Arraste livre do texto sobreposto para qualquer canto/posição no Preview do vídeo!
+  textPreview.addEventListener('pointerdown', (e) => {
+    if (mode !== 'edit' || e.button === 2) return;
+    const ti = st.titles.find((x) => st.playhead >= x.start && st.playhead <= x.end);
+    if (!ti) return;
+    e.stopPropagation();
+    e.preventDefault();
+    st.selectedTitle = ti.id;
+    pushHistory();
+    const vr = video.getBoundingClientRect();
+    const box = vr.width > 40 ? vr : viewport.getBoundingClientRect();
+    const x0 = e.clientX, y0 = e.clientY;
+    const sx = Number.isFinite(ti.x) ? ti.x : 50;
+    const sy = Number.isFinite(ti.y) ? ti.y : (ti.pos === 'top' ? 14 : ti.pos === 'center' ? 50 : 85);
+    const onMove = (me) => {
+      const nx = Math.max(5, Math.min(95, sx + ((me.clientX - x0) / Math.max(1, box.width)) * 100));
+      const ny = Math.max(6, Math.min(94, sy + ((me.clientY - y0) / Math.max(1, box.height)) * 100));
+      ti.x = Math.round(nx * 10) / 10;
+      ti.y = Math.round(ny * 10) / 10;
+      updateLiveOverlays();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
 
   const playBtn = h('button', { class: 'icon-btn sm', title: t('vid_play_pause'), onclick: () => toggleVideoPlay() }, iconEl('play', 18));
   const timeLbl = h('span', { class: 'vid-time mono' }, '00:00.0 / 00:00.0');
@@ -535,21 +571,26 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
     video.style.filter = videoFilterCSS(st);
     video.style.transform = videoTransformCSS(st, extraTransform);
 
-    // 2) Animações de texto ao vivo na prévia (canal separado de textos)
+    // 2) Animações de texto ao vivo na prévia (canal separado de textos, posição livre X/Y + cor real)
     const activeTitle = st.titles.find((ti) => st.playhead >= ti.start && st.playhead <= ti.end);
     const frame = computeTitleFrame(activeTitle, st.playhead);
     if (frame) {
       const { title, prog, outAlpha, visibleText } = frame;
+      const px = Number.isFinite(title.x) ? title.x : 50;
+      const py = Number.isFinite(title.y) ? title.y : (title.pos === 'top' ? 14 : title.pos === 'center' ? 50 : 85);
+      const col = title.color || '#ffffff';
       textPreview.textContent = visibleText;
       textPreview.dataset.pos = title.pos || 'bottom';
       textPreview.dataset.style = title.style || 'fade';
-      textPreview.style.color = title.color || '#ffffff';
+      textPreview.style.left = `${px}%`;
+      textPreview.style.top = `${py}%`;
+      textPreview.style.bottom = 'auto';
+      textPreview.style.setProperty('color', col, 'important');
       textPreview.style.fontSize = `${Math.max(14, Math.round((title.size || 44) * 0.68))}px`;
 
-      let tx = '-50%', ty = '0px', sc = 1, op = outAlpha;
-      if (title.pos === 'center') ty = '-50%';
+      let tx = '-50%', ty = '-50%', sc = 1, op = outAlpha;
       if (title.style === 'fade') op *= prog;
-      else if (title.style === 'slideUp') { op *= prog; ty = title.pos === 'center' ? `calc(-50% + ${Math.round((1 - prog) * 34)}px)` : `${Math.round((1 - prog) * 34)}px`; }
+      else if (title.style === 'slideUp') { op *= prog; ty = `calc(-50% + ${Math.round((1 - prog) * 34)}px)`; }
       else if (title.style === 'zoom') { op *= prog; sc = 0.65 + 0.35 * prog; }
       else if (title.style === 'lower') { op *= prog; tx = `calc(-50% - ${Math.round((1 - prog) * 60)}px)`; }
       else if (title.style === 'cinema') { op *= prog; textPreview.style.letterSpacing = `${(0.18 - 0.1 * prog).toFixed(3)}em`; }
@@ -948,9 +989,30 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
               onchange: () => renderEditor(),
             }),
             h('div', { class: 'row gap-sm wrap' },
-              h('select', { class: 'select sm', onchange: (e) => { selTitle.pos = e.target.value; applyLive(); } },
-                ['top', 'center', 'bottom'].map((pos) => h('option', { value: pos, selected: selTitle.pos === pos }, t(`vid_pos_${pos}`)))),
-              h('input', { type: 'color', value: selTitle.color || '#ffffff', oninput: (e) => { selTitle.color = e.target.value; applyLive(); } }),
+              h('select', {
+                class: 'select sm',
+                onchange: (e) => {
+                  selTitle.pos = e.target.value;
+                  selTitle.x = 50;
+                  selTitle.y = selTitle.pos === 'top' ? 14 : selTitle.pos === 'center' ? 50 : 85;
+                  applyLive();
+                },
+              }, ['top', 'center', 'bottom'].map((pos) => h('option', { value: pos, selected: selTitle.pos === pos }, t(`vid_pos_${pos}`)))),
+              h('div', { class: 'vid-color-swatches' },
+                ['#ffffff', '#fde047', '#f87171', '#38bdf8', '#34d399', '#c084fc', '#fb923c', '#111827'].map((hex) =>
+                  h('button', {
+                    type: 'button',
+                    class: `vid-swatch ${(selTitle.color || '#ffffff').toLowerCase() === hex ? 'on' : ''}`,
+                    style: { background: hex },
+                    title: hex,
+                    onclick: () => { selTitle.color = hex; applyLive(); renderEditor(); },
+                  })),
+                h('input', {
+                  type: 'color',
+                  value: selTitle.color || '#ffffff',
+                  oninput: (e) => { selTitle.color = e.target.value; applyLive(); },
+                  onchange: (e) => { selTitle.color = e.target.value; applyLive(); renderEditor(); },
+                })),
               btn(t('delete'), 'trash', () => {
                 pushHistory();
                 st.titles = st.titles.filter((k) => k.id !== selTitle.id);
@@ -958,6 +1020,7 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
                 renderEditor();
                 applyLive();
               }, 'ghost xs danger')),
+            h('small', { class: 'muted' }, t('vid_drag_text_hint')),
             slider({
               label: t('vid_text_size'), min: 16, max: 96, step: 2, value: selTitle.size || 44, reset: 44, format: (v) => `${v}px`,
               onInput: (v) => { selTitle.size = v; applyLive(); },
@@ -1083,12 +1146,13 @@ function drawProcessedFrame(canvas, video, st, tOut = 0, trans = { alpha: 1, kin
     x.font = `700 ${fs}px system-ui, -apple-system, sans-serif`;
     x.textAlign = 'center';
     x.textBaseline = 'middle';
-    const baseY = title.pos === 'top' ? fs * 1.6 : title.pos === 'center' ? h0 / 2 : h0 - fs * 1.6;
+    const px = Number.isFinite(title.x) ? (w * title.x) / 100 : w / 2;
+    const py = Number.isFinite(title.y) ? (h0 * title.y) / 100 : (title.pos === 'top' ? fs * 1.6 : title.pos === 'center' ? h0 / 2 : h0 - fs * 1.6);
     const dy = title.style === 'slideUp' ? (1 - prog) * fs : 0;
     const dx = title.style === 'lower' ? -(1 - prog) * fs * 1.8 : 0;
     const sc = title.style === 'zoom' ? 0.65 + 0.35 * prog : 1;
     x.globalAlpha = (title.style === 'fade' || title.style === 'slideUp' || title.style === 'zoom' || title.style === 'cinema' || title.style === 'lower' ? prog : 1) * outAlpha;
-    x.translate(w / 2 + dx, baseY + dy);
+    x.translate(px + dx, py + dy);
     x.scale(sc, sc);
     if (title.style === 'cinema' || title.style === 'lower') {
       const m = x.measureText(visibleText);
@@ -1131,9 +1195,9 @@ async function exportTimelineVideo(video, item, st) {
   const canvas = makeCanvas(Math.max(2, Math.round((rawW * k) / 2) * 2), Math.max(2, Math.round((rawH * k) / 2) * 2));
 
   const totalOut = Math.max(0.1, timelineDuration(st.clips));
-  const b = busy(t('vid_exporting'), `${st.clips.length} ${t('vid_clips')} · ${fmtTimecode(totalOut)}`, { cancelable: true });
-  const prevPaused = video.paused, prevTime = video.currentTime, prevMuted = video.muted;
   let cancelled = false, raf = 0;
+  const b = busy(t('vid_exporting'), `${st.clips.length} ${t('vid_clips')} · ${fmtTimecode(totalOut)}`, { onCancel: () => { cancelled = true; } });
+  const prevPaused = video.paused, prevTime = video.currentTime, prevMuted = video.muted;
 
   try {
     video.pause();
@@ -1152,7 +1216,7 @@ async function exportTimelineVideo(video, item, st) {
 
     let elapsed = 0;
     for (const clip of st.clips) {
-      if (b.cancelled?.()) { cancelled = true; break; }
+      if (cancelled) break;
       video.currentTime = clip.start;
       await new Promise((r) => { video.onseeked = r; setTimeout(r, 400); });
       video.onseeked = null;
@@ -1162,11 +1226,11 @@ async function exportTimelineVideo(video, item, st) {
       await video.play();
       await new Promise((res) => {
         const step = () => {
-          if (b.cancelled?.()) { cancelled = true; video.pause(); return res(); }
+          if (cancelled) { video.pause(); return res(); }
           const local = Math.max(0, (video.currentTime - clip.start) / (clip.speed || 1));
           const trans = computeClipTransition(clip, local, cDur);
           drawProcessedFrame(canvas, video, st, elapsed + local, trans);
-          b.progress((elapsed + local) / totalOut);
+          b.progress(Math.min(0.99, (elapsed + local) / totalOut));
           if (video.currentTime >= clip.end - 0.04 || video.ended) { video.pause(); return res(); }
           raf = requestAnimationFrame(step);
         };
@@ -1174,9 +1238,10 @@ async function exportTimelineVideo(video, item, st) {
       });
       elapsed += cDur;
     }
-    rec.stop();
-    await stopped;
+    if (rec.state !== 'inactive') rec.stop();
+    await Promise.race([stopped, new Promise((r) => setTimeout(r, 4000))]);
     if (!cancelled) {
+      b.progress(1);
       const buf = new Uint8Array(await new Blob(chunks, { type: chosen.mime }).arrayBuffer());
       await window.prisma.fs.write(dest, buf);
       toast(t('vid_export_ok'), 'ok', 4000);
@@ -1185,7 +1250,7 @@ async function exportTimelineVideo(video, item, st) {
     toast(err?.message || t('vid_export_fail'), 'err');
   } finally {
     if (raf) cancelAnimationFrame(raf);
-    b.close();
+    b.done();
     video.pause();
     video.playbackRate = st.speed;
     video.muted = prevMuted;
