@@ -158,6 +158,30 @@ public final class Bridge {
         return null;
     }
 
+    /** Capas e imagens públicas (https), sem depender de CORS do site. */
+    private JSONObject fetchBytes(String url) throws JSONException {
+        java.net.HttpURLConnection c = null;
+        try {
+            if (!url.startsWith("https://")) throw new IOException("https only");
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "GCP-Fluid-Midia");
+            int status = c.getResponseCode();
+            boolean ok = status >= 200 && status < 300;
+            JSONObject r = new JSONObject().put("ok", ok).put("status", status);
+            if (ok) try (InputStream in = c.getInputStream()) {
+                r.put("bytes", memOf(Files.readAll(in, 25L * 1024 * 1024), c.getContentType()));
+            }
+            return r;
+        } catch (Exception e) {
+            return new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage()));
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** Bytes para a página: guardados na memória e lidos por /__fs/mem (uma vez). */
     JSONObject memOf(byte[] data, String type) throws JSONException {
         String id = UUID.randomUUID().toString();
@@ -303,6 +327,7 @@ public final class Bridge {
             case "ai.abort": ai.abort(); return true;
             case "fetchJSON": return Ai.fetchJSON(a.optString(0));
             case "fetchText": return Ai.fetchText(a.optString(0));
+            case "fetchBytes": return fetchBytes(a.optString(0));
             case "fetchPage": return Net.fetchPage(a.optString(0));
             case "webSearch": return Net.search(a.optString(0));
             case "yt.status": return net.status();

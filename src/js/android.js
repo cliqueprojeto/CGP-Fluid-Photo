@@ -105,6 +105,7 @@
     onPing: () => {},
     fetchJSON: call('fetchJSON'),
     fetchText: call('fetchText'),
+    fetchBytes: call('fetchBytes'),
     fetchPage: call('fetchPage'),
     webSearch: call('webSearch'),
     // Baixar & Separar: motor nativo (links diretos de mídia, salvos pelo MediaStore).

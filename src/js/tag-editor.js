@@ -50,8 +50,8 @@ async function bytesFromSrc(src) {
     return out;
   }
   if (/^https:/.test(src) && P().fetchBytes) {
-    const r = await P().fetchBytes(src);
-    return r?.ok ? new Uint8Array(r.bytes) : null;
+    const r = await P().fetchBytes(src).catch(() => null);
+    if (r?.ok && r.bytes) return new Uint8Array(r.bytes);
   }
   try { const r = await fetch(src); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch { return null; }
 }
