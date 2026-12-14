@@ -170,9 +170,12 @@ function lookFilter(c) {
 
 function drawSource(x, src, sw, sh, W, H, c, local, len) {
   if (!sw || !sh) return;
+  // Girar 90°/270° troca largura e altura da fonte.
+  const rot = ((c.rot || 0) % 360 + 360) % 360;
+  if (rot === 90 || rot === 270) { const tmp = sw; sw = sh; sh = tmp; }
   const fitMode = c.fit === 'cover' || c.fit === 'contain' ? c.fit : (Math.abs(Math.log((sw / sh) / (W / H))) > 0.28 ? 'contain' : 'cover');
   let zoom = 1, dx = 0, dy = 0;
-  if (c.kind === 'photo' && c.kb) {
+  if (c.kb && (c.kind === 'photo' || c.kind === 'video')) {
     const hs = hash(c.id + c.path);
     const prog = M.clamp(local / Math.max(0.1, len), 0, 1);
     const inward = hs % 2 === 0;
@@ -195,12 +198,20 @@ function drawSource(x, src, sw, sh, W, H, c, local, len) {
     x.drawImage(small, -W * 0.06, -H * 0.06, W * 1.12, H * 1.12);
     x.restore();
   }
+  zoom *= c.zoom || 1;
+  dx += (c.panX || 0) * W; dy += (c.panY || 0) * H;
   const k = (fitMode === 'contain' ? Math.min(W / sw, H / sh) : Math.max(W / sw, H / sh)) * zoom;
   const dw = sw * k, dh = sh * k;
   x.save();
   x.filter = lookFilter(c);
   x.imageSmoothingQuality = 'high';
-  x.drawImage(src, (W - dw) / 2 + dx, (H - dh) / 2 + dy, dw, dh);
+  if (rot || c.flipH || c.flipV) {
+    x.translate(W / 2 + dx, H / 2 + dy);
+    x.rotate((rot * Math.PI) / 180);
+    x.scale(c.flipH ? -1 : 1, c.flipV ? -1 : 1);
+    const rw = rot === 90 || rot === 270 ? dh : dw, rh = rot === 90 || rot === 270 ? dw : dh;
+    x.drawImage(src, -rw / 2, -rh / 2, rw, rh);
+  } else x.drawImage(src, (W - dw) / 2 + dx, (H - dh) / 2 + dy, dw, dh);
   x.restore();
 }
 
@@ -1161,6 +1172,15 @@ function inspClip(I, c) {
       sl({ label: t('adj_contrast'), min: -60, max: 60, value: c.adj.c, format: (v) => (v > 0 ? `+${v}` : `${v}`), onInput: (v) => { c.adj.c = v; } }),
       sl({ label: t('adj_saturation'), min: -100, max: 100, value: c.adj.s, format: (v) => (v > 0 ? `+${v}` : `${v}`), onInput: (v) => { c.adj.s = v; } }),
       field(t('mv_framing'), segmented([{ value: 'auto', label: t('mv_fit_auto') }, { value: 'cover', label: t('mv_fit_cover') }, { value: 'contain', label: t('mv_fit_contain') }], c.fit || 'auto', (v) => commit(() => { c.fit = v; }, { quiet: true })))));
+    parts.push(section(t('mv_geometry'),
+      h('div', { class: 'mv-insp-actions' },
+        btn(t('mv_rotate'), 'rotateCw', () => commit(() => { c.rot = ((c.rot || 0) + 90) % 360; }), 'ghost sm'),
+        btn(t('mv_flip_h'), 'flipH', () => commit(() => { c.flipH = !c.flipH; }), `ghost sm ${c.flipH ? 'on' : ''}`),
+        btn(t('mv_flip_v'), 'flipV', () => commit(() => { c.flipV = !c.flipV; }), `ghost sm ${c.flipV ? 'on' : ''}`)),
+      sl({ label: t('mv_zoom_clip'), min: 1, max: 3, step: 0.01, value: c.zoom || 1, reset: 1, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { c.zoom = v; } }),
+      sl({ label: t('mv_pan_x'), min: -0.5, max: 0.5, step: 0.005, value: c.panX || 0, reset: 0, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { c.panX = v; } }),
+      sl({ label: t('mv_pan_y'), min: -0.5, max: 0.5, step: 0.005, value: c.panY || 0, reset: 0, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { c.panY = v; } }),
+      c.kind === 'video' ? toggle(t('mv_kenburns'), !!c.kb, (v) => commit(() => { c.kb = v; }, { quiet: true }), t('mv_kenburns_hint')) : null));
   }
   if (idx < S.p.clips.length - 1) {
     parts.push(section(t('mv_transition_next'),

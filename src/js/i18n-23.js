@@ -2,6 +2,13 @@
 // Player para audiófilos (fila, reprodução contínua sem intervalos, Hi-Fi), Editor de Tags,
 // Diagnóstico de metadados, importação de USB/HD externo e cifras importadas de verdade.
 const ROWS = {
+  mv_geometry: ["Girar, espelhar e enquadrar", "Rotate, flip & frame", "Girar, voltear y encuadrar"],
+  mv_rotate: ["Girar 90°", "Rotate 90°", "Girar 90°"],
+  mv_flip_h: ["Espelhar", "Flip", "Espejar"],
+  mv_flip_v: ["Inverter", "Flip vertical", "Invertir"],
+  mv_zoom_clip: ["Zoom", "Zoom", "Zoom"],
+  mv_pan_x: ["Deslocar ↔", "Pan ↔", "Desplazar ↔"],
+  mv_pan_y: ["Deslocar ↕", "Pan ↕", "Desplazar ↕"],
   mv_sfx: ["Efeito sonoro", "Sound effect", "Efecto de sonido"],
   mv_your_music: ["Suas músicas", "Your music", "Tu música"],
   mv_search_media: ["Buscar vídeos e fotos…", "Search videos and photos…", "Buscar vídeos y fotos…"],
