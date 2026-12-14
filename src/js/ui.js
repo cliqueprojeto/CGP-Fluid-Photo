@@ -71,6 +71,7 @@ export function toast(msg, kind = 'info', ms = 3200, actions = []) {
   // No toque não há "passar o mouse": tocar no aviso segura ele por mais tempo.
   el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') arm(Math.max(ms, 8000)); });
   arm(ms);
+  return el;
 }
 
 // Erro para quem usa o app: frase simples no idioma escolhido, código para o

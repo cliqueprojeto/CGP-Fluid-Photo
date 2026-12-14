@@ -6,6 +6,7 @@ import { t } from './i18n.js';
 import { VIDEO_PRESETS, isVideo, isAudio, fmtTimecode } from './media.js';
 import * as M from './movie-model.js';
 import * as FX from './movie-fx.js';
+import * as SND from './movie-sound.js';
 import { iconSVGDoc } from './icons.js';
 
 FX.setIconSource(iconSVGDoc);
@@ -895,7 +896,15 @@ function renderLib() {
 }
 
 function libMedia(body) {
-  const list = S.pool().filter((x) => x.kind === 'video' || x.kind === 'photo');
+  const scope = S.libScope || 'here';
+  const q = (S.libQuery || '').trim().toLowerCase();
+  const all = scope === 'all' && S.hooks.allMedia ? S.hooks.allMedia().map((x) => ({ ...x, kind: kindOf(x) })) : S.pool();
+  const seenP = new Set();
+  const list = all.filter((x) => (x.kind === 'video' || x.kind === 'photo') && !seenP.has(x.path) && seenP.add(x.path) && (!q || `${x.name} ${x.path}`.toLowerCase().includes(q))).slice(0, 600);
+  const search = h('input', { class: 'text mv-search', type: 'search', placeholder: t('mv_search_media'), value: S.libQuery || '',
+    oninput: (e) => { S.libQuery = e.target.value; clearTimeout(S.qTm); S.qTm = setTimeout(() => { renderLib(); const i = S.ui.lib.querySelector('.mv-search'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); } });
+  body.append(h('div', { class: 'mv-lib-find' }, search,
+    S.hooks.allMedia ? segmented([{ value: 'here', label: t('mv_scope_here') }, { value: 'all', label: t('mv_scope_all') }], scope, (v) => { S.libScope = v; renderLib(); }, 'mv-scope') : null));
   const used = new Set(S.p.clips.map((c) => c.path));
   body.append(h('div', { class: 'mv-lib-head' },
     h('span', {}, t('mv_media_n', list.length)),
@@ -1023,7 +1032,9 @@ function libAudio(body) {
   body.append(h('div', { class: 'mv-lib-actions' },
     S.hooks.openStudio ? btn(t('mv_narrate'), 'mic', narrate, 'ghost sm') : null,
     btn(t('mv_add_music'), 'music', () => pickFiles('audio'), 'ghost sm')));
+  soundLibrary(body);
   if (!list.length) { body.append(h('p', { class: 'muted small mv-pad' }, t('mv_music_hint'))); return; }
+  body.append(h('div', { class: 'mv-lib-sub' }, t('mv_your_music')));
   const ul = h('div', { class: 'mv-audio-list' });
   for (const it of list.slice(0, 300)) {
     ul.append(h('button', {
@@ -1170,8 +1181,8 @@ function inspAudio(I, a) {
   const sl = (o) => { const r = slider({ ...o, onInput: live(o.onInput) }); r.input.addEventListener('pointerdown', once); return r; };
   I.replaceChildren(
     h('div', { class: 'mv-insp-head' },
-      h('span', { class: `mv-kind k-${a.kind}` }, iconEl(a.kind === 'voice' ? 'mic' : 'music', 16)),
-      h('div', { class: 'min0 grow' }, h('b', { class: 'ellipsis' }, a.name), h('small', { class: 'muted' }, `${t(a.kind === 'voice' ? 'mv_voice' : 'mv_music')} · ${fmtT(a.len)}`)),
+      h('span', { class: `mv-kind k-${a.kind}` }, iconEl(a.kind === 'voice' ? 'mic' : a.kind === 'sfx' ? 'zap' : 'music', 16)),
+      h('div', { class: 'min0 grow' }, h('b', { class: 'ellipsis' }, a.name), h('small', { class: 'muted' }, `${t(a.kind === 'voice' ? 'mv_voice' : a.kind === 'sfx' ? 'mv_sfx' : 'mv_music')} · ${fmtT(a.len)}`)),
       iconBtn('x', t('mv_deselect'), () => select(null))),
     section(t('mv_sound'),
       sl({ label: t('mv_volume'), min: 0, max: 150, value: a.volume, reset: 80, format: (v) => `${v}%`, onInput: (v) => { a.volume = v; } }),
@@ -1248,15 +1259,17 @@ function renderTimeline() {
   for (const s of S.L) if (s.i < S.L.length - 1) vtrack.append(transBadge(s));
   if (!S.L.length) vtrack.append(h('div', { class: 'mv-track-empty' }, t('mv_drop_here')));
   const atrack = h('div', { class: 'mv-track mv-atrack' });
-  const music = S.p.audio.filter((a) => a.kind !== 'voice');
+  const music = S.p.audio.filter((a) => a.kind !== 'voice' && a.kind !== 'sfx');
   const voice = S.p.audio.filter((a) => a.kind === 'voice');
+  const sfx = S.p.audio.filter((a) => a.kind === 'sfx');
   for (const a of music) atrack.append(audioBlock(a));
   if (!music.length) atrack.append(h('button', { class: 'mv-track-empty btnlike', type: 'button', onclick: () => { S.libTab = 'audio'; renderLib(); if (S.narrow) setSide('lib'); } }, iconEl('music', 14), t('mv_music_track_hint')));
   const vctrack = voice.length ? h('div', { class: 'mv-track mv-voicetrack' }, voice.map(audioBlock)) : null;
+  const sfxtrack = sfx.length ? h('div', { class: 'mv-track mv-voicetrack mv-sfxtrack' }, sfx.map(audioBlock)) : null;
   for (const m of (S.p.markers || [])) ruler.append(markerEl(m));
   const otrack = overlayTrack();
   S.ui.playhead = h('div', { class: 'mv-playhead' }, h('i', {}));
-  inner.append(ruler, otrack, vtrack, atrack, vctrack, S.ui.playhead);
+  inner.append(ruler, otrack, vtrack, atrack, vctrack, sfxtrack, S.ui.playhead);
   const scroll = h('div', { class: 'mv-tl-scroll' }, inner);
   S.ui.tlScroll = scroll;
   // agulha: clicar/arrastar na régua ou em área vazia
@@ -1433,7 +1446,7 @@ function audioBlock(a) {
   },
   h('span', { class: 'mv-aclip-fade in', style: { width: `${(a.fadeIn || 0) * S.pps}px` } }),
   h('span', { class: 'mv-aclip-fade out', style: { width: `${(a.fadeOut || 0) * S.pps}px` } }),
-  h('span', { class: 'mv-clip-lbl' }, iconEl(a.kind === 'voice' ? 'mic' : 'music', 12), h('span', { class: 'ellipsis' }, a.name)),
+  h('span', { class: 'mv-clip-lbl' }, iconEl(a.kind === 'voice' ? 'mic' : a.kind === 'sfx' ? 'zap' : 'music', 12), h('span', { class: 'ellipsis' }, a.name)),
   h('span', { class: 'mv-h l', 'data-edge': 'start' }), h('span', { class: 'mv-h r', 'data-edge': 'end' }));
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -1771,7 +1784,9 @@ function applyTemplate(cat) {
   });
   if (S.p.aspect !== aspectBefore) resizeStage();
   if (tp.project?.aspect && tp.project.aspect !== S.p.aspect) toast(t('mv_tpl_aspect', tp.project.aspect), 'info', 5000, [{ label: t('apply'), onClick: () => { commit((p) => { p.aspect = tp.project.aspect; }); resizeStage(); } }]);
-  else toast(t('mv_tpl_applied', t(`mv_tpl_${cat}`)), 'ok', 4000, [{ label: t('undo'), onClick: undo }]);
+  else toast(t('mv_tpl_applied', t(`mv_tpl_${cat}`)), 'ok', 6000, [
+    ...(tp.sound && SND.BEDS.includes(tp.sound) ? [{ label: t('mv_add_bed'), onClick: () => addSound('bed', tp.sound) }] : []),
+    { label: t('undo'), onClick: undo }]);
   seek(at);
 }
 
@@ -2100,4 +2115,49 @@ function captureKey(e) {
   const o = addOverlay('keys', { keys: parts.join(' + '), len: 1.6 }, { select: false });
   if (!S.playing) seek(Math.min(M.totalLength(S.p), o.start + 1.6));
   return true;
+}
+
+// ---------- Banco de sons (efeitos e trilhas criados no aparelho) ----------
+async function soundDir() {
+  const info = await P().info?.().catch(() => null) || {};
+  const base = info.music || info.downloads || info.home || '';
+  const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
+  return `${base.replace(/[\\/]+$/, '')}${sep}GCP-Fluid Sons`;
+}
+async function addSound(kind, id) {
+  if (!S) return;
+  const at = S.t;
+  const secs = kind === 'bed' ? Math.max(10, Math.min(600, Math.ceil(M.totalLength(S.p) || 30))) : 0;
+  let busyT = toast(t('mv_snd_making'), 'info', 30000);
+  try {
+    const dir = await soundDir();
+    const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+    let path = `${dir}${sep}${kind === 'sfx' ? 'efeito' : 'trilha'}-${id}${secs ? `-${secs}s` : ''}.wav`;
+    const have = await P().fs.exists?.(path).catch(() => false);
+    if (!have) {
+      const buf = await SND.render(kind === 'sfx' ? 'sfx' : 'bed', id, secs);
+      const dest = await P().fs.write(path, SND.toWav(buf));
+      if (typeof dest === 'string' && dest) path = dest;
+    }
+    const name = t(kind === 'sfx' ? `mv_sfx_${id}` : `mv_bed_${id}`);
+    const a = await makeAudioFrom({ path, name }, kind === 'sfx' ? 'sfx' : 'music', kind === 'sfx' ? at : 0);
+    if (kind === 'sfx') { a.volume = 100; a.fadeIn = 0; a.fadeOut = 0; a.len = SND.durationOf('sfx', id); }
+    commit((p) => { p.audio.push(a); if (kind !== 'sfx') M.fitAudio(p, a); });
+    select('audio', a.id);
+    busyT?.remove?.();
+    toast(t('mv_snd_added', name), 'ok', 2500, [{ label: t('undo'), onClick: undo }]);
+  } catch (err) {
+    busyT?.remove?.();
+    toast(`${t('mv_snd_fail')} ${err?.message || ''}`, 'error');
+  }
+}
+function soundLibrary(body) {
+  const row = (kind, id) => h('div', { class: 'mv-snd-row' },
+    iconBtn('play', t('mv_snd_preview'), () => SND.preview(kind === 'sfx' ? 'sfx' : 'bed', id).catch(() => {}), 'xs'),
+    h('span', { class: 'grow ellipsis' }, t(kind === 'sfx' ? `mv_sfx_${id}` : `mv_bed_${id}`)),
+    iconBtn('plus', kind === 'sfx' ? t('mv_snd_add_here') : t('mv_add_music'), () => addSound(kind, id), 'xs'));
+  body.append(h('div', { class: 'mv-lib-sub' }, t('mv_beds')), h('p', { class: 'muted small mv-pad' }, t('mv_beds_hint')),
+    h('div', { class: 'mv-snd-list' }, SND.BEDS.map((id) => row('bed', id))),
+    h('div', { class: 'mv-lib-sub' }, t('mv_sfx_lib')), h('p', { class: 'muted small mv-pad' }, t('mv_sfx_hint')),
+    h('div', { class: 'mv-snd-list grid' }, SND.SFX.map((id) => row('sfx', id))));
 }

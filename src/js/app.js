@@ -1601,6 +1601,7 @@ function openMovie(items = selItems(), opts = {}) {
     side: opts.side,
     hooks: {
       currentList: () => app.images,
+      allMedia: () => app.sources.flatMap((src) => src.items),
       openStudio: (o) => openStudio(o),
       onSaved: (dest) => window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, ''), refresh: true } })),
     },
