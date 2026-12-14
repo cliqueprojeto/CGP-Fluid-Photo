@@ -1115,5 +1115,25 @@ await test('gravação de tags sem programas externos (FLAC e MP3)', () => {
   assert.equal(TWR.canWriteJS('a.M4A'), false);
 });
 
+await test('editor de filmes: elementos, quadros-chave, modelos e projeto salvo', async () => {
+  const FX = await import('../src/js/movie-fx.js');
+  const MM = await import('../src/js/movie-model.js');
+  assert.ok(FX.TRANSITION_IDS.length >= 40 && MM.TRANSITIONS === FX.TRANSITION_IDS);
+  const o = FX.makeOverlay('emoji', { emoji: '🔥' }, 2);
+  assert.equal(o.start, 2);
+  FX.setKeyframe(o, 1, { x: 0.9 });
+  assert.equal(o.kf.length, 2);
+  const mid = FX.kfValues(o, 0.5);
+  assert.ok(mid.x > 0.5 && mid.x < 0.9);
+  assert.equal(FX.overlaysAt([o], 1).length, 0);
+  assert.equal(FX.overlaysAt([o], 3).length, 1);
+  for (const c of FX.TEMPLATE_CATS) { const tp = FX.templateFor(c, { title: 'X' }); assert.ok(tp.overlays.length > 0, c); if (tp.project.look) assert.ok(['none', 'cinema', 'teal', 'warm', 'cool', 'vivid', 'bw', 'sepia', 'retro', 'dream', 'drama', 'neon'].includes(tp.project.look), c); }
+  const p = MM.newProject();
+  p.overlays.push(o); p.markers.push({ t: 1.5, name: 'Gol' });
+  const back = MM.sanitizeProject(JSON.parse(JSON.stringify(p)));
+  assert.equal(back.overlays.length, 1);
+  assert.equal(back.markers[0].name, 'Gol');
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

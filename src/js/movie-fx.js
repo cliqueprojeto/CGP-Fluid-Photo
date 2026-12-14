@@ -765,19 +765,19 @@ export function templateFor(cat, opts = {}) {
       T('emoji', { emoji: '🔥', x: 0.82, y: 0.3, loop: 'float' }, 0.6, 3),
       T('progress', { color: '#ffffff', y: 0.005, h: 0.008 }, 0, 6),
     ] };
-    case 'documentary': return { project: { letterbox: true, look: 'cinematic', vignette: 0.3 }, sound: 'documentary', overlays: [
+    case 'documentary': return { project: { letterbox: true, look: 'cinema', vignette: 0.3 }, sound: 'documentary', overlays: [
       T('text', { preset: 'cinematic', text: title || 'H I S T Ó R I A S', y: 0.45 }, 0, 4),
       T('text', { preset: 'lower', text: 'Entrevistado', sub: 'Especialista', accent: '#e9c46a' }, 4, 5),
       T('text', { preset: 'location', text: 'Local da gravação', accent: '#e9c46a' }, 4.5, 4),
       T('frame', { frame: 'viewfinder' }, 9, 3),
     ] };
-    case 'hollywood': return { project: { letterbox: true, look: 'cinematic', vignette: 0.45, grain: 0.2 }, sound: 'epic', overlays: [
+    case 'hollywood': return { project: { letterbox: true, look: 'cinema', vignette: 0.45, grain: 0.2 }, sound: 'epic', overlays: [
       T('text', { text: 'UMA PRODUÇÃO', size: 0.035, style: 'cinematic', color: '#d4d4d4', font: 'serif', y: 0.5, animIn: 'fade', animOut: 'fade' }, 0, 3),
       T('text', { text: opts.studio || 'SEU ESTÚDIO', size: 0.06, style: 'cinematic', color: '#f5f5f5', font: 'serif', weight: 700, animIn: 'blur', animOut: 'fade' }, 3, 3.5),
       T('text', { text: (title || 'O FILME').toUpperCase(), size: 0.14, style: 'cinematic', color: '#f8e7b5', font: 'serif', weight: 700, animIn: 'zoom', animOut: 'fade', loop: 'glow', inDur: 1.6 }, 6.5, 5),
       T('text', { text: 'EM BREVE', size: 0.035, style: 'cinematic', color: '#bdbdbd', font: 'serif', y: 0.72, animIn: 'fade' }, 8.5, 3),
     ] };
-    case 'horror': return { project: { look: 'noir', vignette: 0.7, grain: 0.35 }, sound: 'horror', overlays: [
+    case 'horror': return { project: { look: 'bw', vignette: 0.7, grain: 0.35 }, sound: 'horror', overlays: [
       T('text', { preset: 'horror', text: title || 'NÃO OLHE PARA TRÁS' }, 0.5, 5),
       T('frame', { frame: 'tv' }, 0, 8),
       T('emoji', { emoji: '👻', x: 0.85, y: 0.75, size: 0.12, animIn: 'fade', loop: 'float', opacity: 0.7 }, 3, 3),
@@ -795,7 +795,7 @@ export function templateFor(cat, opts = {}) {
       T('emoji', { emoji: '✈️', x: 0.15, y: 0.15, animIn: 'slideRight', loop: 'float' }, 0.3, 4),
       T('frame', { frame: 'polaroid', text: 'Memórias' }, 5, 4),
     ] };
-    case 'wedding': return { project: { look: 'soft', vignette: 0.25 }, sound: 'romantic', overlays: [
+    case 'wedding': return { project: { look: 'dream', vignette: 0.25 }, sound: 'romantic', overlays: [
       T('text', { text: title || 'Ana & João', size: 0.1, font: 'hand', color: '#fff8f0', shadow: true, animIn: 'typewriter', loop: 'glow' }, 0, 5),
       T('text', { text: 'Para sempre', size: 0.04, style: 'cinematic', color: '#ffe8d6', font: 'serif', y: 0.62, animIn: 'fade' }, 1.2, 3.8),
       T('emoji', { emoji: '💍', x: 0.5, y: 0.28, size: 0.12, animIn: 'pop', loop: 'heartbeat' }, 0.5, 4),

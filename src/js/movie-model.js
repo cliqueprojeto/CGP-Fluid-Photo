@@ -9,7 +9,9 @@ export const ASPECTS = {
   '21:9': [21, 9],
 };
 
-export const TRANSITIONS = ['none', 'cross', 'black', 'white', 'slide', 'push', 'zoom', 'wipe', 'circle', 'blur', 'spin'];
+import { TRANSITION_IDS } from './movie-fx.js';
+
+export const TRANSITIONS = TRANSITION_IDS;
 export const TITLE_STYLES = ['clean', 'bold', 'cinema', 'lower', 'neon', 'typewriter', 'minimal', 'credits'];
 export const TITLE_BGS = ['night', 'sunset', 'ocean', 'forest', 'berry', 'gold', 'black', 'white'];
 
@@ -44,6 +46,8 @@ export function newProject(opts = {}) {
     font: 'sans',
     clips: [],
     audio: [],
+    overlays: [],
+    markers: [],
     duck: true,
     master: 100,
   };
@@ -292,6 +296,8 @@ export function sanitizeProject(raw) {
   const p = { ...newProject(), ...raw };
   p.clips = raw.clips.filter((c) => c && (c.kind === 'title' || c.path)).map((c) => ({ ...makeClip({ kind: c.kind }), ...c, adj: { b: 0, c: 0, s: 0, ...(c.adj || {}) }, trans: { type: 'cross', dur: 0.8, ...(c.trans || {}) } }));
   p.audio = (Array.isArray(raw.audio) ? raw.audio : []).filter((a) => a && a.path);
+  p.overlays = (Array.isArray(raw.overlays) ? raw.overlays : []).filter((o) => o && o.id && o.kind && Number.isFinite(o.start) && o.len > 0);
+  p.markers = (Array.isArray(raw.markers) ? raw.markers : []).filter((m) => m && Number.isFinite(m.t)).map((m) => ({ t: m.t, name: String(m.name || ''), color: m.color || '' }));
   if (!ASPECTS[p.aspect]) p.aspect = '16:9';
   return p;
 }

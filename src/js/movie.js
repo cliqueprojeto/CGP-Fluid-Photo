@@ -5,6 +5,10 @@ import { h, iconEl, iconBtn, btn, modal, field, toast, contextMenu, segmented, s
 import { t } from './i18n.js';
 import { VIDEO_PRESETS, isVideo, isAudio, fmtTimecode } from './media.js';
 import * as M from './movie-model.js';
+import * as FX from './movie-fx.js';
+import { iconSVGDoc } from './icons.js';
+
+FX.setIconSource(iconSVGDoc);
 
 const P = () => window.prisma;
 const STORE = 'gcp-movie-project';
@@ -360,64 +364,7 @@ function renderLayer(i, layer, W, H) {
 }
 
 function composite(x, W, H, a, b, tr) {
-  const p = tr.eased;
-  x.save();
-  switch (tr.type) {
-    case 'black': case 'white':
-      x.fillStyle = tr.type === 'black' ? '#000' : '#fff';
-      x.fillRect(0, 0, W, H);
-      if (p < 0.5) { x.globalAlpha = 1 - p * 2; x.drawImage(a, 0, 0); } else { x.globalAlpha = p * 2 - 1; x.drawImage(b, 0, 0); }
-      break;
-    case 'slide':
-      x.drawImage(a, -p * W * 0.3, 0);
-      x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 30;
-      x.drawImage(b, (1 - p) * W, 0);
-      break;
-    case 'push':
-      x.drawImage(a, -p * W, 0);
-      x.drawImage(b, (1 - p) * W, 0);
-      break;
-    case 'zoom': {
-      const s1 = 1 + p * 0.5;
-      x.drawImage(a, (W - W * s1) / 2, (H - H * s1) / 2, W * s1, H * s1);
-      x.globalAlpha = p;
-      const s2 = 0.85 + 0.15 * p;
-      x.drawImage(b, (W - W * s2) / 2, (H - H * s2) / 2, W * s2, H * s2);
-      break;
-    }
-    case 'wipe': {
-      x.drawImage(a, 0, 0);
-      x.beginPath(); x.rect(0, 0, W * p, H); x.clip();
-      x.drawImage(b, 0, 0);
-      break;
-    }
-    case 'circle': {
-      x.drawImage(a, 0, 0);
-      x.beginPath(); x.arc(W / 2, H / 2, Math.hypot(W, H) * 0.5 * p, 0, Math.PI * 2); x.clip();
-      x.drawImage(b, 0, 0);
-      break;
-    }
-    case 'blur':
-      x.filter = `blur(${Math.round(p * 18)}px)`;
-      x.drawImage(a, 0, 0);
-      x.filter = `blur(${Math.round((1 - p) * 18)}px)`;
-      x.globalAlpha = p;
-      x.drawImage(b, 0, 0);
-      break;
-    case 'spin': {
-      x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
-      const ang = (p < 0.5 ? p : p - 1) * Math.PI * 0.5;
-      const s = 1 + Math.sin(p * Math.PI) * 0.4;
-      x.translate(W / 2, H / 2); x.rotate(ang); x.scale(s, s);
-      x.drawImage(p < 0.5 ? a : b, -W / 2, -H / 2);
-      break;
-    }
-    default: // cross
-      x.drawImage(a, 0, 0);
-      x.globalAlpha = p;
-      x.drawImage(b, 0, 0);
-  }
-  x.restore();
+  FX.drawTransition(x, W, H, a, b, tr.type, tr.eased);
 }
 
 function grainTile() {
@@ -461,6 +408,15 @@ function renderFrame(x, W, H, tt) {
     x.fillRect(0, 0, W, bar); x.fillRect(0, H - bar, W, bar);
   }
   x.restore();
+  // Elementos (textos, figurinhas, formas, desenhos, molduras) por cima de tudo.
+  const boxes = [];
+  for (const o of FX.overlaysAt(p.overlays, tt)) {
+    try {
+      const b = FX.drawOverlay(x, W, H, o, tt - o.start, x.canvas, requestRender);
+      if (b) boxes.push({ id: o.id, ...b });
+    } catch (err) { console.warn('overlay', err); }
+  }
+  S.boxes = boxes;
   return fr;
 }
 
@@ -531,7 +487,20 @@ function drawNow() {
   const x = cv.getContext('2d');
   syncMedia(S.t, false);
   renderFrame(x, cv.width, cv.height, S.t);
+  drawSelection(x);
   updateClock();
+}
+// Contorno do elemento selecionado (só na prévia, nunca na exportação).
+function drawSelection(x) {
+  const o = selOv();
+  const b = o && S.boxes?.find((q) => q.id === o.id);
+  if (!b || b.full) return;
+  x.save();
+  x.setLineDash([6, 4]);
+  x.lineWidth = Math.max(1.5, x.canvas.width / 480);
+  x.strokeStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.8)'; x.shadowBlur = 4;
+  x.strokeRect(b.x, b.y, b.w, b.h);
+  x.restore();
 }
 
 function play() {
@@ -598,6 +567,7 @@ function changed(quiet) {
   S.L = M.layout(S.p);
   if (S.sel?.type === 'clip' && !S.p.clips.some((c) => c.id === S.sel.id)) S.sel = null;
   if (S.sel?.type === 'audio' && !S.p.audio.some((a) => a.id === S.sel.id)) S.sel = null;
+  if (S.sel?.type === 'ov' && !(S.p.overlays || []).some((o) => o.id === S.sel.id)) S.sel = null;
   S.t = M.clamp(S.t, 0, M.totalLength(S.p));
   renderTimeline();
   if (!quiet) renderInspector();
@@ -623,6 +593,7 @@ function redo() {
 
 const selClip = () => (S.sel?.type === 'clip' ? S.p.clips.find((c) => c.id === S.sel.id) : null);
 const selAudio = () => (S.sel?.type === 'audio' ? S.p.audio.find((a) => a.id === S.sel.id) : null);
+const selOv = () => (S.sel?.type === 'ov' ? (S.p.overlays || []).find((o) => o.id === S.sel.id) : null);
 function select(type, id) {
   S.sel = type ? { type, id } : null;
   renderTimeline();
@@ -666,8 +637,9 @@ async function makeAudioFrom(it, kind = 'music', start = 0) {
 }
 
 function deleteSel() {
-  const c = selClip(), a = selAudio();
-  if (c) commit((p) => { p.clips = p.clips.filter((x) => x.id !== c.id); });
+  const c = selClip(), a = selAudio(), o = selOv();
+  if (o) commit((p) => { p.overlays = p.overlays.filter((x) => x.id !== o.id); });
+  else if (c) commit((p) => { p.clips = p.clips.filter((x) => x.id !== c.id); });
   else if (a) commit((p) => { p.audio = p.audio.filter((x) => x.id !== a.id); });
 }
 function splitHere() {
@@ -770,6 +742,9 @@ function buildUI() {
         iconBtn('chevronRight', t('mv_next_clip'), () => jumpClip(1)),
         iconBtn('skipForward', t('mv_to_end'), () => seek(M.totalLength(S.p)))),
       h('div', { class: 'mv-tr-right' },
+        S.ui.drawBtn = iconBtn('pen', t('mv_draw'), () => setDrawMode(!S.drawMode), 'mv-tool'),
+        S.ui.keyBtn = iconBtn('keyboard', t('mv_keycap'), () => setKeyCap(!S.keyCap), 'mv-tool'),
+        iconBtn('flag', `${t('mv_marker_add')} (M)`, () => addMarker()),
         iconBtn('camera', t('mv_snapshot'), snapshotFrame),
         iconBtn('maximize', t('mv_fullscreen'), () => { if (document.fullscreenElement) document.exitFullscreen?.(); else S.ui.stageBox.requestFullscreen?.(); }))));
   S.ui.lib = h('aside', { class: 'mv-lib' });
@@ -787,8 +762,10 @@ function buildUI() {
     if (e.target.closest?.('input, textarea, select, [contenteditable]')) { if (e.key === 'Escape') e.target.blur(); return; }
     const k = e.key.toLowerCase();
     const ctrl = e.ctrlKey || e.metaKey;
+    if (S.keyCap && captureKey(e)) return;
     let handled = true;
     if (k === ' ') togglePlay();
+    else if (k === 'm' && !ctrl) addMarker();
     else if (ctrl && k === 'z' && !e.shiftKey) undo();
     else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
     else if (ctrl && k === 'e') exportDialog();
@@ -803,7 +780,7 @@ function buildUI() {
     else if (k === 'end') seek(M.totalLength(S.p));
     else if (k === '+' || k === '=') zoomTl(1.25);
     else if (k === '-') zoomTl(0.8);
-    else if (k === 'escape') { if (S.sel) select(null); else closeMovie(); }
+    else if (k === 'escape') { if (S.drawMode) setDrawMode(false); else if (S.sel) select(null); else closeMovie(); }
     else handled = false;
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   };
@@ -812,6 +789,7 @@ function buildUI() {
   window.addEventListener('resize', S.onResize);
   S.ro = new ResizeObserver(() => resizeStage());
   S.ro.observe(stage);
+  stageInteraction();
 
   // Arrastar arquivos para dentro do editor
   root.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files') || e.dataTransfer?.types?.includes('text/gcp-path')) { e.preventDefault(); root.classList.add('drop'); } });
@@ -901,8 +879,8 @@ function jumpClip(dir) {
 
 // ---------- Biblioteca (lado esquerdo) ----------
 const LIB_TABS = [
-  { id: 'media', icon: 'image' }, { id: 'titles', icon: 'type' }, { id: 'trans', icon: 'layers' },
-  { id: 'audio', icon: 'music' }, { id: 'looks', icon: 'palette' }, { id: 'themes', icon: 'sparkles' },
+  { id: 'media', icon: 'image' }, { id: 'titles', icon: 'type' }, { id: 'elements', icon: 'sticker' }, { id: 'trans', icon: 'layers' },
+  { id: 'audio', icon: 'music' }, { id: 'looks', icon: 'palette' }, { id: 'templates', icon: 'layout' }, { id: 'themes', icon: 'sparkles' },
 ];
 
 function renderLib() {
@@ -913,7 +891,7 @@ function renderLib() {
   }, iconEl(tb.icon, 17), h('span', {}, t(`mv_tab_${tb.id}`)))));
   const body = h('div', { class: 'mv-lib-body' });
   L.replaceChildren(tabs, body);
-  ({ media: libMedia, titles: libTitles, trans: libTrans, audio: libAudio, looks: libLooks, themes: libThemes })[S.libTab]?.(body);
+  ({ media: libMedia, titles: libTitles, elements: libElements, trans: libTrans, audio: libAudio, looks: libLooks, templates: libTemplates, themes: libThemes })[S.libTab]?.(body);
 }
 
 function libMedia(body) {
@@ -962,6 +940,10 @@ function libTitles(body) {
     h('div', { class: 'mv-lib-actions' },
       btn(t('mv_add_title_card'), 'plus', () => addTitleCard(M.THEMES[S.p.theme]?.title || 'clean'), 'ghost sm'),
       btn(t('mv_add_credits'), 'list', () => addTitleCard('credits', S.p.clips.length), 'ghost sm')));
+  body.append(h('div', { class: 'mv-lib-sub' }, t('mv_text_presets')), h('p', { class: 'muted small mv-pad' }, t('mv_text_presets_hint')));
+  const tg = h('div', { class: 'mv-el-grid text' });
+  for (const pr of FX.TEXT_PRESETS) tg.append(previewCard(FX.makeOverlay('text', { preset: pr.id, x: 0.5, y: 0.5, animIn: 'none', loop: 'none' }), t(`mv_tp_${pr.id}`), () => addOverlay('text', { preset: pr.id })));
+  body.append(tg);
 }
 
 function addTitleCard(style, at) {
@@ -980,15 +962,56 @@ function libTrans(body) {
   const c = selClip();
   const idx = c ? S.p.clips.indexOf(c) : -1;
   body.append(h('p', { class: 'muted small mv-pad' }, c ? t('mv_trans_hint_sel') : t('mv_trans_hint')));
-  const grid = h('div', { class: 'mv-card-grid trans' });
-  for (const tr of M.TRANSITIONS) {
-    grid.append(h('button', {
-      class: `mv-trans-card tr-${tr} ${c?.trans?.type === tr ? 'on' : ''}`, type: 'button',
-      onclick: () => { if (c && idx < S.p.clips.length - 1) commit(() => { c.trans = { ...c.trans, type: tr }; }); else commit((p) => p.clips.forEach((x, i) => { if (i < p.clips.length - 1) x.trans = { ...x.trans, type: tr }; })); renderLib(); },
-    }, h('span', { class: 'mv-trans-prev' }, h('i', { class: 'a' }), h('i', { class: 'b' })), h('span', {}, t(`mv_tr_${tr}`))));
+  const apply = (tr) => {
+    if (c && idx < S.p.clips.length - 1) commit(() => { c.trans = { ...c.trans, type: tr }; });
+    else commit((p) => p.clips.forEach((x, i) => { if (i < p.clips.length - 1) x.trans = { ...x.trans, type: tr }; }));
+    renderLib();
+  };
+  for (const [g, ids] of FX.TRANSITION_GROUPS) {
+    body.append(h('div', { class: 'mv-lib-sub' }, t(`mv_trg_${g}`)));
+    const grid = h('div', { class: 'mv-card-grid trans' });
+    for (const tr of ids) {
+      const cv = h('canvas', { class: 'mv-trans-cv', width: 128, height: 72 });
+      const card = h('button', { class: `mv-trans-card live ${c?.trans?.type === tr ? 'on' : ''}`, type: 'button', title: t(`mv_tr_${tr}`), onclick: () => apply(tr) },
+        h('span', { class: 'mv-trans-prev' }, cv), h('span', {}, t(`mv_tr_${tr}`)));
+      transPreview(cv, tr, 0.5);
+      let raf = 0;
+      card.addEventListener('pointerenter', () => {
+        cancelAnimationFrame(raf);
+        const t0 = performance.now();
+        const go = (now) => { transPreview(cv, tr, Math.min(1, (((now - t0) / 1400) % 1.4))); raf = requestAnimationFrame(go); };
+        raf = requestAnimationFrame(go);
+      });
+      card.addEventListener('pointerleave', () => { cancelAnimationFrame(raf); transPreview(cv, tr, 0.5); });
+      grid.append(card);
+    }
+    body.append(grid);
   }
-  body.append(grid, h('div', { class: 'mv-lib-actions' },
-    btn(t('mv_trans_all'), 'layers', () => { const tp = c?.trans?.type || 'cross'; commit((p) => p.clips.forEach((x, i) => { if (i < p.clips.length - 1) x.trans = { ...x.trans, type: tp, dur: c?.trans?.dur ?? x.trans.dur }; })); toast(t('mv_trans_applied'), 'ok', 1500); }, 'ghost sm')));
+  body.append(h('div', { class: 'mv-lib-actions' },
+    btn(t('mv_trans_all'), 'layers', () => { const tp = c?.trans?.type || 'cross'; commit((p) => p.clips.forEach((x, i) => { if (i < p.clips.length - 1) x.trans = { ...x.trans, type: tp, dur: c?.trans?.dur ?? x.trans.dur }; })); toast(t('mv_trans_applied'), 'ok', 1500); }, 'ghost sm'),
+    btn(t('mv_trans_random'), 'shuffle', () => { const pool = FX.TRANSITION_IDS.filter((x) => x !== 'none'); commit((p) => p.clips.forEach((x, i) => { if (i < p.clips.length - 1) x.trans = { ...x.trans, type: pool[(Math.random() * pool.length) | 0] }; })); renderLib(); }, 'ghost sm')));
+}
+
+// Quadros de exemplo (A e B) para as prévias das transições.
+let sampleAB = null;
+function samples() {
+  if (sampleAB) return sampleAB;
+  const mk = (c1, c2, label) => {
+    const c = canvas2(128, 72); const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 128, 72); g.addColorStop(0, c1); g.addColorStop(1, c2);
+    x.fillStyle = g; x.fillRect(0, 0, 128, 72);
+    x.fillStyle = 'rgba(255,255,255,.9)'; x.font = '800 30px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(label, 64, 38);
+    return c;
+  };
+  sampleAB = [mk('#2b5876', '#4e4376', 'A'), mk('#f7971e', '#ffd200', 'B')];
+  return sampleAB;
+}
+function transPreview(cv, type, p) {
+  const x = cv.getContext('2d');
+  const [a, b] = samples();
+  x.clearRect(0, 0, cv.width, cv.height);
+  x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height);
+  try { FX.drawTransition(x, cv.width, cv.height, a, b, type, M.ease(M.clamp(p, 0, 1))); } catch { /* prévia */ }
 }
 
 function libAudio(body) {
@@ -1060,7 +1083,8 @@ function libThemes(body) {
 // ---------- Inspetor (lado direito) ----------
 function renderInspector() {
   const I = S.ui.insp;
-  const c = selClip(), a = selAudio();
+  const c = selClip(), a = selAudio(), o = selOv();
+  if (o) return inspOverlay(I, o);
   if (c) return inspClip(I, c);
   if (a) return inspAudio(I, a);
   inspProject(I);
@@ -1129,9 +1153,8 @@ function inspClip(I, c) {
   }
   if (idx < S.p.clips.length - 1) {
     parts.push(section(t('mv_transition_next'),
-      h('div', { class: 'mv-chips' }, M.TRANSITIONS.map((tr) => h('button', {
-        class: `chip ${c.trans.type === tr ? 'on' : ''}`, type: 'button', onclick: () => commit(() => { c.trans = { ...c.trans, type: tr }; }),
-      }, t(`mv_tr_${tr}`)))),
+      h('select', { class: 'sel', onchange: (e) => commit(() => { c.trans = { ...c.trans, type: e.target.value }; }) },
+        FX.TRANSITION_GROUPS.map(([g, ids]) => h('optgroup', { label: t(`mv_trg_${g}`) }, ids.map((tr) => h('option', { value: tr, selected: c.trans.type === tr }, t(`mv_tr_${tr}`)))))),
       sl({ label: t('mv_duration'), min: 0.2, max: 2.5, step: 0.05, value: c.trans.dur, reset: 0.8, format: (v) => `${v.toFixed(2)} s`, onInput: (v) => { c.trans.dur = v; } })));
   }
   parts.push(h('div', { class: 'mv-insp-actions' },
@@ -1205,6 +1228,8 @@ function renderTimeline() {
     iconBtn('trash', `${t('delete')} (Del)`, deleteSel),
     iconBtn('type', t('mv_add_title_card'), () => addTitleCard(M.THEMES[S.p.theme]?.title || 'clean')),
     iconBtn('music', t('mv_add_music'), () => { S.libTab = 'audio'; renderLib(); if (S.narrow) setSide('lib'); }),
+    iconBtn('sticker', t('mv_tab_elements'), () => { S.libTab = 'elements'; renderLib(); if (S.narrow) setSide('lib'); }),
+    iconBtn('flag', `${t('mv_marker_add')} (M)`, () => addMarker()),
     S.hooks.openStudio ? iconBtn('mic', t('mv_narrate'), narrate) : null,
     h('span', { class: 'grow' }),
     h('span', { class: 'mv-tl-info muted small' }, t('mv_clips_n', S.p.clips.length)),
@@ -1228,8 +1253,10 @@ function renderTimeline() {
   for (const a of music) atrack.append(audioBlock(a));
   if (!music.length) atrack.append(h('button', { class: 'mv-track-empty btnlike', type: 'button', onclick: () => { S.libTab = 'audio'; renderLib(); if (S.narrow) setSide('lib'); } }, iconEl('music', 14), t('mv_music_track_hint')));
   const vctrack = voice.length ? h('div', { class: 'mv-track mv-voicetrack' }, voice.map(audioBlock)) : null;
+  for (const m of (S.p.markers || [])) ruler.append(markerEl(m));
+  const otrack = overlayTrack();
   S.ui.playhead = h('div', { class: 'mv-playhead' }, h('i', {}));
-  inner.append(ruler, vtrack, atrack, vctrack, S.ui.playhead);
+  inner.append(ruler, otrack, vtrack, atrack, vctrack, S.ui.playhead);
   const scroll = h('div', { class: 'mv-tl-scroll' }, inner);
   S.ui.tlScroll = scroll;
   // agulha: clicar/arrastar na régua ou em área vazia
@@ -1238,7 +1265,7 @@ function renderTimeline() {
     seek((e.clientX - r.left) / S.pps);
   };
   inner.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('.mv-clip, .mv-aclip, .mv-tbadge, button')) return;
+    if (e.button !== 0 || e.target.closest('.mv-clip, .mv-aclip, .mv-oclip, .mv-marker, .mv-tbadge, button')) return;
     scrub(e);
     if (e.target.closest('.mv-track') && !e.target.closest('.mv-ruler')) select(null);
     const mv = (ev) => scrub(ev);
@@ -1362,9 +1389,16 @@ function transBadge(s) {
   return b;
 }
 
+function transSubmenus(c) {
+  return FX.TRANSITION_GROUPS.map(([g, ids]) => ({
+    label: t(`mv_trg_${g}`), icon: 'layers',
+    sub: ids.map((tr) => ({ label: `${c.trans.type === tr ? '✓ ' : ''}${t(`mv_tr_${tr}`)}`, action: () => commit(() => { c.trans = { ...c.trans, type: tr }; }) })),
+  }));
+}
+
 function transMenu(e, c) {
   contextMenu(e.clientX, e.clientY, [
-    ...M.TRANSITIONS.map((tr) => ({ label: `${c.trans.type === tr ? '✓ ' : ''}${t(`mv_tr_${tr}`)}`, icon: tr === 'none' ? 'x' : 'layers', action: () => commit(() => { c.trans = { ...c.trans, type: tr }; }) })),
+    ...transSubmenus(c),
     '-',
     { label: t('mv_duration'), icon: 'clock', sub: [0.3, 0.5, 0.8, 1, 1.5, 2].map((d) => ({ label: `${c.trans.dur === d ? '✓ ' : ''}${d} s`, action: () => commit(() => { c.trans = { ...c.trans, dur: d, type: c.trans.type === 'none' ? 'cross' : c.trans.type }; }) })) },
     { label: t('mv_trans_all'), icon: 'layers', action: () => commit((p) => p.clips.forEach((x, i) => { if (i < p.clips.length - 1) x.trans = { ...c.trans }; })) },
@@ -1382,7 +1416,7 @@ function clipMenu(e, c) {
     c.kind === 'video' ? { label: c.muted ? t('mv_unmute') : t('mv_mute'), icon: c.muted ? 'volume' : 'volumeX', action: () => commit(() => { c.muted = !c.muted; }) } : null,
     c.kind === 'video' ? { label: t('mv_detach_audio'), icon: 'music', action: async () => { const a = await makeAudioFrom({ path: c.path, name: c.name }, 'voice', S.L[idx].start); a.in = c.in; a.len = S.L[idx].len; commit(() => { c.muted = true; S.p.audio.push(a); }); } } : null,
     c.kind !== 'title' ? { label: t('mv_look'), icon: 'palette', sub: VIDEO_PRESETS.map((pr) => ({ label: `${(c.look || '') === pr.id ? '✓ ' : ''}${t(`vid_preset_${pr.id}`)}`, action: () => commit(() => { c.look = pr.id; }) })) } : null,
-    idx < S.p.clips.length - 1 ? { label: t('mv_transition'), icon: 'layers', sub: M.TRANSITIONS.map((tr) => ({ label: `${c.trans.type === tr ? '✓ ' : ''}${t(`mv_tr_${tr}`)}`, action: () => commit(() => { c.trans = { ...c.trans, type: tr }; }) })) } : null,
+    idx < S.p.clips.length - 1 ? { label: t('mv_transition'), icon: 'layers', sub: transSubmenus(c) } : null,
     '-',
     { label: t('mv_move_left'), icon: 'chevronLeft', action: () => { if (idx > 0) commit((p) => M.moveClip(p, idx, idx - 1)); } },
     { label: t('mv_move_right'), icon: 'chevronRight', action: () => { if (idx < S.p.clips.length - 1) commit((p) => M.moveClip(p, idx, idx + 1)); } },
@@ -1640,4 +1674,430 @@ async function snapshotFrame() {
 
 // Para testes automatizados e o Assistente
 export const movieState = () => S;
-export const movieApi = { exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select };
+export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo };
+
+// =====================================================================
+// Elementos sobre o vídeo, modelos prontos, desenho, captura de teclas e marcadores
+// =====================================================================
+function addOverlay(kind, props = {}, { at = S.t, select: doSelect = true } = {}) {
+  const clean = Object.fromEntries(Object.entries(props).filter(([, v]) => v !== undefined));
+  const o = FX.makeOverlay(kind, clean, at);
+  const total = M.totalLength(S.p);
+  if (total > 0 && o.start + o.len > total && kind !== 'frame') o.start = Math.max(0, Math.min(o.start, total - 0.5));
+  commit((p) => { (p.overlays || (p.overlays = [])).push(o); });
+  if (doSelect) { S.sel = { type: 'ov', id: o.id }; renderTimeline(); renderInspector(); }
+  requestRender();
+  return o;
+}
+
+// Cartão com a prévia desenhada do próprio elemento.
+function previewCard(o, label, onClick, cls = '') {
+  const W = cls === 'tpl' ? 320 : 160, H = cls === 'tpl' ? 180 : 90;
+  const cv = h('canvas', { class: 'mv-el-cv', width: W, height: H });
+  const draw = (local) => {
+    const x = cv.getContext('2d');
+    x.clearRect(0, 0, W, H);
+    const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#2a2f45'); g.addColorStop(1, '#151826');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    try {
+      // Modelo: todos os elementos ativos naquele instante; elemento solto: ele mesmo.
+      if (Array.isArray(o)) for (const q of FX.overlaysAt(o, local)) FX.drawOverlay(x, W, H, q, local - q.start, cv, () => draw(local));
+      else FX.drawOverlay(x, W, H, { ...o, start: 0, len: Math.max(o.len, 3) }, local, cv, () => draw(local));
+    } catch { /* prévia */ }
+  };
+  const span = Array.isArray(o) ? Math.min(6, Math.max(3, ...o.map((q) => q.start + q.len))) : (o.len || 3);
+  const rest = Array.isArray(o) ? Math.min(2.2, span * 0.4) : Math.min(1.2, span / 2);
+  draw(rest);
+  let raf = 0;
+  const card = h('button', { class: `mv-el-card ${cls}`, type: 'button', title: label, onclick: onClick }, cv, label ? h('span', { class: 'ellipsis' }, label) : null);
+  card.addEventListener('pointerenter', () => {
+    const t0 = performance.now();
+    const go = (now) => { draw(((now - t0) / 1000) % Math.max(2, span)); raf = requestAnimationFrame(go); };
+    raf = requestAnimationFrame(go);
+  });
+  card.addEventListener('pointerleave', () => { cancelAnimationFrame(raf); draw(rest); });
+  return card;
+}
+
+function libElements(body) {
+  const sec = (title) => body.append(h('div', { class: 'mv-lib-sub' }, title));
+  body.append(h('p', { class: 'muted small mv-pad' }, t('mv_el_hint')));
+  // ferramentas
+  body.append(h('div', { class: 'mv-lib-actions' },
+    btn(t('mv_draw'), 'pen', () => setDrawMode(true), `ghost sm ${S.drawMode ? 'on' : ''}`),
+    btn(t('mv_keycap'), 'keyboard', () => setKeyCap(true), `ghost sm ${S.keyCap ? 'on' : ''}`),
+    btn(t('mv_el_progress'), 'activity', () => addOverlay('progress', { len: Math.max(2, M.totalLength(S.p) - S.t) }), 'ghost sm')));
+  sec(t('mv_el_emojis'));
+  body.append(h('div', { class: 'mv-emoji-grid' }, FX.EMOJIS.map((em) => h('button', { class: 'mv-emoji', type: 'button', title: em, onclick: () => addOverlay('emoji', { emoji: em }) }, em))));
+  sec(t('mv_el_icons'));
+  body.append(h('div', { class: 'mv-icon-grid' }, FX.ICON_STICKERS.map((ic) => h('button', { class: 'mv-iconst', type: 'button', title: ic, onclick: () => addOverlay('icon', { icon: ic }) }, iconEl(ic, 20)))));
+  sec(t('mv_el_social'));
+  const sg = h('div', { class: 'mv-el-grid' });
+  for (const so of FX.SOCIAL) sg.append(previewCard(FX.makeOverlay('social', { social: so.id, y: 0.5, size: 0.16, loop: 'none', animIn: 'none' }), t(`mv_so_${so.id}`), () => addOverlay('social', { social: so.id, text: t(`mv_sox_${so.id}`) })));
+  body.append(sg);
+  sec(t('mv_el_shapes'));
+  const shg = h('div', { class: 'mv-el-grid' });
+  for (const sh of FX.SHAPES) shg.append(previewCard(FX.makeOverlay('shape', { shape: sh, w: 0.5, h: 0.45, animIn: 'none', color: sh === 'highlight' ? '#ffd60a' : '#ff3b30', fill: sh === 'speech' || sh === 'star' || sh === 'heart' || sh === 'burst' }), t(`mv_sh_${sh}`), () => addOverlay('shape', { shape: sh, color: sh === 'highlight' ? '#ffd60a' : '#ff3b30', fill: ['speech', 'star', 'heart', 'burst'].includes(sh), w: sh === 'line' || sh === 'arrow' ? 0.3 : 0.28, h: sh === 'line' || sh === 'arrow' ? 0.06 : 0.22 })));
+  body.append(shg);
+  sec(t('mv_el_frames'));
+  const fg = h('div', { class: 'mv-el-grid' });
+  for (const f of FX.FRAMES) fg.append(previewCard(FX.makeOverlay('frame', { frame: f, animIn: 'none' }), t(`mv_fr_${f}`), () => addOverlay('frame', { frame: f, len: Math.max(3, Math.min(8, M.totalLength(S.p) - S.t || 6)) })));
+  body.append(fg);
+  sec(t('mv_el_keys'));
+  body.append(h('div', { class: 'mv-chips' }, ['Ctrl + C', 'Ctrl + V', 'Ctrl + Z', 'Ctrl + S', 'Alt + Tab', '⌘ + Space', 'Ctrl + Shift + P', 'Enter', 'Esc'].map((k) => h('button', { class: 'chip', type: 'button', onclick: () => addOverlay('keys', { keys: k, len: 2 }) }, k))));
+}
+
+function libTemplates(body) {
+  body.append(h('p', { class: 'muted small mv-pad' }, t('mv_tpl_hint')));
+  const grid = h('div', { class: 'mv-el-grid tpl' });
+  for (const cat of FX.TEMPLATE_CATS) {
+    const tp = FX.templateFor(cat, { title: S.p.name || '' });
+    const card = previewCard(tp.overlays, t(`mv_tpl_${cat}`), () => applyTemplate(cat), 'tpl');
+    grid.append(card);
+  }
+  body.append(grid);
+}
+
+function applyTemplate(cat) {
+  const tp = FX.templateFor(cat, { title: S.p.name || '' });
+  const at = S.p.overlays?.length ? S.t : 0;
+  const aspectBefore = S.p.aspect;
+  commit((p) => {
+    const pr = tp.project || {};
+    for (const k of ['look', 'letterbox', 'vignette', 'grain']) if (pr[k] !== undefined) p[k] = pr[k];
+    if (pr.aspect && !p.clips.length) p.aspect = pr.aspect;
+    p.overlays = p.overlays || [];
+    for (const o of tp.overlays) p.overlays.push({ ...o, id: FX.ouid(), start: o.start + at });
+  });
+  if (S.p.aspect !== aspectBefore) resizeStage();
+  if (tp.project?.aspect && tp.project.aspect !== S.p.aspect) toast(t('mv_tpl_aspect', tp.project.aspect), 'info', 5000, [{ label: t('apply'), onClick: () => { commit((p) => { p.aspect = tp.project.aspect; }); resizeStage(); } }]);
+  else toast(t('mv_tpl_applied', t(`mv_tpl_${cat}`)), 'ok', 4000, [{ label: t('undo'), onClick: undo }]);
+  seek(at);
+}
+
+// ---------- Inspetor do elemento ----------
+const KF_KEYS = ['x', 'y', 'scale', 'rot', 'opacity'];
+function ovLocal(o) { return M.clamp(S.t - o.start, 0, o.len); }
+// Mudar posição/escala/rotação/opacidade: com quadros-chave (ou "animar automaticamente") grava no tempo atual.
+function setOvProp(o, k, v) {
+  if (KF_KEYS.includes(k) && (o.kf?.length || (S.autoKey !== false && ovLocal(o) > 0.05))) FX.setKeyframe(o, ovLocal(o), { [k]: v });
+  else o[k] = v;
+}
+function inspOverlay(I, o) {
+  const sl = (opt) => { const r = slider({ ...opt, onInput: (v) => { opt.onInput(v); requestRender(); renderTimelineSoon(); } }); r.input.addEventListener('pointerdown', once); r.input.addEventListener('keydown', once); return r; };
+  const kv = FX.kfValues(o, ovLocal(o));
+  const txt = (key, label, multi = false) => field(label, h(multi ? 'textarea' : 'input', { class: 'text', rows: multi ? 2 : undefined, value: o[key] || '', onfocus: once, oninput: (e) => { o[key] = e.target.value; requestRender(); changed(true); } }, multi ? (o[key] || '') : undefined));
+  const color = (key, label) => field(label, h('input', { type: 'color', class: 'mv-color', value: /^#[0-9a-f]{6}$/i.test(o[key] || '') ? o[key] : '#ffffff', onfocus: once, oninput: (e) => { o[key] = e.target.value; requestRender(); }, onchange: () => changed(true) }));
+  const pick = (key, label, list, prefix) => field(label, h('select', { class: 'sel', onchange: (e) => commit(() => { o[key] = e.target.value; }) }, list.map((v) => h('option', { value: v, selected: o[key] === v }, t(`${prefix}${v}`)))));
+  const parts = [h('div', { class: 'mv-insp-head' },
+    h('span', { class: 'mv-kind k-ov' }, o.kind === 'emoji' ? h('span', { class: 'mv-emo' }, o.emoji) : iconEl(OV_ICON[o.kind] || 'sticker', 16)),
+    h('div', { class: 'min0 grow' }, h('b', { class: 'ellipsis' }, ovLabel(o)), h('small', { class: 'muted' }, `${t(`mv_ok_${o.kind}`)} · ${fmtT(o.start)} → ${fmtT(o.start + o.len)}`)),
+    iconBtn('x', t('mv_deselect'), () => select(null)))];
+
+  const content = [];
+  if (o.kind === 'text') {
+    content.push(txt('text', t('mv_text'), true));
+    if ('sub' in o) content.push(txt('sub', t('mv_subtext')));
+    if ('tag' in o) content.push(txt('tag', t('mv_tag')));
+    if (o.style === 'counter') content.push(sl({ label: t('mv_count_to'), min: 0, max: 10000, step: 1, value: o.to ?? 100, onInput: (v) => { o.to = v; } }));
+    if (o.style === 'timer') content.push(sl({ label: t('mv_count_from'), min: 1, max: 600, step: 1, value: o.from ?? 10, onInput: (v) => { o.from = v; } }));
+    if (o.style === 'score') content.push(txt('text2', t('mv_team2')), txt('s1', t('mv_score1')), txt('s2', t('mv_score2')));
+    content.push(pick('font', t('mv_font'), Object.keys(FX.FONTS), 'mv_font_'), color('color', t('mv_color')));
+    if (o.accent) content.push(color('accent', t('mv_accent')));
+    content.push(sl({ label: t('mv_size'), min: 0.02, max: 0.3, step: 0.005, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }));
+  } else if (o.kind === 'emoji') {
+    content.push(txt('emoji', t('mv_ok_emoji')), sl({ label: t('mv_size'), min: 0.04, max: 0.6, step: 0.01, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }));
+  } else if (o.kind === 'icon') {
+    content.push(field(t('mv_ok_icon'), h('div', { class: 'mv-icon-grid sm' }, FX.ICON_STICKERS.map((ic) => h('button', { class: `mv-iconst ${o.icon === ic ? 'on' : ''}`, type: 'button', onclick: () => commit(() => { o.icon = ic; }) }, iconEl(ic, 16))))),
+      color('color', t('mv_color')), color('bg', t('mv_background')),
+      sl({ label: t('mv_size'), min: 0.04, max: 0.5, step: 0.01, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }));
+  } else if (o.kind === 'social') {
+    content.push(pick('social', t('mv_ok_social'), FX.SOCIAL.map((x) => x.id), 'mv_so_'), txt('text', t('mv_text')),
+      sl({ label: t('mv_size'), min: 0.03, max: 0.2, step: 0.005, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }));
+  } else if (o.kind === 'shape') {
+    content.push(pick('shape', t('mv_ok_shape'), FX.SHAPES, 'mv_sh_'), color('color', t('mv_color')),
+      toggle(t('mv_fill'), !!o.fill, (v) => commit(() => { o.fill = v; }, { quiet: true })),
+      sl({ label: t('mv_width'), min: 0.02, max: 1, step: 0.01, value: o.w, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { o.w = v; } }),
+      sl({ label: t('mv_height'), min: 0.02, max: 1, step: 0.01, value: o.h, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { o.h = v; } }));
+  } else if (o.kind === 'keys') {
+    content.push(txt('keys', t('mv_ok_keys')), sl({ label: t('mv_size'), min: 0.03, max: 0.2, step: 0.005, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }));
+  } else if (o.kind === 'frame') {
+    content.push(pick('frame', t('mv_ok_frame'), FX.FRAMES, 'mv_fr_'), color('color', t('mv_color')));
+    if (['polaroid', 'vhs'].includes(o.frame)) content.push(txt('text', t('mv_text')));
+  } else if (o.kind === 'draw') {
+    content.push(color('color', t('mv_color')), sl({ label: t('mv_stroke'), min: 0.002, max: 0.04, step: 0.001, value: o.width, format: (v) => `${Math.round(v * 1000)}`, onInput: (v) => { o.width = v; } }),
+      toggle(t('mv_marker_pen'), !!o.marker, (v) => commit(() => { o.marker = v; }, { quiet: true })));
+  } else if (o.kind === 'progress') {
+    content.push(color('color', t('mv_color')));
+  }
+  if (content.length) parts.push(section(t(`mv_ok_${o.kind}`), ...content));
+
+  const total = Math.max(1, M.totalLength(S.p));
+  parts.push(section(t('mv_timing'),
+    sl({ label: t('mv_starts_at'), min: 0, max: total, step: 0.05, value: o.start, format: fmtT, onInput: (v) => { o.start = v; } }),
+    sl({ label: t('mv_duration'), min: 0.3, max: Math.max(30, total), step: 0.05, value: o.len, format: (v) => `${v.toFixed(1)} s`, onInput: (v) => { o.len = v; } }),
+    h('div', { class: 'mv-insp-actions' },
+      btn(t('mv_start_playhead'), 'clock', () => commit(() => { o.start = S.t; }), 'ghost sm'),
+      btn(t('mv_until_end'), 'skipForward', () => commit(() => { o.len = Math.max(0.3, M.totalLength(S.p) - o.start); }), 'ghost sm'))));
+
+  if (!['frame', 'progress'].includes(o.kind)) {
+    parts.push(section(t('mv_transform'),
+      toggle(t('mv_autokey'), S.autoKey !== false, (v) => { S.autoKey = v; }, t('mv_autokey_hint')),
+      sl({ label: 'X', min: -0.2, max: 1.2, step: 0.005, value: kv.x, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => setOvProp(o, 'x', v) }),
+      sl({ label: 'Y', min: -0.2, max: 1.2, step: 0.005, value: kv.y, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => setOvProp(o, 'y', v) }),
+      sl({ label: t('mv_scale'), min: 0.1, max: 5, step: 0.01, value: kv.scale, reset: 1, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => setOvProp(o, 'scale', v) }),
+      sl({ label: t('mv_rotation'), min: -180, max: 180, step: 1, value: kv.rot, reset: 0, format: (v) => `${Math.round(v)}°`, onInput: (v) => setOvProp(o, 'rot', v) }),
+      sl({ label: t('mv_opacity'), min: 0, max: 1, step: 0.01, value: kv.opacity, reset: 1, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => setOvProp(o, 'opacity', v) }),
+      h('div', { class: 'mv-kf-row' },
+        h('small', { class: 'muted grow' }, t('mv_kf_n', (o.kf || []).length)),
+        iconBtn('chevronLeft', t('mv_kf_prev'), () => { const k = (o.kf || []).filter((q) => q.t < ovLocal(o) - 0.02).pop(); if (k) seek(o.start + k.t); }),
+        btn(t('mv_kf_add'), 'plus', () => commit(() => FX.setKeyframe(o, ovLocal(o), {})), 'ghost sm'),
+        iconBtn('chevronRight', t('mv_kf_next'), () => { const k = (o.kf || []).find((q) => q.t > ovLocal(o) + 0.02); if (k) seek(o.start + k.t); }),
+        (o.kf || []).length ? iconBtn('trash', t('mv_kf_clear'), () => commit(() => { const v = FX.kfValues(o, ovLocal(o)); Object.assign(o, v); o.kf = []; })) : null)));
+  }
+  parts.push(section(t('mv_animation'),
+    pick('animIn', t('mv_anim_in'), FX.ANIMS_IN, 'mv_an_'),
+    pick('animOut', t('mv_anim_out'), FX.ANIMS_OUT, 'mv_an_'),
+    pick('loop', t('mv_anim_loop'), FX.ANIMS_LOOP, 'mv_an_')));
+  parts.push(h('div', { class: 'mv-insp-actions' },
+    btn(t('duplicate'), 'copy', () => { const c = { ...JSON.parse(JSON.stringify(o)), id: FX.ouid(), start: o.start + 0.5 }; commit((p) => { p.overlays.push(c); }); select('ov', c.id); }, 'ghost sm'),
+    iconBtn('arrowUp', t('mv_bring_front'), () => commit((p) => { p.overlays = [...p.overlays.filter((x) => x.id !== o.id), o]; })),
+    iconBtn('chevronDown', t('mv_send_back'), () => commit((p) => { p.overlays = [o, ...p.overlays.filter((x) => x.id !== o.id)]; })),
+    btn(t('delete'), 'trash', deleteSel, 'ghost sm danger')));
+  I.replaceChildren(...parts.filter(Boolean));
+}
+const OV_ICON = { text: 'type', icon: 'star', social: 'share', shape: 'square', keys: 'keyboard', draw: 'pen', frame: 'image', progress: 'activity' };
+function ovLabel(o) {
+  if (o.kind === 'text') return String(o.text || (o.preset ? t(`mv_tp_${o.preset}`) : t('mv_ok_text'))).split('\n')[0].slice(0, 40);
+  if (o.kind === 'emoji') return o.emoji;
+  if (o.kind === 'keys') return o.keys;
+  if (o.kind === 'social') return t(`mv_so_${o.social}`);
+  if (o.kind === 'shape') return t(`mv_sh_${o.shape}`);
+  if (o.kind === 'frame') return t(`mv_fr_${o.frame}`);
+  return t(`mv_ok_${o.kind}`);
+}
+let tlSoon = 0;
+function renderTimelineSoon() { cancelAnimationFrame(tlSoon); tlSoon = requestAnimationFrame(() => { if (S) { renderTimeline(); changed(true); } }); }
+
+// ---------- Trilha de elementos ----------
+function overlayTrack() {
+  const ovs = S.p.overlays || [];
+  // faixas sem sobreposição
+  const lanes = [];
+  const laneOf = new Map();
+  for (const o of [...ovs].sort((a, b) => a.start - b.start)) {
+    let li = lanes.findIndex((end) => end <= o.start + 0.001);
+    if (li < 0) { li = lanes.length; lanes.push(0); }
+    lanes[li] = o.start + o.len;
+    laneOf.set(o.id, li);
+  }
+  const track = h('div', { class: 'mv-track mv-otrack', style: { height: `${Math.max(1, lanes.length) * 24 + 4}px` } });
+  if (!ovs.length) {
+    track.append(h('button', { class: 'mv-track-empty btnlike', type: 'button', onclick: () => { S.libTab = 'elements'; renderLib(); if (S.narrow) setSide('lib'); } }, iconEl('sticker', 14), t('mv_el_track_hint')));
+    return track;
+  }
+  for (const o of ovs) {
+    const on = S.sel?.type === 'ov' && S.sel.id === o.id;
+    const el = h('div', {
+      class: `mv-oclip k-${o.kind} ${on ? 'on' : ''}`, title: `${ovLabel(o)} · ${fmtT(o.len)}`,
+      style: { left: `${o.start * S.pps}px`, width: `${Math.max(10, o.len * S.pps)}px`, top: `${laneOf.get(o.id) * 24 + 2}px` },
+    },
+    h('span', { class: 'mv-clip-lbl' }, o.kind === 'emoji' ? h('span', {}, o.emoji) : iconEl(OV_ICON[o.kind] || 'sticker', 11), h('span', { class: 'ellipsis' }, ovLabel(o))),
+    ...(o.kf || []).map((k) => h('i', { class: 'mv-kf-dot', style: { left: `${k.t * S.pps}px` } })),
+    h('span', { class: 'mv-h l', 'data-edge': 'start' }), h('span', { class: 'mv-h r', 'data-edge': 'end' }));
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      select('ov', o.id);
+      contextMenu(e.clientX, e.clientY, [
+        { label: t('duplicate'), icon: 'copy', action: () => { const c = { ...JSON.parse(JSON.stringify(o)), id: FX.ouid(), start: o.start + o.len }; commit((p) => { p.overlays.push(c); }); } },
+        { label: t('mv_start_playhead'), icon: 'clock', action: () => commit(() => { o.start = S.t; }) },
+        { label: t('mv_anim_in'), icon: 'sparkles', sub: FX.ANIMS_IN.map((a) => ({ label: `${o.animIn === a ? '✓ ' : ''}${t(`mv_an_${a}`)}`, action: () => commit(() => { o.animIn = a; }) })) },
+        { label: t('mv_anim_loop'), icon: 'refresh', sub: FX.ANIMS_LOOP.map((a) => ({ label: `${o.loop === a ? '✓ ' : ''}${t(`mv_an_${a}`)}`, action: () => commit(() => { o.loop = a; }) })) },
+        '-',
+        { label: t('delete'), icon: 'trash', danger: true, action: deleteSel },
+      ]);
+    });
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      if (S.sel?.id !== o.id) select('ov', o.id);
+      const edge = e.target.dataset?.edge;
+      const x0 = e.clientX;
+      const st0 = { start: o.start, len: o.len };
+      let moved = false;
+      const mv = (ev) => {
+        if (!moved && Math.abs(ev.clientX - x0) < 4) return;
+        if (!moved) { moved = true; once(); }
+        const d = (ev.clientX - x0) / S.pps;
+        const cur = (S.p.overlays || []).find((x) => x.id === o.id);
+        if (!cur) return;
+        if (edge === 'start') { const dd = M.clamp(d, -st0.start, st0.len - 0.3); cur.start = st0.start + dd; cur.len = st0.len - dd; } else if (edge === 'end') cur.len = Math.max(0.3, st0.len + d);
+        else cur.start = Math.max(0, st0.start + d);
+        renderTimeline();
+        requestRender();
+      };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) changed(); else seek(Math.max(S.t, o.start)); };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', up);
+    });
+    track.append(el);
+  }
+  return track;
+}
+
+// ---------- Marcadores com nome ----------
+const MARK_COLORS = ['#ffd60a', '#ff3b30', '#34c759', '#0a84ff', '#bf5af2', '#ff9f0a'];
+function addMarker(tt = S.t, name = '') {
+  const n = (S.p.markers || []).length;
+  commit((p) => { (p.markers || (p.markers = [])).push({ t: tt, name: name || t('mv_marker_n', n + 1), color: MARK_COLORS[n % MARK_COLORS.length] }); p.markers.sort((a, b) => a.t - b.t); }, { quiet: true });
+  toast(t('mv_marker_added', fmtT(tt)), 'ok', 1500, [{ label: t('undo'), onClick: undo }]);
+}
+function markerEl(m) {
+  const el = h('button', {
+    class: 'mv-marker', type: 'button', title: `${m.name} · ${fmtT(m.t)}`,
+    style: { left: `${m.t * S.pps}px`, '--mc': m.color || '#ffd60a' },
+  }, h('i', {}), h('span', { class: 'ellipsis' }, m.name));
+  const idx = () => S.p.markers.findIndex((x) => x.t === m.t && x.name === m.name);
+  const rename = async () => {
+    const inp = h('input', { class: 'text', value: m.name });
+    const md = modal({ title: t('mv_marker_rename'), body: inp, footer: [btn(t('cancel'), '', () => md.close(), 'ghost'), btn(t('save'), 'check', () => { const i = idx(); if (i >= 0) commit((p) => { p.markers[i].name = inp.value.trim() || p.markers[i].name; }, { quiet: true }); md.close(); }, 'primary')] });
+    setTimeout(() => { inp.focus(); inp.select(); }, 30);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') md.footer?.querySelector?.('.primary')?.click(); });
+  };
+  el.addEventListener('click', (e) => { e.stopPropagation(); seek(m.t); });
+  el.addEventListener('dblclick', (e) => { e.stopPropagation(); rename(); });
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    contextMenu(e.clientX, e.clientY, [
+      { label: t('mv_marker_rename'), icon: 'pen', action: rename },
+      { label: t('mv_marker_color'), icon: 'palette', sub: MARK_COLORS.map((c) => ({ label: c, color: c, action: () => { const i = idx(); if (i >= 0) commit((p) => { p.markers[i].color = c; }, { quiet: true }); } })) },
+      { label: t('mv_marker_here'), icon: 'clock', action: () => { const i = idx(); if (i >= 0) commit((p) => { p.markers[i].t = S.t; p.markers.sort((a, b) => a.t - b.t); }, { quiet: true }); } },
+      '-',
+      { label: t('delete'), icon: 'trash', danger: true, action: () => { const i = idx(); if (i >= 0) { commit((p) => { p.markers.splice(i, 1); }, { quiet: true }); toast(t('mv_marker_deleted'), 'info', 3000, [{ label: t('undo'), onClick: undo }]); } } },
+      { label: t('mv_marker_clear'), icon: 'x', danger: true, action: () => { commit((p) => { p.markers = []; }, { quiet: true }); toast(t('mv_marker_deleted'), 'info', 3000, [{ label: t('undo'), onClick: undo }]); } },
+    ]);
+  });
+  return el;
+}
+
+// ---------- Palco: arrastar elementos, rolar para escalar, desenhar ----------
+function stagePoint(e) {
+  const r = S.canvas.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) / r.width) * S.canvas.width, y: ((e.clientY - r.top) / r.height) * S.canvas.height, W: S.canvas.width, H: S.canvas.height };
+}
+function hitOverlay(pt) {
+  const bs = S.boxes || [];
+  for (let i = bs.length - 1; i >= 0; i--) {
+    const b = bs[i];
+    if (b.full) continue;
+    if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) return b.id;
+  }
+  return null;
+}
+function stageInteraction() {
+  const cv = S.canvas;
+  cv.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || S.export) return;
+    const pt = stagePoint(e);
+    if (S.drawMode) { startDraw(e, pt); return; }
+    const id = hitOverlay(pt);
+    if (!id) { if (S.sel?.type === 'ov') select(null); return; }
+    if (S.playing) pause();
+    e.preventDefault();
+    if (S.sel?.id !== id) select('ov', id);
+    const o = selOv();
+    if (!o) return;
+    try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
+    const v0 = FX.kfValues(o, ovLocal(o));
+    let moved = false;
+    const mv = (ev) => {
+      const p2 = stagePoint(ev);
+      if (!moved && Math.hypot(p2.x - pt.x, p2.y - pt.y) < 3) return;
+      if (!moved) { moved = true; once(); }
+      setOvProp(o, 'x', v0.x + (p2.x - pt.x) / pt.W);
+      setOvProp(o, 'y', v0.y + (p2.y - pt.y) / pt.H);
+      drawNow();
+    };
+    const up = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); if (moved) changed(); };
+    cv.addEventListener('pointermove', mv);
+    cv.addEventListener('pointerup', up);
+    cv.addEventListener('pointercancel', up);
+  });
+  cv.addEventListener('wheel', (e) => {
+    const o = selOv();
+    if (!o || S.export) return;
+    e.preventDefault();
+    if (!S.wheelTm) once();
+    clearTimeout(S.wheelTm);
+    S.wheelTm = setTimeout(() => { S.wheelTm = 0; changed(); }, 400);
+    const kv = FX.kfValues(o, ovLocal(o));
+    if (e.shiftKey) setOvProp(o, 'rot', kv.rot + (e.deltaY > 0 ? 5 : -5));
+    else setOvProp(o, 'scale', M.clamp(kv.scale * (e.deltaY > 0 ? 0.93 : 1.07), 0.1, 6));
+    drawNow();
+  }, { passive: false });
+  cv.addEventListener('dblclick', (e) => {
+    const id = hitOverlay(stagePoint(e));
+    if (id) { select('ov', id); if (S.narrow) setSide('insp'); }
+  });
+}
+
+function setDrawMode(on) {
+  S.drawMode = !!on;
+  S.root.classList.toggle('drawing', S.drawMode);
+  S.ui.drawBtn?.classList.toggle('on', S.drawMode);
+  if (S.drawMode) { pause(); if (S.keyCap) setKeyCap(false); toast(t('mv_draw_hint'), 'info', 3500); }
+  if (S.libTab === 'elements') renderLib();
+}
+function startDraw(e, pt) {
+  e.preventDefault();
+  const cv = S.canvas;
+  try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
+  const pts = [[pt.x / pt.W, pt.y / pt.H]];
+  const x = cv.getContext('2d');
+  const U = Math.min(pt.W, pt.H);
+  const col = S.drawColor || '#ff3b30';
+  const mv = (ev) => {
+    const p2 = stagePoint(ev);
+    const last = pts[pts.length - 1];
+    const q = [p2.x / p2.W, p2.y / p2.H];
+    if (Math.hypot((q[0] - last[0]) * p2.W, (q[1] - last[1]) * p2.H) < 2) return;
+    x.save(); x.strokeStyle = col; x.lineWidth = 0.008 * U; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(last[0] * p2.W, last[1] * p2.H); x.lineTo(p2.x, p2.y); x.stroke(); x.restore();
+    pts.push(q);
+  };
+  const up = () => {
+    cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up);
+    if (pts.length < 2) { requestRender(); return; }
+    const r4 = (v) => Math.round(v * 10000) / 10000;
+    addOverlay('draw', { pts: pts.map(([a, b]) => [r4(a), r4(b)]), color: col, len: 4 });
+  };
+  cv.addEventListener('pointermove', mv);
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+}
+
+// Captura de atalhos: cada combinação pressionada vira um elemento "teclas" no tempo atual.
+function setKeyCap(on) {
+  S.keyCap = !!on;
+  S.root.classList.toggle('keycap', S.keyCap);
+  S.ui.keyBtn?.classList.toggle('on', S.keyCap);
+  if (S.keyCap) { if (S.drawMode) setDrawMode(false); toast(t('mv_keycap_hint'), 'info', 5000); }
+  if (S.libTab === 'elements') renderLib();
+}
+function captureKey(e) {
+  const k = e.key;
+  if (k === 'Escape') { setKeyCap(false); e.preventDefault(); e.stopPropagation(); return true; }
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(k)) return true;
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const parts = [];
+  if (e.ctrlKey) parts.push(mac ? '⌃' : 'Ctrl');
+  if (e.metaKey) parts.push(mac ? '⌘' : 'Win');
+  if (e.altKey) parts.push(mac ? '⌥' : 'Alt');
+  if (e.shiftKey && (k.length > 1 || parts.length)) parts.push(mac ? '⇧' : 'Shift');
+  const names = { ' ': 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: 'Enter', Backspace: '⌫', Delete: 'Del', Tab: 'Tab' };
+  parts.push(names[k] || (k.length === 1 ? k.toUpperCase() : k));
+  e.preventDefault(); e.stopPropagation();
+  const o = addOverlay('keys', { keys: parts.join(' + '), len: 1.6 }, { select: false });
+  if (!S.playing) seek(Math.min(M.totalLength(S.p), o.start + 1.6));
+  return true;
+}
