@@ -68,6 +68,29 @@ const AUDIO = new Set(['mp3', 'flac', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac',
 const extOf = (f) => (/\.([^.\\/]+)$/.exec(f)?.[1] || '').toLowerCase();
 const baseName = (f) => String(f).split(/[\\/]/).pop();
 
+const IMG = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
+// Lista de compartilhamento: pastas com arquivos de áudio (e capas).
+function parseShares(raw) {
+  const z = new Reader(raw);
+  const dirs = [];
+  try {
+    const nd = z.u32();
+    for (let d = 0; d < nd && z.left() > 0; d++) {
+      const dir = z.str(); const nf = z.u32();
+      const files = [];
+      for (let i = 0; i < nf; i++) {
+        z.u8(); const name = z.str(); const size = z.u64(); z.str(); const na = z.u32();
+        const at = {};
+        for (let k = 0; k < na; k++) { const ty = z.u32(); at[ty] = z.u32(); }
+        const ext = extOf(name);
+        if (AUDIO.has(ext) || IMG.has(ext)) files.push({ name: baseName(name), size, ext, bitrate: at[0] || 0, duration: at[1] || 0, vbr: !!at[2], sampleRate: at[4] || 0, bitDepth: at[5] || 0 });
+      }
+      if (files.some((f) => AUDIO.has(f.ext))) dirs.push({ dir, files });
+    }
+  } catch { /* lista truncada: usa o que foi lido */ }
+  return dirs;
+}
+
 class P2P extends EventEmitter {
   constructor({ downloadsDir }) {
     super();
@@ -82,6 +105,8 @@ class P2P extends EventEmitter {
     this.pendingIndirect = new Map(); // token -> { user, type, resolve }
     this.transfers = new Map();    // id -> transferência
     this.addrWaiters = new Map();  // usuário -> [resolve]
+    this.shares = new Map();       // usuário -> { at, dirs } (pastas compartilhadas)
+    this.browseWaiters = new Map(); // usuário -> [resolve]
   }
   token() { this.tokenSeq = (this.tokenSeq + 1) % 2 ** 31; return this.tokenSeq; }
   status() {
@@ -279,6 +304,15 @@ class P2P extends EventEmitter {
       const file = r.str(); const reason = code === 50 && r.left() >= 4 ? r.str() : 'failed';
       const t = [...this.transfers.values()].find((x) => x.user === user && x.file === file && !x.finished);
       if (t) { t.state = 'error'; t.error = reason; t.finished = true; this.emit('transfer', this.pub(t)); }
+    } else if (code === 5) { // lista de pastas e arquivos de um usuário (compactada)
+      zlib.inflate(body, (err, raw) => {
+        const ws = this.browseWaiters.get(user) || [];
+        this.browseWaiters.delete(user);
+        if (err) { ws.forEach((fn) => fn({ ok: false, error: 'browse' })); return; }
+        const dirs = parseShares(raw);
+        this.shares.set(user, { at: Date.now(), dirs });
+        ws.forEach((fn) => fn({ ok: true, user, dirs }));
+      });
     } else if (code === 4) { // pedem nossa lista de arquivos: vazia
       sock.write(frame32(5, zlib.deflateSync(new Writer().u32(0).u32(0).u32(0).buf())));
     } else if (code === 15) { // informações do usuário
@@ -338,6 +372,23 @@ class P2P extends EventEmitter {
     this.send(26, new Writer().u32(token).str(query).buf());
     return { ok: true, token };
   }
+  // Explorar as pastas compartilhadas de um usuário.
+  async browse(user, fresh = false) {
+    if (this.state !== 'online') return { ok: false, error: 'offline' };
+    const cached = this.shares.get(user);
+    if (cached && !fresh && Date.now() - cached.at < 15 * 60 * 1000) return { ok: true, user, dirs: cached.dirs };
+    let sock;
+    try { sock = await this.peerConn(user); } catch (e) { return { ok: false, error: String(e.message || e) }; }
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+      const timer = setTimeout(() => fin({ ok: false, error: 'timeout' }), 120000);
+      const ws = this.browseWaiters.get(user) || [];
+      ws.push(fin);
+      this.browseWaiters.set(user, ws);
+      sock.write(frame32(4));
+    });
+  }
   async download({ user, file, size }, destDir, prev = null) {
     const dir = destDir || this.downloadsDir;
     await fsp.mkdir(dir, { recursive: true });
@@ -379,4 +430,4 @@ class P2P extends EventEmitter {
   clearDone() { for (const [id, t] of this.transfers) if (t.finished) this.transfers.delete(id); return true; }
 }
 
-module.exports = { P2P, Writer, Reader, frame32, frame8, framer };
+module.exports = { parseShares, P2P, Writer, Reader, frame32, frame8, framer };

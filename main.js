@@ -690,7 +690,12 @@ handle('p2p:login', async (user, pass, opts = {}) => {
 handle('p2p:logout', () => { getP2P().logout(); return true; });
 handle('p2p:forget', async () => { const k = loadKeys(); delete k.p2pUser; delete k.p2pPass; await saveKeys(k); getP2P().logout(); return true; });
 handle('p2p:search', (q) => getP2P().search(String(q || '').slice(0, 200)));
-handle('p2p:download', (item, dir) => getP2P().download(item, dir));
+handle('p2p:browse', (user, fresh) => getP2P().browse(String(user || '').trim(), !!fresh));
+// sub: subpasta (ex.: "Artista - Álbum/CD1") dentro da pasta de downloads P2P.
+handle('p2p:download', (item, sub) => {
+  const parts = String(sub || '').split(/[\\/]/).map((x) => x.replace(/[<>:"|?*\0]/g, '_').replace(/^\.+$/, '').trim()).filter(Boolean);
+  return getP2P().download(item, parts.length ? path.join(getP2P().downloadsDir, ...parts) : null);
+});
 handle('p2p:cancel', (id) => getP2P().cancel(id));
 handle('p2p:retry', (id) => getP2P().retry(id));
 handle('p2p:clear', () => getP2P().clearDone());

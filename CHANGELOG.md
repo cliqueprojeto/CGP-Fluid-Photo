@@ -3,6 +3,13 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.1] - 2026-12-14
+
+### Rede P2P
+- **Três modos de ver os resultados**: **Faixas**, **Álbuns** (resultados agrupados por pasta, com qualidade, nº de faixas, tamanho total e lista expansível) e **Pastas**.
+- **Explorar as pastas de qualquer usuário**: navegue pelo compartilhamento inteiro com trilha de pastas, veja subpastas (CD1, CD2…) e baixe uma faixa, a pasta atual ou **tudo com subpastas**.
+- Álbuns baixados vão para uma **pasta própria** com o nome do álbum, mantendo as subpastas.
+
 ## [2.5.0] - 2026-12-14
 
 ### Editor de Filmes
