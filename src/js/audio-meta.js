@@ -617,7 +617,9 @@ export function parseLRC(text) {
 const NOTES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
 
-export const CHORD_RE = /\b([A-G](?:#|b)?(?:m|maj|min|dim|aug|sus|add)?(?:\d{1,2}M?)?(?:[+-]\d)?(?:\/[A-G](?:#|b)?)?)\b/g;
+const CHORD_CORE = String.raw`[A-G](?:#|b)?(?:maj|min|mi|m|dim|aug|sus|add|º|°|ø|\+)?(?:\d{1,2}M?)?(?:(?:sus|add|maj)?(?:[#b+-]?\d{1,2})|M|\+)*(?:\((?:[#b+-]?\d{1,2}M?[,/ ]?)+\))?(?:\/[A-G](?:#|b)?)?`;
+export const CHORD_RE = new RegExp(`(?<![\\w#])(${CHORD_CORE})(?![\\w#(])`, 'g');
+const CHORD_TOKEN_RE = new RegExp(`^${CHORD_CORE}$`);
 
 // Posições das 6 cordas (E A D G B e): -1 = abafada (X), 0 = solta (O), >0 = casa.
 export const CHORD_DB = {
@@ -651,7 +653,7 @@ export function isChordLine(line) {
   if (!tokens.length) return false;
   let hits = 0;
   for (const tk of tokens) {
-    if (/^[A-G](?:#|b)?(?:m|maj|min|dim|aug|sus|add)?(?:\d{1,2}M?)?(?:[+-]\d)?(?:\/[A-G](?:#|b)?)?$/.test(tk)) hits++;
+    if (CHORD_TOKEN_RE.test(tk)) hits++;
   }
   return hits > 0 && hits / tokens.length >= 0.6;
 }
