@@ -109,11 +109,14 @@ async function init() {
   app.hooks.animPreview = animPreview;
   app.hooks.renderAnimBar = renderAnimBar;
   initTouch({ back: goBack, forward: goForward });
-  await refreshSources(true);
-  const pending = await P.pendingFiles();
-  if (pending.length) await openTargets(pending);
-  else setMode(app.images.length ? 'gallery' : 'gallery');
+  // Mostra a janela antes de ler as pastas: com milhares de fotos e vídeos (Android),
+  // esperar a leitura completa deixava a tela escura e parecendo travada.
+  setMode('gallery');
   document.body.classList.remove('booting');
+  const scan = refreshSources(true).catch((err) => console.error(err));
+  const pending = await P.pendingFiles().catch(() => []);
+  await scan;
+  if (pending.length) await openTargets(pending);
   // Atualiza posição das caixas de rostos ao dar zoom/pan no visualizador.
   on('rendered', () => { if (app.faceTagMode && app.doc && app.mode === 'viewer') People.renderFacesOverlay(app.doc, { active: true, onChange: onFaceTagChange }); });
   // macOS: verifica acesso às pastas padrão e oferece botão rápido para liberar permissões.
@@ -992,7 +995,8 @@ function marksMenu(paths) {
 async function refreshSources(quiet) {
   for (const s of app.sources) {
     if (s.temp) continue;
-    s.items = await P.fs.list(s.path, s.recursive);
+    // Uma pasta que sumiu ou perdeu a permissão não impede as outras de abrir.
+    try { s.items = await P.fs.list(s.path, s.recursive) || []; } catch (err) { console.error(err); s.items = s.items || []; }
   }
   P.fs.watchSources?.(app.sources.filter((s) => !s.temp).map((s) => s.path));
   app.images = currentList();
