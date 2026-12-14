@@ -8,6 +8,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
+const crypto = require('node:crypto');
 const net = require('node:net');
 const { execFile } = require('node:child_process');
 
@@ -654,6 +655,46 @@ handle('net:fetch-text', async (url) => {
     return { ok: r.ok, status: r.status, text: text && text.length < 16e6 ? text : null };
   } catch (e) { return { ok: false, error: String(e) }; }
 });
+
+// ---------- Rede P2P de músicas (busca e download entre usuários) ----------
+let p2p = null;
+function getP2P() {
+  if (p2p) return p2p;
+  const { P2P } = require('./p2p.js');
+  let music = HOME;
+  try { music = app.getPath('music'); } catch { /* sem pasta Músicas */ }
+  p2p = new P2P({ downloadsDir: path.join(music, 'GCP-Fluid P2P') });
+  const fwd = (type) => (data) => { try { win?.webContents.send('p2p-event', { type, data }); } catch { /* janela fechada */ } };
+  p2p.on('status', fwd('status'));
+  p2p.on('results', fwd('results'));
+  p2p.on('transfer', fwd('transfer'));
+  p2p.on('error', fwd('error'));
+  return p2p;
+}
+handle('p2p:status', () => ({ ...getP2P().status(), hasAccount: !!loadKeys().p2pUser, savedUser: loadKeys().p2pUser || '', dir: getP2P().downloadsDir }));
+handle('p2p:login', async (user, pass, opts = {}) => {
+  const k = loadKeys();
+  if (opts.auto && !k.p2pUser) {
+    // Conta própria gerada na primeira entrada (a rede cria a conta no primeiro login).
+    k.p2pUser = `gcpfluid_${crypto.randomBytes(4).toString('hex')}`;
+    k.p2pPass = crypto.randomBytes(12).toString('base64url');
+    await saveKeys(k);
+  }
+  const u = String(user || k.p2pUser || '').trim();
+  const p = String(pass || k.p2pPass || '');
+  if (!u || !p) return { ok: false, error: 'no-account' };
+  const r = await getP2P().login(u, p);
+  if (r.ok && (user || pass)) { k.p2pUser = u; k.p2pPass = p; await saveKeys(k); }
+  return r;
+});
+handle('p2p:logout', () => { getP2P().logout(); return true; });
+handle('p2p:forget', async () => { const k = loadKeys(); delete k.p2pUser; delete k.p2pPass; await saveKeys(k); getP2P().logout(); return true; });
+handle('p2p:search', (q) => getP2P().search(String(q || '').slice(0, 200)));
+handle('p2p:download', (item, dir) => getP2P().download(item, dir));
+handle('p2p:cancel', (id) => getP2P().cancel(id));
+handle('p2p:retry', (id) => getP2P().retry(id));
+handle('p2p:clear', () => getP2P().clearDone());
+app.on('will-quit', () => { try { p2p?.logout(); } catch { /* ok */ } });
 
 // Motor de download embutido, tags, volumes externos e páginas de cifras: media-tools.js
 require('./media-tools.js')({ handle, getWin: () => win, profileDir: PROFILE_DIR, listMedia: (dir, rec) => listImages(dir, rec) });

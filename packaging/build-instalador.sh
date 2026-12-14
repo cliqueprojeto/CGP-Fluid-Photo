@@ -15,7 +15,7 @@ mkdir -p "$PKG/app" "$PKG/icons" "$OUT"
 rm -f "$OUT"/Instalar-GCP-* "$OUT"/GCP-*.run "$OUT"/gcp-*.tar.gz "$OUT/SHA256SUMS"
 
 echo "▸ Montando o pacote $VERSION"
-cp main.js preload.js updater.js media-tools.js package.json LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md "$PKG/app/"
+cp main.js preload.js updater.js media-tools.js p2p.js package.json LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md "$PKG/app/"
 cp -r src "$PKG/app/src"
 cp -r licenses "$PKG/app/licenses"
 if [ -d vendor/bin ]; then mkdir -p "$PKG/app/vendor" && cp -r vendor/bin "$PKG/app/vendor/bin"; fi

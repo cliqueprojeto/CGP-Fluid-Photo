@@ -76,6 +76,7 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
     segmented([
       { value: 'download', label: t('yt_tab_download'), icon: 'download' },
       { value: 'rebalance', label: t('yt_tab_rebalance'), icon: 'sliders' },
+      ...(P?.p2p ? [{ value: 'p2p', label: t('p2p_tab'), icon: 'globe' }] : []),
     ], st.tab, (v) => { st.tab = v; stopRebalanceAudio(); onRefresh(); }),
     h('span', { class: 'grow' }),
     st.status ? h('div', { class: 'row gap-sm' },
@@ -90,6 +91,12 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
           onRefresh();
         } finally { b.done(); }
       }, 'ghost xs') : null) : null);
+
+  if (st.tab === 'p2p') {
+    const holder = h('div', { class: 'col gap' }, header, h('p', { class: 'muted small' }, t('p2p_loading')));
+    import('./p2p-ui.js').then((M) => holder.replaceChildren(header, M.renderP2P({ onRefresh, onMediaAdded, onOpenMedia })));
+    return holder;
+  }
 
   if (st.tab === 'download') {
     if (!hasDesktopYT) {

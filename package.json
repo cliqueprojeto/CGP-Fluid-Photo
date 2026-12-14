@@ -47,6 +47,7 @@
       "preload.js",
       "updater.js",
       "media-tools.js",
+      "p2p.js",
       "src/**/*",
       "licenses/**/*",
       "CHANGELOG.md",
