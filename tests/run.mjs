@@ -1097,5 +1097,23 @@ await test('fades, ímã, corte limpo e tempo preciso', () => {
   assert.equal(AEM.fmtPrecise(62500, 1000), '1:02.500');
 });
 
+const TWR = await import(path.join(JS, 'tag-writer.js'));
+await test('gravação de tags sem programas externos (FLAC e MP3)', () => {
+  // FLAC mínimo: STREAMINFO (34 bytes) + quadro de áudio fictício
+  const flac = new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 34, ...new Array(34).fill(1), 0xff, 0xf8, 1, 2, 3]);
+  const out = TWR.writeFlac(flac, { title: 'Ação', track: '3/10', album: 'Álbum' }, { coverBytes: new Uint8Array([0xff, 0xd8, 1, 2]) });
+  const cm = TWR.flacComments(out);
+  assert.ok(cm.includes('TITLE=Ação') && cm.includes('TRACKNUMBER=3') && cm.includes('TRACKTOTAL=10') && cm.includes('ALBUM=Álbum'));
+  assert.deepEqual([...out.slice(-5)], [0xff, 0xf8, 1, 2, 3]);
+  const again = TWR.writeFlac(out, { title: 'Novo' });
+  const cm2 = TWR.flacComments(again);
+  assert.ok(cm2.includes('TITLE=Novo') && !cm2.includes('TITLE=Ação') && cm2.includes('ALBUM=Álbum'));
+  const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 9, 9, 9]);
+  const m = TWR.writeMp3(mp3, { title: 'Olá', artist: 'Eu' });
+  assert.equal(String.fromCharCode(m[0], m[1], m[2]), 'ID3');
+  assert.deepEqual([...m.slice(-7)], [...mp3]);
+  assert.equal(TWR.canWriteJS('a.M4A'), false);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

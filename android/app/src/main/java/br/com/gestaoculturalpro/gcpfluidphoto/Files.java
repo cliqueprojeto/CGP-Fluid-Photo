@@ -251,6 +251,49 @@ final class Files {
         return null;
     }
 
+    /** Tamanho em bytes (arquivo comum ou conteúdo do Android); -1 se desconhecido. */
+    long sizeOf(String p) {
+        if (p == null) return -1;
+        if (!isContent(p)) { File f = new File(p); return f.isFile() ? f.length() : -1; }
+        try (android.content.res.AssetFileDescriptor afd = cr.openAssetFileDescriptor(contentUri(p), "r")) {
+            if (afd == null) return -1;
+            long n = afd.getLength();
+            if (n < 0 && afd.getParcelFileDescriptor() != null) n = afd.getParcelFileDescriptor().getStatSize();
+            return n;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** Abre já posicionado no byte {@code start} (para pedidos parciais de vídeo e áudio). */
+    InputStream openAt(String p, long start) throws IOException {
+        InputStream in;
+        if (isContent(p)) {
+            android.content.res.AssetFileDescriptor afd = cr.openAssetFileDescriptor(contentUri(p), "r");
+            if (afd == null) throw new FileNotFoundException(p);
+            in = afd.createInputStream();
+        } else {
+            in = new FileInputStream(p);
+        }
+        long skipped = 0;
+        while (skipped < start) {
+            long s = in.skip(start - skipped);
+            if (s <= 0) break;
+            skipped += s;
+        }
+        return in;
+    }
+
+    /** Tipo do arquivo: pela extensão e, se não houver, pelo que o Android informa. */
+    String typeOf(String p) {
+        String m = MIME.get(ext(p));
+        if (m == null && isContent(p)) {
+            try { m = cr.getType(contentUri(p)); } catch (Exception ignored) { }
+        }
+        if ("video/x-matroska".equals(m)) m = "video/webm";
+        return m == null ? "application/octet-stream" : m;
+    }
+
     InputStream open(String p) throws IOException {
         if (p == null) throw new FileNotFoundException();
         if (isContent(p)) {
@@ -268,7 +311,7 @@ final class Files {
         if (isContent(dir)) {
             Uri u = contentUri(dir);
             // Só pastas (árvores) do seletor são listadas; um documento solto não tem "pasta".
-            if (u.getPath() != null && u.getPath().startsWith("/tree/") && !u.getPath().contains("/document/")) listTree(u, out);
+            if (u.getPath() != null && u.getPath().startsWith("/tree/") && !u.getPath().contains("/document/")) listTree(u, DocumentsContract.getTreeDocumentId(u), recursive, 0, out);
             return out;
         }
         walk(new File(dir), recursive, 0, out);
@@ -290,22 +333,47 @@ final class Files {
         }
     }
 
-    private void listTree(Uri tree, JSONArray out) throws JSONException {
-        String docId = DocumentsContract.getTreeDocumentId(tree);
+    /** Lista uma pasta escolhida no seletor (e as subpastas, se pedido). */
+    private void listTree(Uri tree, String docId, boolean recursive, int depth, JSONArray out) throws JSONException {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_MIME_TYPE};
+        java.util.List<String> subdirs = new java.util.ArrayList<>();
         try (Cursor c = cr.query(children, cols, null, null, null)) {
             if (c == null) return;
             String parent = tree.toString() + "#/" + nameOf(docId.replace(':', '/'));
             while (c.moveToNext()) {
                 String name = c.getString(1);
-                if (name == null || !IMAGE_EXT.contains(ext(name))) continue;
+                String mime = c.isNull(4) ? "" : c.getString(4);
+                if (name == null || name.startsWith(".")) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { subdirs.add(c.getString(0)); continue; }
+                boolean known = IMAGE_EXT.contains(ext(name));
+                // Sem extensão conhecida (ex.: arquivos de mensageiros): vale o tipo informado pelo sistema.
+                if (!known && (mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/"))) {
+                    String e = extFromMime(mime);
+                    if (e != null) { name = name + "." + e; known = true; }
+                }
+                if (!known) continue;
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
                 out.put(new JSONObject().put("path", doc.toString() + "#/" + name.replace('#', '_')).put("name", name)
                         .put("size", c.getLong(2)).put("mtime", c.getLong(3)).put("dir", parent));
             }
         } catch (Exception ignored) { }
+        if (recursive && depth < 6) {
+            for (String sub : subdirs) {
+                if (out.length() >= 20000) break;
+                listTree(tree, sub, true, depth + 1, out);
+            }
+        }
+    }
+
+    static String extFromMime(String mime) {
+        for (Map.Entry<String, String> e : MIME.entrySet()) {
+            if (e.getValue().equals(mime) && IMAGE_EXT.contains(e.getKey())) return e.getKey();
+        }
+        if ("video/x-matroska".equals(mime)) return "mkv";
+        if ("audio/mpeg".equals(mime)) return "mp3";
+        return null;
     }
 
     JSONObject stat(String p) throws Exception {

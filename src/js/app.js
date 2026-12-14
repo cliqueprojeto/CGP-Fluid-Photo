@@ -305,7 +305,7 @@ function renderSidebar() {
   const photoCount = countKind('photo');
   const peopleCount = People.listPeople().length;
   const srcItem = (id, ic, label, count, extra, more = {}) => h('button', { class: `nav-item ${app.source === id ? 'on' : ''}`, onclick: () => selectSource(id), ...more, title: typeof label === 'string' ? label : '' },
-    iconEl(ic, 16), h('span', { class: 'grow ellipsis' }, label), count !== undefined ? h('span', { class: 'count' }, count) : null, extra || null);
+    typeof ic === 'string' ? iconEl(ic, 16) : ic, h('span', { class: 'grow ellipsis' }, label), count !== undefined ? h('span', { class: 'count' }, count) : null, extra || null);
   const toolTile = (ic, shortLabel, title, fn, active = false) => h('button', {
     class: `side-tool-tile ${active ? 'on' : ''}`,
     title,
@@ -356,7 +356,7 @@ function renderSidebar() {
         iconBtn('zap', t('lib_automap_hint'), () => toggleAutoMapMedia(), `xs ${app.settings.autoMapMedia ? 'on' : ''}`),
         allItems.length ? iconBtn('folder', t('org_title'), () => Conv.openFolderOrganizer(allItems, { onDone: () => refreshSources(true) }), 'xs') : null,
         iconBtn('refresh', t('refresh'), () => refreshSources(true), 'xs')),
-      app.sources.map((s) => srcItem(s.path, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : s.path === app.info.music ? 'music' : 'folder', s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
+      app.sources.map((s) => srcItem(s.path, folderThumb(s, s.temp ? 'fileImage' : s.path === app.info.camera ? 'camera' : s.path === app.info.music ? 'music' : 'folder'), s.temp ? t('opened_files') : folderLabel(s.path), s.items.length,
         iconBtn('x', t('remove_folder'), (e) => { e.stopPropagation(); removeSource(s.path); }, 'xs hover-only')))),
     h('nav', { class: 'side-nav compact' },
       footIcon('ai', t('ai_and_models'), () => openAISetup()),
@@ -368,6 +368,15 @@ function renderSidebar() {
     h('div', { class: 'side-foot compact' },
       h('span', { class: 'version' }, `v${app.info.version}`),
       h('a', { class: 'side-credit-link', href: '#', onclick: (e) => { e.preventDefault(); P.open('https://www.gestaoculturalpro.com.br'); } }, 'Bruno Albertini')));
+}
+
+// Prévia da pasta: a primeira foto ou vídeo dela (o ícone fica por baixo enquanto carrega).
+function folderThumb(src, ic) {
+  const first = src.items.find((x) => !Media.isAudio(x.name) && !/\.svg$/i.test(x.name));
+  if (!first) return iconEl(ic, 16);
+  const img = thumbImg(first);
+  img.onerror = () => img.remove();
+  return h('span', { class: 'nav-thumb' }, iconEl(ic, 14), img);
 }
 
 // Pastas padrão do Android com nome traduzido; as demais pelo nome da pasta.
@@ -1133,6 +1142,8 @@ async function pumpThumbs() {
           url = await Media.videoThumb(item);
           const badge = img.parentElement?.querySelector('.tile-vid-badge');
           if (badge && item.duration) badge.textContent = `▶ ${Media.fmtDuration(item.duration)}`;
+        } else if (P.thumbURL && (url = await Media.nativeThumb(item))) {
+          // Android: miniatura do sistema, sem trazer a foto inteira para a página.
         } else {
           const bytes = await P.fs.read(item.path);
           const blob = new Blob([bytes], { type: item.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : '' });
@@ -1587,6 +1598,7 @@ function openMovie(items = selItems(), opts = {}) {
   return import('./movie.js').then((Mv) => Mv.openMovieEditor({
     items,
     magic: opts.magic,
+    side: opts.side,
     hooks: {
       currentList: () => app.images,
       openStudio: (o) => openStudio(o),
@@ -1667,6 +1679,16 @@ async function confirmLeaveAll() {
 }
 
 function openVideoItem(it, i, mode = 'viewer') {
+  // "Editar" num vídeo abre o Editor de Filmes (linha do tempo com cortes,
+  // trechos e transições). O editor rápido continua a um toque de distância.
+  if (mode === 'edit' && !app.quickVideoEdit && app.settings.videoEditor !== 'quick') {
+    openVideoItem(it, i, 'viewer');
+    openMovie([it], { side: 'tl' }).then(() => toast(t('mv_opened_timeline'), 'info', 6000, [{
+      label: t('mv_quick_editor'),
+      onClick: async () => { (await import('./movie.js')).closeMovie(); app.quickVideoEdit = true; try { openVideoItem(it, i, 'edit'); } finally { app.quickVideoEdit = false; } },
+    }]));
+    return;
+  }
   app.doc = null;
   app.index = i;
   app.mode = mode === 'gallery' ? 'viewer' : mode;
@@ -1731,7 +1753,7 @@ async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode)
     const kind = raw ? null : animatedKind(bytes);
     let anim = null;
     if (kind) { try { anim = await decodeAnimated(bytes, kind); } catch (err) { console.warn('anim', err); } }
-    try { canvas = anim ? anim.frames[0] : await decodeBytes(bytes, it.name); } finally { rb?.done(); }
+    try { canvas = anim ? anim.frames[0] : await decodeBytes(bytes, it.name).catch((e) => nativeDecode(it, e)); } finally { rb?.done(); }
     const doc = new Doc(canvas, { name: it.name, path: it.path, size: it.size || bytes.length, mtime: it.mtime, raw: raw || undefined });
     if (anim) doc.anim = { frames: anim.frames, delays: anim.delays, ref: canvas };
     if (app.animPlaying) animPreview(false);
@@ -1747,6 +1769,18 @@ async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode)
     showError(err, `${t('cannot_open')} ${it.name}`);
   }
   void b;
+}
+
+// Formato que a página não abre (HEIC, alguns DNG/AVIF): no Android o sistema decodifica.
+async function nativeDecode(it, err) {
+  if (!P.thumbURL) throw err;
+  const r = await fetch(P.thumbURL(it.path, 1600)).catch(() => null);
+  if (!r?.ok) throw err;
+  const bmp = await createImageBitmap(await r.blob());
+  const c = makeCanvas(bmp.width, bmp.height);
+  ctx2d(c).drawImage(bmp, 0, 0);
+  bmp.close?.();
+  return c;
 }
 
 async function newCollage(items = [], preset) {

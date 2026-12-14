@@ -627,7 +627,7 @@ function select(type, id) {
   S.sel = type ? { type, id } : null;
   renderTimeline();
   renderInspector();
-  if (S.narrow && type) setSide('insp');
+  if (S.narrow && type && S.side !== 'tl') setSide('insp');
 }
 
 async function makeClipFrom(it, opts = {}) {
@@ -698,7 +698,7 @@ export async function openMovieEditor(opts = {}) {
     pool,
     t: 0, playing: false, sel: null, pps: 60,
     undo: [], redo: [], vids: new Map(), auds: new Map(), layers: [],
-    ui: {}, side: 'lib', libTab: 'media', narrow: window.innerWidth < 900,
+    ui: {}, side: opts.side || 'lib', libTab: 'media', narrow: window.innerWidth < 900,
   };
   let resumed = false;
   if (!items.length) {
@@ -774,7 +774,7 @@ function buildUI() {
         iconBtn('maximize', t('mv_fullscreen'), () => { if (document.fullscreenElement) document.exitFullscreen?.(); else S.ui.stageBox.requestFullscreen?.(); }))));
   S.ui.lib = h('aside', { class: 'mv-lib' });
   S.ui.insp = h('aside', { class: 'mv-insp' });
-  S.ui.sideTabs = segmented([{ value: 'lib', label: t('mv_side_media'), icon: 'image' }, { value: 'insp', label: t('mv_side_adjust'), icon: 'sliders' }], S.side, (v) => setSide(v), 'mv-side-tabs');
+  S.ui.sideTabs = segmented([{ value: 'lib', label: t('mv_side_media'), icon: 'image' }, { value: 'insp', label: t('mv_side_adjust'), icon: 'sliders' }, { value: 'tl', label: t('mv_side_timeline'), icon: 'film' }], S.side, (v) => setSide(v), 'mv-side-tabs');
   const main = h('div', { class: 'mv-main' }, S.ui.lib, stage, S.ui.sideTabs, S.ui.insp);
   S.ui.tl = h('section', { class: 'mv-tl' });
   root.append(top, main, S.ui.tl);
@@ -836,7 +836,9 @@ function setSide(v) {
   S.side = v;
   S.root.classList.toggle('side-lib', v === 'lib');
   S.root.classList.toggle('side-insp', v === 'insp');
+  S.root.classList.toggle('side-tl', v === 'tl');
   S.ui.sideTabs.set(v);
+  requestAnimationFrame(() => resizeStage());
 }
 
 function resizeStage() {

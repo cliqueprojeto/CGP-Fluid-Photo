@@ -136,6 +136,8 @@
       exists: call('fs.exists'),
     },
     mediaURL: (p) => `${ORIGIN}/__fs/read?p=${encodeURIComponent(String(p || ''))}`,
+    // Miniatura nativa (quadro de vídeo ou imagem reduzida, inclusive HEIC/DNG).
+    thumbURL: (p, s = 360) => `${ORIGIN}/__fs/thumb?s=${s}&p=${encodeURIComponent(String(p || ''))}`,
     logError: call('log.error'),
     clip: { readImage: call('clip.readImage'), writeImage: call('clip.writeImage'), writeText: call('clip.writeText'), writeFiles: call('clip.writeFiles') },
     whatsapp: call('whatsapp'),

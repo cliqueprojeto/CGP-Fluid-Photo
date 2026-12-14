@@ -3,6 +3,7 @@
 // mostra a correspondência faixa a faixa antes de aplicar; as tags podem ser gravadas dentro
 // dos arquivos (sem recomprimir o áudio) e as originais podem ser restauradas.
 import * as M from './music.js';
+import * as TW from './tag-writer.js';
 import { discOrder, albumKey } from './music-library.js';
 import { normText, qualityOf } from './audio-meta.js';
 import { fmtDuration } from './media.js';
@@ -84,7 +85,19 @@ let canWriteCache = null;
 export async function canWriteTags() {
   if (canWriteCache !== null) return canWriteCache;
   try { canWriteCache = !!(P().tags?.canWrite && await P().tags.canWrite()); } catch { canWriteCache = false; }
+  // Sem o conversor (ex.: Android): MP3 e FLAC são gravados direto pelo app.
+  if (!canWriteCache && P().fs?.write && P().fs?.read) canWriteCache = 'js';
   return canWriteCache;
+}
+// Grava as tags no próprio arquivo sem programas externos (MP3/FLAC).
+async function writeTagsJS(path, tags, opts) {
+  if (!TW.canWriteJS(path)) return { ok: false, reason: 'format' };
+  const bytes = await P().fs.read(path);
+  const out = TW.writeTagsBytes(path, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), tags, opts);
+  if (!out) return { ok: false, reason: 'format' };
+  const dest = await P().fs.write(path, out);
+  // No Android, um local sem permissão de escrita vira cópia em outra pasta: não conta como gravado.
+  return { ok: dest == null || dest === true || dest === path, js: true };
 }
 
 /**
@@ -111,11 +124,17 @@ export async function applyChanges(changes, { writeFiles = false, cover = null, 
         for (const k of ['title', 'artist', 'albumArtist', 'album', 'year', 'genre', 'composer', 'comment']) if (k in patch) tags[k] = patch[k] ?? '';
         if ('track' in patch || 'trackTotal' in patch) tags.track = cur.track ? `${parseInt(cur.track, 10) || cur.track}${cur.trackTotal ? `/${cur.trackTotal}` : ''}` : '';
         if ('disc' in patch) tags.disc = cur.disc || '';
+        const wopts = { coverBytes: coverBytes || undefined, removeCover: !!cover?.remove, keepMtime: true };
         try {
-          const r = await P().tags.write(item.path, tags, { coverBytes: coverBytes || undefined, removeCover: !!cover?.remove, keepMtime: true });
-          wrote = !!r?.ok;
-          if (!wrote) console.warn('tags', item.path, r);
+          if (P().tags?.write) {
+            const r = await P().tags.write(item.path, tags, wopts);
+            wrote = !!r?.ok;
+            if (!wrote) console.warn('tags', item.path, r);
+          }
         } catch (err) { console.warn('tags', err); }
+        if (!wrote) {
+          try { wrote = !!(await writeTagsJS(item.path, tags, wopts))?.ok; } catch (err) { console.warn('tags js', err); }
+        }
         if (!wrote) failed++;
       }
       M.setTrackMeta(item.path, full, { persistOverride: !wrote });

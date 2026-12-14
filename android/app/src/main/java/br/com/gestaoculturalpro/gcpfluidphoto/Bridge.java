@@ -49,6 +49,7 @@ public final class Bridge {
     final Ai ai;
     final Updates updates;
     final Net net;
+    final Thumbs thumbs;
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Map<String, ByteArrayOutputStream> blobs = new ConcurrentHashMap<>();
     private final Map<String, byte[]> mem = new ConcurrentHashMap<>();
@@ -62,6 +63,7 @@ public final class Bridge {
         this.ai = new Ai(keys);
         this.updates = new Updates(act);
         this.net = new Net(act);
+        this.thumbs = new Thumbs(act, files);
     }
 
     static String version(Context c) {
@@ -182,27 +184,34 @@ public final class Bridge {
                         if ("range".equalsIgnoreCase(en.getKey())) { range = en.getValue(); break; }
                     }
                 }
-                if (range != null && range.startsWith("bytes=") && !Files.isContent(p)) {
-                    File f = new File(p);
-                    if (!f.isFile()) return notFound(headers);
-                    long total = f.length();
+                String type = files.typeOf(p);
+                long total = files.sizeOf(p);
+                if (total < 0 && !Files.isContent(p)) return notFound(headers);
+                if (range != null && range.startsWith("bytes=") && total > 0) {
                     String spec = range.substring(6).trim();
+                    int comma = spec.indexOf(',');
+                    if (comma >= 0) spec = spec.substring(0, comma).trim();
                     int dash = spec.indexOf('-');
-                    long start = dash > 0 ? Long.parseLong(spec.substring(0, dash)) : 0;
-                    long end = (dash >= 0 && dash + 1 < spec.length()) ? Math.min(total - 1, Long.parseLong(spec.substring(dash + 1))) : total - 1;
+                    long start, end;
+                    try {
+                        if (dash == 0) { // sufixo: os últimos N bytes
+                            long n = Long.parseLong(spec.substring(1));
+                            start = Math.max(0, total - n);
+                            end = total - 1;
+                        } else {
+                            start = dash > 0 ? Long.parseLong(spec.substring(0, dash)) : 0;
+                            end = (dash >= 0 && dash + 1 < spec.length()) ? Math.min(total - 1, Long.parseLong(spec.substring(dash + 1))) : total - 1;
+                        }
+                    } catch (NumberFormatException nfe) {
+                        start = 0;
+                        end = total - 1;
+                    }
                     if (start < 0 || start > end || start >= total) {
                         headers.put("Content-Range", "bytes */" + total);
                         return new WebResourceResponse("text/plain", "utf-8", 416, "Range Not Satisfiable", headers, new ByteArrayInputStream(new byte[0]));
                     }
-                    long len = end - start + 1;
-                    InputStream fis = new java.io.FileInputStream(f);
-                    long skipped = 0;
-                    while (skipped < start) {
-                        long s = fis.skip(start - skipped);
-                        if (s <= 0) break;
-                        skipped += s;
-                    }
-                    final InputStream baseIn = fis;
+                    final long len = end - start + 1;
+                    final InputStream baseIn = files.openAt(p, start);
                     InputStream bounded = new InputStream() {
                         long rem = len;
                         @Override public int read() throws IOException { if (rem <= 0) return -1; int b = baseIn.read(); if (b >= 0) rem--; return b; }
@@ -217,17 +226,27 @@ public final class Bridge {
                     headers.put("Accept-Ranges", "bytes");
                     headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
                     headers.put("Content-Length", String.valueOf(len));
-                    return new WebResourceResponse(Files.mimeOf(p), null, 206, "Partial Content", headers, bounded);
+                    return new WebResourceResponse(type, null, 206, "Partial Content", headers, bounded);
                 }
-                if (!Files.isContent(p)) {
-                    File f = new File(p);
-                    if (f.isFile()) {
-                        headers.put("Accept-Ranges", "bytes");
-                        headers.put("Content-Length", String.valueOf(f.length()));
-                    }
+                if (total > 0) {
+                    headers.put("Accept-Ranges", "bytes");
+                    headers.put("Content-Length", String.valueOf(total));
                 }
                 InputStream in = files.open(p);
-                return new WebResourceResponse(Files.mimeOf(p), null, 200, "OK", headers, in);
+                return new WebResourceResponse(type, null, 200, "OK", headers, in);
+            }
+            if (path.equals("/__fs/thumb")) {
+                String p = u.getQueryParameter("p");
+                int size = 360;
+                try { String ss = u.getQueryParameter("s"); if (ss != null) size = Math.max(64, Math.min(1600, Integer.parseInt(ss))); } catch (Exception ignored) { }
+                Map<String, String> info = new HashMap<>();
+                byte[] jpg;
+                try { jpg = thumbs.make(p, size, info); }
+                catch (Throwable e) { return notFound(headers); }
+                headers.putAll(info);
+                headers.put("Access-Control-Expose-Headers", "X-Duration, X-Width, X-Height");
+                headers.put("Cache-Control", "max-age=600");
+                return new WebResourceResponse("image/jpeg", null, 200, "OK", headers, new ByteArrayInputStream(jpg));
             }
             if (path.equals("/__fs/head")) {
                 String p = u.getQueryParameter("p");

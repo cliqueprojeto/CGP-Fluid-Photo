@@ -53,7 +53,25 @@ export function fmtTimecode(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${d}`;
 }
 
+// Miniatura feita pelo sistema (Android): rápida e funciona com vídeos que o
+// navegador interno não abre. Devolve null se não houver ou se falhar.
+export async function nativeThumb(item, size = 360) {
+  const u = window.prisma?.thumbURL?.(item.path, size);
+  if (!u) return null;
+  try {
+    const r = await fetch(u);
+    if (!r.ok) return null;
+    const d = Number(r.headers.get('X-Duration'));
+    if (Number.isFinite(d) && d > 0) item.duration = d;
+    const w = Number(r.headers.get('X-Width')), hh = Number(r.headers.get('X-Height'));
+    if (w > 0 && hh > 0) { item.w = w; item.h = hh; }
+    return URL.createObjectURL(await r.blob());
+  } catch { return null; }
+}
+
 export async function videoThumb(item) {
+  const nat = await nativeThumb(item);
+  if (nat) return nat;
   const url = window.prisma?.mediaURL?.(item.path);
   if (!url) throw new Error('no-media-url');
   return new Promise((resolve, reject) => {

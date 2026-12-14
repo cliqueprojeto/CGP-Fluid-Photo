@@ -2,6 +2,9 @@
 // Player para audiófilos (fila, reprodução contínua sem intervalos, Hi-Fi), Editor de Tags,
 // Diagnóstico de metadados, importação de USB/HD externo e cifras importadas de verdade.
 const ROWS = {
+  mv_side_timeline: ['Linha do tempo', 'Timeline', 'Línea de tiempo'],
+  mv_opened_timeline: ['Vídeo aberto na linha do tempo: corte com S, apague e arraste os trechos.', 'Video opened on the timeline: split with S, delete and drag clips.', 'Vídeo abierto en la línea de tiempo: corta con S, borra y arrastra los tramos.'],
+  mv_quick_editor: ['Editor rápido', 'Quick editor', 'Editor rápido'],
   as_rename: ['Renomear', 'Rename', 'Renombrar'],
   as_delete_gap: ['Excluir deixando espaço', 'Delete leaving a gap', 'Eliminar dejando hueco'],
   as_delete_hint: ['Exclui a seleção ou os trechos marcados e junta o restante (ímã)', 'Deletes the selection or the chosen segments and joins the rest (magnet)', 'Elimina la selección o los tramos marcados y une el resto (imán)'],
