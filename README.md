@@ -180,17 +180,22 @@ chmod +x GCP-Fluid-Midia-*-x86_64.AppImage && ./GCP-Fluid-Midia-*-x86_64.AppImag
 ```
 </details>
 
-<details>
-<summary><b>Avisos de segurança no primeiro uso (Windows e macOS)</b></summary>
+### 🛡️ Avisos de segurança no primeiro uso
 
-O GCP-Fluid Mídia ainda não usa certificados pagos de assinatura de código, por isso o sistema pode exibir um aviso na primeira vez:
+Na primeira vez, Windows, macOS e Android podem mostrar um aviso como **"O Windows protegeu o computador"** ou **"a Apple não pode verificar…"**. O GCP-Fluid Mídia é **gratuito e de código aberto**. O aviso aparece porque não estamos inscritos nos programas **pagos** de assinatura de código da Microsoft e da Apple: preferimos manter o app 100% gratuito em vez de repassar essa anuidade. Isso não quer dizer que o arquivo tem problema. Todo o código está aberto neste repositório, os instaladores são gerados em público pelo GitHub Actions e o `SHA256SUMS` permite conferir cada arquivo.
 
-- **Windows (SmartScreen):** clique em **Mais informações → Executar assim mesmo**.
-- **macOS:** clique com o botão direito no app em Aplicativos → **Abrir** → **Abrir**. Se aparecer aviso de quarentena, rode no Terminal:
-  ```bash
-  xattr -cr "/Applications/GCP-Fluid Mídia.app"
-  ```
-</details>
+| Sistema | O que fazer |
+|---|---|
+| **Windows** | **Mais informações → Executar assim mesmo**. Se o antivírus bloquear: *Histórico de proteção → Permitir no dispositivo*. |
+| **macOS** | Abra o app, clique em **OK** e vá em **Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim**. |
+| **Android** | Ligue **Permitir desta fonte** e, se o Play Protect avisar, toque em **Mais detalhes → Instalar mesmo assim**. |
+| **Linux (AppImage)** | **Propriedades → Permissões → Permitir executar como programa**. |
+
+| Windows | macOS |
+|---|---|
+| ![Windows: Mais informações](docs/instalacao/windows-1.svg) | ![macOS: Abrir Mesmo Assim](docs/instalacao/mac-2.svg) |
+
+**📘 [Guia completo de instalação, com imagens passo a passo para cada sistema](docs/INSTALACAO.md)**
 
 ## 🔑 IA grátis: como conseguir uma chave
 
@@ -390,7 +395,7 @@ As marcas citadas (nomes de câmeras, lentes, formatos e serviços opcionais) pe
 - **Converter, Storage & Duplicates:** batch image converter (WebP, JPEG, PNG, BMP, GIF) and audio/video converter (WAV PCM 16-bit, WebM/Opus, OGG/Opus), storage usage charts (MB/GB), largest files list, and smart duplicate finder (SHA-256 exact + dHash visual similarity).
 - **Optional AI, Interface & Auto-Updates:** optional multi-model AI assistant with free/local keys, 14 themes (light/dark/System), PT/EN/ES, customizable shortcuts, and direct in-app updates with SHA-256 verification.
 
-**Install:** download your file from the [latest release](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest) and double-click it (see the table above). Android: [`GCP-Fluid-Midia-Android.apk`](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk).
+**Install:** download your file from the [latest release](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest) and double-click it (see the table above). Android: [`GCP-Fluid-Midia-Android.apk`](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk). If Windows, macOS or Android shows a security warning on first launch, it is because this free, open-source app is not enrolled in the paid code-signing programs. See the **[illustrated install guide](docs/INSTALACAO.md#-english)**.
 
 ## 🇪🇸 Español
 
@@ -405,7 +410,7 @@ As marcas citadas (nomes de câmeras, lentes, formatos e serviços opcionais) pe
 - **Conversor, Almacenamiento y Duplicados:** conversor por lotes de imágenes (WebP, JPEG, PNG, BMP, GIF) y audio/vídeo (WAV PCM 16-bit, WebM/Opus, OGG/Opus), gráficos de uso de almacenamiento (MB/GB), lista de archivos más grandes y detector inteligente de duplicados (SHA-256 exactos + dHash visual).
 - **IA Opcional, Interfaz y Actualizaciones Directas:** asistente IA multimodelo opcional con claves gratuitas o locales, 14 temas (claro/oscuro/Sistema), PT/EN/ES, atajos personalizables y actualizaciones directas desde la app con verificación SHA-256.
 
-**Instalación:** descarga tu archivo en la [última versión](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest) y haz doble clic (ver la tabla de arriba). Android: [`GCP-Fluid-Midia-Android.apk`](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk).
+**Instalación:** descarga tu archivo en la [última versión](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest) y haz doble clic (ver la tabla de arriba). Android: [`GCP-Fluid-Midia-Android.apk`](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk). Si Windows, macOS o Android muestran un aviso de seguridad en el primer uso, es porque esta app gratuita y de código abierto no está inscrita en los programas de firma de pago. Consulta la **[guía de instalación ilustrada](docs/INSTALACAO.md#-español)**.
 
 ---
 
