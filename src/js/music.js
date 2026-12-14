@@ -5,7 +5,8 @@
 // - Letras sincronizadas com tradução e cifras importadas de verdade (com prévia, capotraste,
 //   tamanho da letra, duas colunas, rolagem acompanhando a música e exportação)
 // - Metadados lidos das tags dos arquivos; nada é sobrescrito automaticamente pela internet.
-import { readAudioMeta, metaNeedsMore, parseLRC, CHORD_RE, isChordLine, transposeChordSheet, transposeChord, chordSVG, scoreTrackMatch, extractChordsFromHTML, directChordURLs, rankChordResults, chordSheetScore, normText, qualityOf } from './audio-meta.js';
+import * as CS from './chord-sheet.js';
+import { readAudioMeta, metaNeedsMore, parseLRC, CHORD_RE, isChordLine, transposeChordSheet, transposeChord, scoreTrackMatch, extractChordsFromHTML, directChordURLs, rankChordResults, chordSheetScore, normText, qualityOf } from './audio-meta.js';
 import { processKaraokeLocal } from './vocal-engine.js';
 import * as Eng from './music-engine.js';
 import { fmtDuration, isAudio } from './media.js';
@@ -848,17 +849,75 @@ function openChordSearchDialog(item, onImported) {
   runSearch();
 }
 
+// Detecta os acordes no próprio áudio e monta a cifra sobre a letra sincronizada.
+async function detectChordsFor(item) {
+  const b = busy(t('cdt_working'), t('cdt_reading'));
+  try {
+    const SR = 16000;
+    let pcm = null;
+    if (P()?.audio?.pcm) {
+      const r = await P().audio.pcm(item.path, SR).catch(() => null);
+      const bytes = r?.data || r;
+      if (bytes && bytes.byteLength > 16) {
+        const buf = bytes.buffer ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes;
+        const i16 = new Int16Array(buf, 0, Math.floor(buf.byteLength / 2));
+        pcm = new Float32Array(i16.length);
+        for (let i = 0; i < i16.length; i++) pcm[i] = i16[i] / 32768;
+      }
+    }
+    if (!pcm) {
+      const ab = await (await fetch(P().mediaURL(item.path))).arrayBuffer();
+      const audio = await new OfflineAudioContext(1, 1, SR).decodeAudioData(ab);
+      pcm = new Float32Array(audio.length);
+      for (let c = 0; c < audio.numberOfChannels; c++) { const d = audio.getChannelData(c); for (let i = 0; i < d.length; i++) pcm[i] += d[i] / audio.numberOfChannels; }
+    }
+    b.update(t('cdt_working'), t('cdt_listening'));
+    await new Promise((r) => setTimeout(r, 30));
+    const { detectChords, buildChordSheet } = await import('./chord-engine.js');
+    const { chords, key } = detectChords(pcm, SR, { onProgress: (p) => b.progress(p) });
+    if (!chords.length) { toast(t('cdt_none'), 'info'); return; }
+    b.update(t('cdt_working'), t('cdt_lyrics'));
+    const db = musicDB();
+    let lyr = db.lyrics[item.path];
+    if (!lyr?.synced && !lyr?.plain) lyr = await fetchLyricsOnline(item, { quiet: true }).catch(() => null);
+    let lines = lyr?.synced ? parseLRC(lyr.synced) : [];
+    let approx = false;
+    if (!lines.length && lyr?.plain) {
+      // Só letra simples: distribui as linhas entre o primeiro e o último acorde.
+      const plain = lyr.plain.split(/\r?\n/);
+      const t0 = chords[0].t, t1 = chords[chords.length - 1].end;
+      const step = (t1 - t0) / Math.max(1, plain.length);
+      lines = plain.map((text, i) => ({ time: t0 + i * step, text }));
+      approx = true;
+    }
+    const m = trackMeta(item);
+    let text = buildChordSheet(chords, lines, { title: [m.title, m.artist].filter(Boolean).join(' — '), key });
+    if (approx) text = `${t('cdt_approx')}\n${text}`;
+    b.done();
+    b.done = () => {};
+    CS.openChordEditorWindow({
+      title: `${t('cdt_review')} · ${m.title || ''}`,
+      text,
+      renderPreview: (txt) => { const { linesEl, dictRow } = renderChordSheetDOM(txt, 0, item.path); return h('div', { class: 'col gap-sm' }, dictRow, linesEl); },
+      onSave: (txt) => { db.chords[item.path] = txt; saveSoon(); toast(t('mus_chord_saved'), 'ok'); if (player.expanded) renderOverlay(); },
+    });
+  } catch (e) {
+    toast(`${t('cdt_fail')}: ${e?.message || e}`, 'error', 6000);
+  } finally { b.done(); }
+}
+
 function openChordEditor(item, onSaved) {
   const db = musicDB();
-  const ta = h('textarea', { class: 'text mono', rows: 18, placeholder: t('mus_cifra_ph') }, db.chords[item.path] || '');
-  const md = modal({
-    title: t('mus_paste_cifra'),
-    wide: true,
-    body: h('div', { class: 'col gap' }, h('p', { class: 'muted small' }, t('mus_cifra_hint')), ta),
-    footer: [
-      btn(t('cancel'), '', () => md.close(), 'ghost'),
-      btn(t('save'), 'check', () => { db.chords[item.path] = ta.value; saveSoon(); md.close(); toast(t('mus_chord_saved'), 'ok'); onSaved?.(); }, 'primary'),
-    ],
+  const m = trackMeta(item);
+  CS.openChordEditorWindow({
+    title: `${t('mus_paste_cifra')} · ${m.title || ''}`,
+    text: db.chords[item.path] || '',
+    renderPreview: (txt) => {
+      if (!txt.trim()) return h('p', { class: 'muted small' }, t('mus_chords_empty'));
+      const { linesEl, dictRow } = renderChordSheetDOM(txt, 0, item.path);
+      return h('div', { class: 'col gap-sm' }, dictRow, linesEl);
+    },
+    onSave: (txt) => { db.chords[item.path] = txt; saveSoon(); toast(t('mus_chord_saved'), 'ok'); onSaved?.(); },
   });
 }
 
@@ -1050,13 +1109,8 @@ function startChordAutoScroll(box) {
   player.scrollRaf = requestAnimationFrame(step);
 }
 
-function showChordPopover(chordName) {
-  const svg = chordSVG(chordName);
-  modal({
-    title: `${t('mus_chord_dict')} · ${chordName}`,
-    cls: 'small',
-    body: svg ? h('div', { class: 'col center gap', html: svg }) : h('p', { class: 'muted' }, t('mus_chord_unknown', chordName)),
-  });
+function showChordPopover(chordName, path) {
+  CS.openChordPopover(chordName, { db: musicDB(), path, save: saveSoon, onChange: () => { if (player.tab === 'chords') renderOverlay(); } });
 }
 
 function simplifyChord(name) {
@@ -1066,7 +1120,7 @@ function simplifyChord(name) {
   return `${m[1]}${m[2] ? 'm' : ''}${bass ? `/${bass[1]}` : ''}`;
 }
 
-function renderChordSheetDOM(rawText, semis) {
+function renderChordSheetDOM(rawText, semis, path = player.queue[player.index]?.path) {
   // Capotraste: as formas mostradas ficam abaixo do tom real.
   const shown = transposeChordSheet(rawText, semis - player.chordCapo);
   const used = new Set();
@@ -1080,14 +1134,14 @@ function renderChordSheetDOM(rawText, semis) {
       if (mm.index > last) frag.append(document.createTextNode(line.slice(last, mm.index)));
       const name = player.chordSimple ? simplifyChord(mm[1]) : mm[1];
       used.add(name);
-      frag.append(h('button', { class: 'cs-chord', type: 'button', title: `${name} — ${t('mus_chord_click')}`, onclick: () => showChordPopover(name) }, name));
+      frag.append(h('button', { class: 'cs-chord', type: 'button', title: `${name} — ${t('mus_chord_click')}`, onclick: () => showChordPopover(name, path) }, name));
       last = mm.index + mm[1].length;
     }
     if (last < line.length) frag.append(document.createTextNode(line.slice(last)));
     return h('div', { class: 'cs-line chords' }, frag);
   });
   const dictRow = used.size ? h('div', { class: 'cs-dict-row' },
-    [...used].slice(0, 24).map((ch) => { const svg = chordSVG(ch); return svg ? h('div', { class: 'cs-dict-card', html: svg, onclick: () => showChordPopover(ch) }) : null; })) : null;
+    [...used].slice(0, 32).map((ch) => { const svg = CS.diagramFor(ch, { db: musicDB(), path }); return svg ? h('div', { class: 'cs-dict-card', html: svg, title: t('cd_click_variations'), onclick: () => showChordPopover(ch, path) }) : null; })) : null;
   return { linesEl: h('div', { class: `cs-sheet mono ${player.chordCols ? 'cols' : ''}`, style: { fontSize: `${player.chordFont}px` } }, lines), dictRow };
 }
 
@@ -1206,9 +1260,10 @@ function chordsPane(tr) {
   const chordTxt = db.chords[tr.path] || '';
   const sheetWrap = h('div', { class: 'cs-scroll' });
   if (chordTxt) {
-    const { linesEl, dictRow } = renderChordSheetDOM(chordTxt, player.chordTranspose);
+    const { linesEl, dictRow } = renderChordSheetDOM(chordTxt, player.chordTranspose, tr.path);
     sheetWrap.append(...[dictRow, linesEl].filter(Boolean));
-  } else sheetWrap.append(h('div', { class: 'lib-empty' }, iconEl('music', 28), h('p', {}, t('mus_chords_empty'))));
+  } else sheetWrap.append(h('div', { class: 'lib-empty' }, iconEl('music', 28), h('p', {}, t('mus_chords_empty')),
+    btn(t('cdt_detect'), 'sparkles', () => detectChordsFor(tr), 'primary sm', t('cdt_detect_hint'))));
   const autoBtn = btn(t('mus_autoscroll'), 'play', () => {
     if (player.autoScroll) { stopChordAutoScroll(); autoBtn.classList.remove('primary'); autoBtn.classList.add('ghost'); }
     else { player.chordSync = false; startChordAutoScroll(sheetWrap); autoBtn.classList.add('primary'); autoBtn.classList.remove('ghost'); }
@@ -1231,7 +1286,9 @@ function chordsPane(tr) {
         renderOverlay();
       }, 'ghost xs'),
       btn(chordTxt ? t('mus_chord_edit') : t('mus_paste_cifra'), 'pen', () => openChordEditor(tr, () => renderOverlay()), 'ghost xs'),
-      chordTxt ? btn(t('mus_chord_export'), 'download', exportTxt, 'ghost xs') : null),
+      chordTxt ? btn(t('mus_chord_export'), 'download', exportTxt, 'ghost xs') : null,
+      chordTxt ? btn(t('cp_print_pdf'), 'printer', () => { const m = trackMeta(tr); CS.openChordPrint({ title: m.title, artist: m.artist, key, text: transposeChordSheet(chordTxt, player.chordTranspose - player.chordCapo), db, path: tr.path }); }, 'ghost xs') : null,
+      btn(t('cdt_detect'), 'sparkles', () => detectChordsFor(tr), 'ghost xs', t('cdt_detect_hint'))),
     chordTxt ? h('div', { class: 'row gap-sm wrap cs-tools' },
       h('span', { class: 'small muted' }, t('mus_transpose')),
       iconBtn('minus', '-1', () => { player.chordTranspose--; renderOverlay(); }, 'xs'),
@@ -1244,6 +1301,7 @@ function chordsPane(tr) {
       iconBtn('plus', t('mus_chord_font'), () => { player.chordFont = Math.min(30, player.chordFont + 1); savePrefs(); renderOverlay(); }, 'xs'),
       btn(t('mus_chord_columns'), 'columns', () => { player.chordCols = !player.chordCols; savePrefs(); renderOverlay(); }, `${player.chordCols ? 'primary' : 'ghost'} xs`),
       btn(t('mus_chord_simplify'), '', () => { player.chordSimple = !player.chordSimple; renderOverlay(); }, `${player.chordSimple ? 'primary' : 'ghost'} xs`),
+      btn(t('cd_lefty'), '', () => { CS.setLefty(!CS.isLefty()); renderOverlay(); }, `${CS.isLefty() ? 'primary' : 'ghost'} xs`, t('cd_lefty_hint')),
       btn(t('mus_chord_sync_scroll'), 'clock', () => { player.chordSync = !player.chordSync; stopChordAutoScroll(); renderOverlay(); }, `${player.chordSync ? 'primary' : 'ghost'} xs`),
       autoBtn,
       h('input', { type: 'range', min: 10, max: 120, value: player.scrollSpeed, title: t('mus_scroll_speed'), oninput: (e) => { player.scrollSpeed = +e.target.value; } })) : null,
