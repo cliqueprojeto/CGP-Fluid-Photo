@@ -338,13 +338,15 @@ class P2P extends EventEmitter {
     this.send(26, new Writer().u32(token).str(query).buf());
     return { ok: true, token };
   }
-  async download({ user, file, size }, destDir) {
+  async download({ user, file, size }, destDir, prev = null) {
     const dir = destDir || this.downloadsDir;
     await fsp.mkdir(dir, { recursive: true });
-    let dest = path.join(dir, baseName(file).replace(/[<>:"|?*\0]/g, '_'));
-    if (fs.existsSync(dest)) { const e = path.extname(dest); dest = `${dest.slice(0, -e.length || undefined)} (2)${e}`; }
+    let dest = prev?.dest || path.join(dir, baseName(file).replace(/[<>:"|?*\0]/g, '_'));
+    if (!prev && fs.existsSync(dest)) { const e = path.extname(dest); dest = `${dest.slice(0, -e.length || undefined)} (2)${e}`; }
     const id = crypto.randomUUID();
-    const t = { id, user, file, size: size || 0, done: 0, state: 'connecting', dest, part: `${dest}.gcp-part`, finished: false };
+    // Retomada: continua do tamanho já baixado no arquivo parcial.
+    const resume = prev ? (await fsp.stat(`${dest}.gcp-part`).catch(() => ({ size: 0 }))).size : 0;
+    const t = { id, user, file, size: size || 0, done: resume, resume, state: 'connecting', dest, part: `${dest}.gcp-part`, finished: false };
     this.transfers.set(id, t);
     this.emit('transfer', this.pub(t));
     try {
@@ -372,7 +374,7 @@ class P2P extends EventEmitter {
     const t = this.transfers.get(id);
     if (!t) return null;
     this.transfers.delete(id);
-    return this.download({ user: t.user, file: t.file, size: t.size }, path.dirname(t.dest));
+    return this.download({ user: t.user, file: t.file, size: t.size }, path.dirname(t.dest), t.cancelled ? null : t);
   }
   clearDone() { for (const [id, t] of this.transfers) if (t.finished) this.transfers.delete(id); return true; }
 }
