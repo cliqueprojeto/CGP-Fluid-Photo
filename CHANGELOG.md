@@ -3,6 +3,19 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.8] - 2026-12-14
+
+### Galeria, Visualizar e Editar seguem o tipo de mídia em todas as seções
+- **Vídeos:** Visualizar abre o vídeo no player e Editar abre o Editor de Filmes.
+- **Músicas e Músicas & Player:** Visualizar abre o player detalhado (próximas faixas, letra, cifras, áudio) e Editar abre o editor da faixa.
+- **Fotos, capturas e coleções** (Todas, Recentes, Dias, Pessoas, pastas): abrem a mídia da própria seção, sem voltar para a última foto aberta em outro lugar.
+- Na galeria, o topo mostra o nome da seção em vez do arquivo aberto antes.
+
+### Editor de Filmes e Estúdio de Áudio com tudo à vista
+- Botão **Painéis e layout** com nome e seta de menu.
+- Ferramentas da linha do tempo e do player com o nome ao lado do ícone (Selecionar, Lâmina, Dividir, Nova cartela, Adicionar música, Marcador, Edição automática…).
+- Abas da Biblioteca com o nome inteiro (Elementos, Transições, Modelos, Temas).
+
 ## [2.5.7] - 2026-12-14
 
 ### Filmes, séries e documentários com legendas e áudio à escolha

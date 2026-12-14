@@ -48,6 +48,17 @@ export function btn(label, iconName, onClick, cls = '', title = '') {
     iconName ? iconEl(iconName, 16) : null, label ? h('span', {}, label) : null);
 }
 
+// Mostra o nome de cada botão-ícone ao lado do ícone (o atalho continua só na dica).
+export function labelIcons(root) {
+  (root.classList?.contains('ibtn') ? [root] : root.querySelectorAll('.ibtn')).forEach((b) => {
+    if (b.querySelector('.ib-lbl')) return;
+    const txt = String(b.title || '').replace(/\s*\([^)]*\)/g, '').trim();
+    if (!txt) return;
+    b.classList.add('labeled');
+    b.append(h('span', { class: 'ib-lbl' }, txt));
+  });
+  return root;
+}
 export function iconBtn(iconName, title, onClick, cls = '') {
   const b = h('button', { class: `ibtn ${cls}`, onclick: onClick, title, 'aria-label': title, type: 'button' }, iconEl(iconName, 17));
   return b;

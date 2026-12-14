@@ -5,7 +5,7 @@ import * as F from './audio-fx.js';
 import * as AM from './audio-edit-model.js';
 import { app, saveSettings } from './state.js';
 import { t } from './i18n.js';
-import { h, iconEl, iconBtn, btn, toast, modal, field, segmented, slider, busy, contextMenu } from './ui.js';
+import { h, iconEl, iconBtn, btn, toast, modal, field, segmented, slider, busy, contextMenu, labelIcons } from './ui.js';
 
 const P = () => window.prisma;
 const isAndroid = () => !!P()?.android;
@@ -891,8 +891,8 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     body.replaceChildren(h('div', { class: 'as-edit' },
       h('div', { class: 'as-edit-top' },
         h('div', { class: 'grow min0' }, nameIn, info),
-        iconBtn('open', t('as_open_file'), async () => { const [p] = await pickAudio({ multi: false }); if (p) loadFile(p); }),
-        iconBtn('whatsapp', t('as_open_whatsapp'), async () => { const [p] = await pickAudio({ whatsapp: true, multi: false }); if (p) loadFile(p); }),
+        labelIcons(iconBtn('open', t('as_open_file'), async () => { const [p] = await pickAudio({ multi: false }); if (p) loadFile(p); })),
+        labelIcons(iconBtn('whatsapp', t('as_open_whatsapp'), async () => { const [p] = await pickAudio({ whatsapp: true, multi: false }); if (p) loadFile(p); })),
         btn(t('undo'), 'undo', undo, `sm ${S.undo.length ? '' : 'dim'}`, `${t('undo')} (${isMac() ? '⌘Z' : 'Ctrl+Z'})`),
         btn(t('redo'), 'redo', redo, `sm ${S.redo.length ? '' : 'dim'}`, `${t('redo')} (${isMac() ? '⇧⌘Z' : 'Ctrl+Y'})`)),
       h('div', { class: 'as-edit-ops' },

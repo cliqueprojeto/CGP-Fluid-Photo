@@ -1,7 +1,7 @@
 // Editor de Filmes: projetos com vários vídeos e fotos, linha do tempo magnética,
 // transições, títulos animados, temas, música com abaixamento automático,
 // narração, formatos 16:9 / 9:16 / 1:1 e exportação direta em vídeo.
-import { h, iconEl, iconBtn, btn, modal, field, toast, contextMenu, segmented, slider, toggle, confirmDialog, onBack } from './ui.js';
+import { h, iconEl, iconBtn, btn, modal, field, toast, contextMenu, segmented, slider, toggle, confirmDialog, onBack, labelIcons } from './ui.js';
 import { t } from './i18n.js';
 import { VIDEO_PRESETS, isVideo, isAudio, fmtTimecode } from './media.js';
 import * as M from './movie-model.js';
@@ -994,7 +994,7 @@ function buildUI() {
     S.ui.name,
     h('div', { class: 'mv-top-mid' }, S.ui.aspect),
     h('div', { class: 'mv-top-right' },
-      iconBtn('layout', t('mv_layout'), (e) => layoutMenu(e)),
+      h('button', { class: 'btn ghost mv-layout-btn', type: 'button', title: t('mv_layout'), onclick: (e) => layoutMenu(e) }, iconEl('layout', 15), h('span', {}, t('mv_layout')), iconEl('chevronDown', 12)),
       iconBtn('undo', `${t('undo')} (Ctrl+Z)`, undo),
       iconBtn('redo', `${t('redo')} (Ctrl+Shift+Z)`, redo),
       btn(t('mv_magic'), 'sparkles', () => magicDialog(), 'ghost mv-magic-btn'),
@@ -1012,10 +1012,10 @@ function buildUI() {
         iconBtn('chevronRight', t('mv_next_clip'), () => jumpClip(1)),
         iconBtn('skipForward', t('mv_to_end'), () => seek(M.totalLength(S.p)))),
       h('div', { class: 'mv-tr-right' },
-        S.ui.drawBtn = iconBtn('pen', t('mv_draw'), () => setDrawMode(!S.drawMode), 'mv-tool'),
-        S.ui.keyBtn = iconBtn('keyboard', t('mv_keycap'), () => setKeyCap(!S.keyCap), 'mv-tool'),
+        S.ui.drawBtn = labelIcons(iconBtn('pen', t('mv_draw'), () => setDrawMode(!S.drawMode), 'mv-tool')),
+        S.ui.keyBtn = labelIcons(iconBtn('keyboard', t('mv_keycap'), () => setKeyCap(!S.keyCap), 'mv-tool')),
         iconBtn('flag', `${t('mv_marker_add')} (M)`, () => addMarker()),
-        iconBtn('camera', t('mv_snapshot'), snapshotFrame),
+        labelIcons(iconBtn('camera', t('mv_snapshot'), snapshotFrame)),
         iconBtn('maximize', t('mv_fullscreen'), () => { if (document.fullscreenElement) document.exitFullscreen?.(); else S.ui.stageBox.requestFullscreen?.(); }))));
   S.ui.lib = h('aside', { class: 'mv-lib' });
   S.ui.insp = h('aside', { class: 'mv-insp' });
@@ -1704,6 +1704,9 @@ function renderTimeline() {
     h('input', { type: 'range', class: 'mv-zoom', min: 8, max: 400, value: S.pps, oninput: (e) => { S.pps = +e.target.value; renderTimeline(); updateClock(); } }),
     iconBtn('zoomIn', t('mv_zoom_in'), () => zoomTl(1.25)),
     iconBtn('maximize', t('mv_zoom_fit'), () => { const w = (S.ui.tlScroll?.clientWidth || 600) - 60; S.pps = M.clamp(w / Math.max(1, total), 8, 400); renderTimeline(); updateClock(); }));
+  // nomes visíveis nos botões da linha do tempo (menos os de zoom)
+  const zoomBtns = [...bar.querySelectorAll(':scope > .ibtn')].slice(-3);
+  bar.querySelectorAll(':scope > .mv-tools .ibtn, :scope > .ibtn').forEach((b) => { if (!zoomBtns.includes(b)) labelIcons(b); });
 
   const inner = h('div', { class: 'mv-tl-inner', style: { width: `${width}px` } });
   // régua

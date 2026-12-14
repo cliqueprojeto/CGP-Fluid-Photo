@@ -423,7 +423,7 @@ function renderTopbar() {
   const modeSeg = segmented([
     { value: 'gallery', label: t('mode_gallery'), icon: 'grid' },
     { value: 'viewer', label: t('mode_viewer'), icon: 'eye' },
-    { value: 'edit', label: vid ? t('vid_quick_edit') : isMusicSection() && !d ? t('mus_mode_edit') : t('mode_edit'), icon: vid ? 'film' : isMusicSection() && !d ? 'waveform' : 'sliders' },
+    { value: 'edit', label: modeEditLabel(), icon: modeEditIcon() },
   ], app.mode, (v) => setMode(v), 'modes');
   const langSeg = h('div', { class: 'seg lang' }, LANGS.map((l) => h('button', { class: `seg-btn ${lang() === l ? 'on' : ''}`, onclick: () => { app.settings.lang = l; saveSettings(); emit('lang'); }, title: t(`lang_${l}`) }, l.toUpperCase())));
   tb.replaceChildren(
@@ -438,7 +438,7 @@ function renderTopbar() {
       vid && app.mode !== 'gallery' ? h('div', { class: 'doc-title' },
         h('b', { class: 'ellipsis', title: vid.path || vid.name }, vid.name),
         h('small', {}, [vid.w && vid.h ? `${vid.w} × ${vid.h}` : '', vid.duration ? Media.fmtDuration(vid.duration) : ''].filter(Boolean).join(' · '))) :
-      d ? h('div', { class: 'doc-title' },
+      d && app.mode !== 'gallery' ? h('div', { class: 'doc-title' },
         h('b', { class: 'ellipsis', title: d.meta.path || d.meta.name }, d.meta.name),
         d.dirty ? h('span', { class: 'dirty', title: t('unsaved') }) : null,
         h('small', {}, `${d.width} × ${d.height}`)) : h('div', { class: 'doc-title' }, h('b', {}, t(`mode_${app.mode}`))),
@@ -577,6 +577,35 @@ function haltPlayback() {
 // Na seção de músicas os modos seguem a mídia: Galeria = biblioteca,
 // Visualizar = player detalhado (próximas faixas, letra, cifras, áudio), Editar = editor da faixa.
 const isMusicSection = () => app.source === 'view:music' || app.source === 'media:audio';
+const VIDEO_SECTIONS = new Set(['media:video']);
+const PHOTO_SECTIONS = new Set(['media:photo', 'media:raw', 'media:gif', 'media:screenshot']);
+const kindOfItem = (it) => (!it ? '' : Media.isAudio(it.name) ? 'audio' : Media.isVideo(it.name) ? 'video' : 'photo');
+// Item que os modos Visualizar/Editar abrem a partir da galeria: o aberto (se for desta seção),
+// o último visto nesta seção ou o primeiro dela.
+function sectionTargetIndex() {
+  const cur = Media.activeVideoItem()?.path || app.doc?.meta?.path;
+  let i = cur ? app.images.findIndex((x) => x.path === cur) : -1;
+  if (i < 0 && app.images.length) i = 0;
+  return i;
+}
+// Tipo de mídia que define o que Galeria/Visualizar/Editar fazem nesta seção.
+function sectionKind() {
+  if (isMusicSection()) return 'audio';
+  if (app.mode !== 'gallery') return Media.activeVideoItem() ? 'video' : app.doc ? 'photo' : '';
+  if (VIDEO_SECTIONS.has(app.source)) return 'video';
+  if (PHOTO_SECTIONS.has(app.source)) return 'photo';
+  // seção mista (Todas, Recentes, Dias, Pessoas, pastas…): segue a mídia aberta, se for desta seção
+  const cur = Media.activeVideoItem()?.path || app.doc?.meta?.path;
+  return kindOfItem(cur && app.images.find((x) => x.path === cur)) || 'photo';
+}
+function modeEditLabel() {
+  const k = sectionKind();
+  return k === 'video' ? t('vid_quick_edit') : k === 'audio' ? t('mus_mode_edit') : t('mode_edit');
+}
+function modeEditIcon() {
+  const k = sectionKind();
+  return k === 'video' ? 'film' : k === 'audio' ? 'waveform' : 'sliders';
+}
 async function setMusicMode(mode) {
   if (mode === 'gallery') { Music.closeExpandedPlayer(); return; }
   let tr = Music.currentTrack();
@@ -592,7 +621,23 @@ async function setMusicMode(mode) {
 
 function setMode(mode) {
   const vid = Media.activeVideoItem();
-  if (isMusicSection() && !app.doc && !vid) { if (app.mode !== 'gallery') setMode('gallery'); setMusicMode(mode); return; }
+  if (isMusicSection() && (app.mode === 'gallery' || (!app.doc && !vid))) { if (app.mode !== 'gallery') setMode('gallery'); setMusicMode(mode); return; }
+  // Da galeria de uma seção, Visualizar/Editar abrem a mídia desta seção (não a foto que ficou aberta antes).
+  if (app.mode === 'gallery' && mode !== 'gallery') {
+    const cur = vid?.path || app.doc?.meta?.path;
+    if (!cur || !app.images.some((x) => x.path === cur)) {
+      const i = sectionTargetIndex();
+      if (i < 0) { toast(t('mode_nothing'), 'info'); renderTopbar(); return; }
+      const it = app.images[i];
+      if (kindOfItem(it) === 'audio' && mode === 'viewer') {
+        const queue = app.images.filter((x) => Media.isAudio(x.name));
+        Promise.resolve(Music.currentTrack()?.path === it.path ? null : Music.playTrack(it, queue)).then(() => Music.openExpandedPlayer('queue'));
+        return;
+      }
+      openIndex(i, mode);
+      return;
+    }
+  }
   if (mode === 'edit' && app.mode !== 'edit') haltPlayback();
   if (mode !== 'gallery' && !app.doc && !vid) {
     if (app.images.length) { openIndex(app.index >= 0 ? app.index : 0, mode); return; }
