@@ -274,7 +274,7 @@ const player = {
   original: null, // fila antes de embaralhar
   repeat: 'off', // off | all | one
   expanded: false,
-  tab: 'lyrics', // lyrics | chords | queue | audio | info
+  tab: 'queue', // queue | lyrics | chords | audio | info
   lyricView: 'sync',
   showTranslation: false,
   chordTranspose: 0,
@@ -527,6 +527,7 @@ export function stepTrack(dir = 1) {
   startCurrent();
 }
 export function stopPlayer() {
+  if (player.popout) setPopout(false);
   Eng.stop();
   player.queue = [];
   player.index = -1;
@@ -541,6 +542,9 @@ function onTime({ current, duration }) {
   if (player.counted !== tr.path && (current > 30 || (duration && current > duration * 0.5))) { countPlay(tr.path); player.counted = tr.path; }
   if (barProg && duration && !barProg.matches(':active')) barProg.value = Math.round((current / duration) * 1000);
   if (barTime) barTime.textContent = `${fmtDuration(current)} / ${fmtDuration(duration)}`;
+  const mp = barTime && document.querySelector('#music-bar.collapsed .mb-mini-prog i');
+  if (mp && duration) mp.style.width = `${Math.min(100, (current / duration) * 100)}%`;
+  pushMiniState();
   if (!player.expanded) return;
   const ov = $('#music-overlay');
   const ovProg = ov?.querySelector('.ov-seek');
@@ -988,6 +992,103 @@ function pathText(sp) {
 
 // ---------- Mini-player persistente (#music-bar) ----------
 let barProg = null, barTime = null;
+
+// ---------- Mini player flutuante (arrastável, posição salva) ----------
+const MINI_KEY = 'gcp-music-mini-pos';
+let miniDrag = null;
+function miniBounds() {
+  const sb = document.getElementById('statusbar');
+  const sbH = sb && sb.offsetParent ? sb.getBoundingClientRect().height : 0;
+  return { w: window.innerWidth, h: window.innerHeight - sbH };
+}
+function placeMini(bar) {
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem(MINI_KEY) || 'null'); } catch { pos = null; }
+  requestAnimationFrame(() => {
+    const r = bar.getBoundingClientRect();
+    const b = miniBounds();
+    const x = pos ? pos.x : b.w - r.width - 14;
+    const y = pos ? pos.y : b.h - r.height - 12;
+    bar.style.right = 'auto'; bar.style.bottom = 'auto';
+    bar.style.left = `${Math.max(6, Math.min(b.w - r.width - 6, x))}px`;
+    bar.style.top = `${Math.max(6, Math.min(b.h - r.height - 6, y))}px`;
+  });
+  if (bar.dataset.drag) return;
+  bar.dataset.drag = '1';
+  bar.addEventListener('pointerdown', (e) => {
+    if (!bar.classList.contains('collapsed') || e.button !== 0 || e.target.closest('button,input,a')) return;
+    const r = bar.getBoundingClientRect();
+    miniDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId, moved: false };
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('dragging');
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!miniDrag || e.pointerId !== miniDrag.id) return;
+    const r = bar.getBoundingClientRect();
+    const b = miniBounds();
+    miniDrag.moved = true;
+    bar.style.left = `${Math.max(6, Math.min(b.w - r.width - 6, e.clientX - miniDrag.dx))}px`;
+    bar.style.top = `${Math.max(6, Math.min(b.h - r.height - 6, e.clientY - miniDrag.dy))}px`;
+  });
+  const end = (e) => {
+    if (!miniDrag || e.pointerId !== miniDrag.id) return;
+    bar.classList.remove('dragging');
+    if (miniDrag.moved) { try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(bar.style.left), y: parseFloat(bar.style.top) })); } catch { /* ok */ } }
+    miniDrag = null;
+  };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
+}
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { const bar = $('#music-bar'); if (bar && bar.classList.contains('collapsed') && !bar.hidden) placeMini(bar); });
+
+// ---------- Destacar: janela própria, sempre visível, que vai para qualquer tela ----------
+const canPopout = () => typeof window !== 'undefined' && !!window.prisma?.mini;
+let miniWired = false, lastMiniPush = 0;
+function wireMini() {
+  if (miniWired || !canPopout()) return;
+  miniWired = true;
+  window.prisma.mini.onCmd((c) => {
+    if (!c) return;
+    if (c.cmd === 'toggle') toggleMusicPlay();
+    else if (c.cmd === 'next') stepTrack(1);
+    else if (c.cmd === 'prev') stepTrack(-1);
+    else if (c.cmd === 'seek') { const d = Eng.duration(); if (d) Eng.seek(Math.max(0, Math.min(1, +c.value || 0)) * d); }
+    else if (c.cmd === 'ready') pushMiniState(true);
+    else if (c.cmd === 'dock') { player.popout = false; renderBars(); }
+    else if (c.cmd === 'expand') { setPopout(false); openExpandedPlayer(); }
+  });
+  window.prisma.mini.onClosed(() => { if (player.popout) { player.popout = false; renderBars(); } });
+}
+export async function setPopout(on) {
+  if (!canPopout()) return;
+  wireMini();
+  if (on) {
+    player.popout = true;
+    await window.prisma.mini.open();
+    renderBars();
+    pushMiniState(true);
+  } else {
+    player.popout = false;
+    window.prisma.mini.close();
+    renderBars();
+  }
+}
+function pushMiniState(force = false) {
+  if (!player.popout || !canPopout()) return;
+  const now = performance.now();
+  if (!force && now - lastMiniPush < 240) return;
+  lastMiniPush = now;
+  const tr = currentTrack();
+  if (!tr) { window.prisma.mini.state({ empty: true }); return; }
+  const m = trackMeta(tr);
+  const cover = player.fullCover || m.cover || '';
+  window.prisma.mini.state({
+    title: m.title, artist: [m.artist, m.album].filter(Boolean).join(' — ') || tr.name,
+    cover: /^(data:|prisma:|https?:)/.test(cover) ? cover : '',
+    paused: Eng.isPaused(), cur: Eng.currentTime(), dur: Eng.duration(),
+    labels: { play: t('play'), pause: t('pause'), next: t('next'), prev: t('previous'), back: t('mus_popin'), expand: t('mus_expand') },
+  });
+}
 export function setBarCollapsed(on) {
   player.barCollapsed = !!on;
   try { localStorage.setItem('gcp-music-bar-collapsed', on ? '1' : ''); } catch { /* sem armazenamento */ }
@@ -1011,18 +1112,25 @@ export function renderBars() {
   const fav = isFavorite(tr.path);
   const nextUp = player.queue[nextIndex()];
   bar.classList.toggle('collapsed', !!player.barCollapsed);
+  if (player.popout) { bar.hidden = true; bar.replaceChildren(); pushMiniState(true); return; }
   if (player.barCollapsed) {
     bar.replaceChildren(
+      h('span', { class: 'mb-grip', title: t('mus_mini_drag') }, iconEl('grip', 12)),
       h('button', { class: 'mb-mini-cover', type: 'button', title: t('mus_expand'), onclick: () => openExpandedPlayer() },
-        m.cover ? h('img', { src: m.cover, alt: '' }) : iconEl('music', 16)),
-      h('div', { class: 'mb-mini-meta' }, h('b', { class: 'ellipsis' }, m.title), barTime),
+        m.cover ? h('img', { src: m.cover, alt: '' }) : iconEl('music', 18)),
+      h('div', { class: 'mb-mini-meta' }, h('b', { class: 'ellipsis' }, m.title), h('small', { class: 'muted ellipsis' }, m.artist || ''), barTime),
+      iconBtn('skipBack', t('previous'), () => stepTrack(-1), 'xs'),
       h('button', { class: `btn primary xs mb-play ${loading ? 'loading' : ''}`, title: paused ? t('play') : t('pause'), onclick: () => toggleMusicPlay() }, iconEl(loading ? 'refresh' : paused ? 'play' : 'pause', 14)),
       iconBtn('skipForward', t('next'), () => stepTrack(1), 'xs'),
+      canPopout() ? iconBtn('external', t('mus_popout'), () => setPopout(true), 'xs') : null,
       iconBtn('chevronUp', t('mus_bar_show'), () => setBarCollapsed(false), 'xs'),
-      iconBtn('x', t('mus_bar_close'), () => stopPlayer(), 'xs'));
+      iconBtn('x', t('mus_bar_close'), () => stopPlayer(), 'xs'),
+      h('div', { class: 'mb-mini-prog' }, h('i', { style: { width: `${dur ? Math.min(100, (cur / dur) * 100) : 0}%` } })));
+    placeMini(bar);
     bar.hidden = false;
     return;
   }
+  bar.style.left = ''; bar.style.top = ''; bar.style.right = ''; bar.style.bottom = '';
   bar.replaceChildren(
     h('div', { class: 'mb-track', onclick: () => openExpandedPlayer() },
       m.cover ? h('img', { class: 'mb-cover', src: m.cover, alt: '' }) : h('span', { class: 'mb-cover empty' }, iconEl('music', 18)),
@@ -1043,8 +1151,10 @@ export function renderBars() {
       btn(t('mus_karaoke'), 'mic', () => setKaraokeOn(!karaokeActive()), `${karaokeActive() ? 'primary' : 'ghost'} xs`),
       btn(t('mus_chords'), 'music', () => { player.tab = 'chords'; openExpandedPlayer(); }, 'ghost xs mb-hide-sm'),
       iconBtn('list', `${t('mus_queue')} (${player.queue.length})`, () => { player.tab = 'queue'; openExpandedPlayer(); }, 'sm'),
+      iconBtn('sliders', t('mus_eq'), () => { player.tab = 'audio'; openExpandedPlayer(); }, `sm ${Eng.settings.eqOn && !Eng.settings.hifi ? 'on' : ''}`),
       h('input', { type: 'range', class: 'mb-vol', min: 0, max: 100, value: Math.round(Eng.settings.volume * 100), title: t('vid_volume'), oninput: (e) => { Eng.setVolume(+e.target.value / 100); }, onchange: () => savePrefs() }),
       iconBtn('maximize', t('mus_expand'), () => openExpandedPlayer(), 'sm'),
+      canPopout() ? iconBtn('external', t('mus_popout'), () => setPopout(true), 'xs') : null,
       iconBtn('chevronDown', t('mus_bar_hide'), () => setBarCollapsed(true), 'xs'),
       iconBtn('x', t('mus_bar_close'), () => stopPlayer(), 'xs')));
   bar.hidden = false;
@@ -1075,14 +1185,16 @@ function syncChordScroll(cur, dur) {
   box.scrollTop += (target - box.scrollTop) * 0.25;
 }
 
-export function openExpandedPlayer() {
+export function openExpandedPlayer(tab) {
   if (!currentTrack()) return;
+  if (tab) player.tab = tab;
   const was = player.expanded;
   player.expanded = true;
   renderOverlay();
   if (!was) { const ov = $('#music-overlay'); onBack(null, () => { if (!player.expanded || ov?.hidden) return false; closeExpandedPlayer(); return true; }); }
 }
 export function closeExpandedPlayer() {
+  CS.hideChordHover();
   player.expanded = false;
   stopChordAutoScroll();
   if (player.vizRaf) { cancelAnimationFrame(player.vizRaf); player.vizRaf = 0; }
@@ -1090,6 +1202,17 @@ export function closeExpandedPlayer() {
   if (ov) { ov.replaceChildren(); ov.hidden = true; }
 }
 export const isExpanded = () => player.expanded;
+
+// Modo "Editar" da música: abre a faixa no editor do Estúdio de Áudio.
+export function openTrackEditor(tr = currentTrack()) {
+  if (!tr) return;
+  closeExpandedPlayer();
+  if (isPlaying()) toggleMusicPlay();
+  import('./audio-studio.js').then((A) => A.openAudioStudio({
+    file: tr, tab: 'edit',
+    onSaved: (dest) => window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: String(dest).replace(/[\\/][^\\/]*$/, ''), refresh: true } })),
+  }));
+}
 
 function stopChordAutoScroll() {
   player.autoScroll = false;
@@ -1134,7 +1257,9 @@ function renderChordSheetDOM(rawText, semis, path = player.queue[player.index]?.
       if (mm.index > last) frag.append(document.createTextNode(line.slice(last, mm.index)));
       const name = player.chordSimple ? simplifyChord(mm[1]) : mm[1];
       used.add(name);
-      frag.append(h('button', { class: 'cs-chord', type: 'button', title: `${name} — ${t('mus_chord_click')}`, onclick: () => showChordPopover(name, path) }, name));
+      const chBtn = h('button', { class: 'cs-chord', type: 'button', 'aria-label': `${name} — ${t('mus_chord_click')}`, onclick: () => showChordPopover(name, path) }, name);
+      CS.bindChordHover(chBtn, name, { db: musicDB(), path });
+      frag.append(chBtn);
       last = mm.index + mm[1].length;
     }
     if (last < line.length) frag.append(document.createTextNode(line.slice(last)));
@@ -1350,6 +1475,15 @@ function audioPane() {
     h('input', { type: 'checkbox', checked: on, onchange: (e) => fn(e.target.checked) }),
     h('span', { class: 'col' }, h('b', {}, label), hint ? h('small', { class: 'muted' }, hint) : null));
   return h('div', { class: 'ov-pane' },
+    h('div', { class: 'sto-card eq-card' },
+      h('div', { class: 'row gap-sm' }, h('h4', { class: 'grow' }, t('mus_eq')),
+        sw(t('mus_eq_on'), s.hifi ? t('mus_eq_hifi_off') : '', s.eqOn, (v) => { Eng.setEQEnabled(v); savePrefs(); renderOverlay(); })),
+      h('div', { class: 'vid-presets' }, Object.keys(Eng.EQ_PRESETS).map((id) =>
+        h('button', { class: `chip sm ${s.eqPreset === id ? 'on' : ''}`, onclick: () => { Eng.setEQ([...Eng.EQ_PRESETS[id]], id); if (!s.eqOn) Eng.setEQEnabled(true); savePrefs(); renderOverlay(); } }, t(`mus_eq_${id}`)))),
+      h('div', { class: 'eq-bands' }, Eng.EQ_BANDS.map((f, i) => h('label', { class: 'eq-band' },
+        h('input', { type: 'range', min: -12, max: 12, step: 0.5, value: s.eq[i] || 0, orient: 'vertical', oninput: (e) => { const v = [...s.eq]; v[i] = +e.target.value; Eng.setEQ(v, 'custom'); e.target.nextSibling.textContent = `${v[i] > 0 ? '+' : ''}${v[i]}`; }, onchange: () => savePrefs(), ondblclick: (e) => { const v = [...s.eq]; v[i] = 0; e.target.value = 0; Eng.setEQ(v, 'custom'); savePrefs(); } }),
+        h('small', { class: 'mono' }, `${s.eq[i] > 0 ? '+' : ''}${s.eq[i] || 0}`),
+        h('small', { class: 'muted' }, f >= 1000 ? `${f / 1000}k` : String(f)))))),
     h('div', { class: 'sto-card signal-card' },
       h('h4', {}, t('mus_signal_path')),
       h('div', { class: `signal-path ${sp.transparent ? 'ok' : ''}` },
@@ -1365,16 +1499,8 @@ function audioPane() {
       sw(t('mus_hifi_mode'), t('mus_hifi_hint'), s.hifi, async (v) => { await Eng.setHiFi(v); savePrefs(); renderBars(); renderOverlay(); }),
       sw(t('mus_gapless'), t('mus_gapless_hint'), s.gapless, async (v) => { await Eng.setGapless(v); savePrefs(); if (v) preloadNext(); }),
       field(t('mus_replaygain'), segmented([{ value: 'off', label: t('mus_rg_off') }, { value: 'track', label: t('mus_rg_track') }, { value: 'album', label: t('mus_rg_album') }], s.rg, (v) => { Eng.setReplayGain(v); savePrefs(); }, 'sm')),
-      field(t('mus_output_device'), devSel)),
-    h('div', { class: 'sto-card' },
-      h('div', { class: 'row gap-sm' }, h('h4', { class: 'grow' }, t('mus_eq')),
-        sw(t('mus_eq_on'), s.hifi ? t('mus_eq_hifi_off') : '', s.eqOn, (v) => { Eng.setEQEnabled(v); savePrefs(); renderOverlay(); })),
-      h('div', { class: 'vid-presets' }, Object.keys(Eng.EQ_PRESETS).map((id) =>
-        h('button', { class: `chip sm ${s.eqPreset === id ? 'on' : ''}`, onclick: () => { Eng.setEQ([...Eng.EQ_PRESETS[id]], id); if (!s.eqOn) Eng.setEQEnabled(true); savePrefs(); renderOverlay(); } }, t(`mus_eq_${id}`)))),
-      h('div', { class: 'eq-bands' }, Eng.EQ_BANDS.map((f, i) => h('label', { class: 'eq-band' },
-        h('input', { type: 'range', min: -12, max: 12, step: 0.5, value: s.eq[i] || 0, orient: 'vertical', oninput: (e) => { const v = [...s.eq]; v[i] = +e.target.value; Eng.setEQ(v, 'custom'); e.target.nextSibling.textContent = `${v[i] > 0 ? '+' : ''}${v[i]}`; }, onchange: () => savePrefs(), ondblclick: (e) => { const v = [...s.eq]; v[i] = 0; e.target.value = 0; Eng.setEQ(v, 'custom'); savePrefs(); } }),
-        h('small', { class: 'mono' }, `${s.eq[i] > 0 ? '+' : ''}${s.eq[i] || 0}`),
-        h('small', { class: 'muted' }, f >= 1000 ? `${f / 1000}k` : String(f)))))));
+      field(t('mus_output_device'), devSel)));
+
 }
 
 function infoPane(tr) {
@@ -1400,6 +1526,7 @@ function infoPane(tr) {
 }
 
 export function renderOverlay() {
+  CS.hideChordHover();
   const ov = $('#music-overlay');
   const tr = currentTrack();
   if (!ov || !tr || !player.expanded) return;
@@ -1410,6 +1537,11 @@ export function renderOverlay() {
   startVisualizer(viz);
   const cover = player.fullCover || m.cover;
   const left = h('div', { class: 'ov-left' },
+    segmented([
+      { value: 'gallery', label: t('mode_gallery'), icon: 'grid' },
+      { value: 'viewer', label: t('mode_viewer'), icon: 'eye' },
+      { value: 'edit', label: t('mode_edit'), icon: 'sliders' },
+    ], 'viewer', (v) => { if (v === 'gallery') closeExpandedPlayer(); else if (v === 'edit') openTrackEditor(tr); }, 'sm ov-modes'),
     h('div', { class: 'ov-cover-wrap' }, cover ? h('img', { class: 'ov-cover', src: cover, alt: '' }) : h('div', { class: 'ov-cover empty' }, iconEl('music', 56))),
     h('div', { class: 'ov-title-block' },
       h('h2', {}, m.title),
@@ -1429,13 +1561,13 @@ export function renderOverlay() {
     practiceBox(tr));
 
   const tabs = [
+    { value: 'queue', label: `${t('mus_tab_next')} (${Math.max(0, player.queue.length - player.index - 1)})`, icon: 'list' },
     { value: 'lyrics', label: t('mus_tab_lyrics'), icon: 'mic' },
     { value: 'chords', label: t('mus_tab_chords'), icon: 'music' },
-    { value: 'queue', label: `${t('mus_tab_queue')} (${player.queue.length})`, icon: 'list' },
     { value: 'audio', label: t('mus_tab_audio'), icon: 'sliders' },
     { value: 'info', label: t('mus_tab_info'), icon: 'info' },
   ];
-  if (!tabs.some((x) => x.value === player.tab)) player.tab = 'lyrics';
+  if (!tabs.some((x) => x.value === player.tab)) player.tab = 'queue';
   const body = player.tab === 'lyrics' ? lyricsPane(tr) : player.tab === 'chords' ? chordsPane(tr) : player.tab === 'queue' ? queuePane() : player.tab === 'audio' ? audioPane() : infoPane(tr);
   const right = h('div', { class: 'ov-right' },
     h('div', { class: 'row gap-sm ov-tabs' },

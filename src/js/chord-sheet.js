@@ -48,6 +48,39 @@ export function usedChords(text) {
 }
 
 // Janela do acorde: navega pelas variações, troca destro/canhoto e salva a escolha na cifra.
+// Prévia ao passar o mouse: cartão flutuante com o diagrama (clique abre o dicionário completo).
+let hoverCard = null, hoverTimer = 0;
+export function hideChordHover() {
+  clearTimeout(hoverTimer);
+  hoverCard?.remove();
+  hoverCard = null;
+}
+export function bindChordHover(el, name, { db, path } = {}) {
+  el.addEventListener('mouseenter', () => {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      hideChordHover();
+      const shapes = chordShapes(name);
+      const card = h('div', { class: 'cd-hover', role: 'tooltip' },
+        h('div', { class: 'cd-hover-head' }, h('b', {}, name), shapes.length > 1 ? h('small', { class: 'muted' }, `${t('cd_variation')} ${chosenIndex(db, path, name) + 1}/${shapes.length}`) : null),
+        shapes.length ? h('div', { class: 'cd-hover-dia', html: diagramFor(name, { db, path, counter: false }) }) : h('p', { class: 'muted small' }, t('mus_chord_unknown', name)),
+        h('small', { class: 'muted' }, t('mus_chord_click')));
+      document.body.append(card);
+      hoverCard = card;
+      const r = el.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      let x = r.left + r.width / 2 - c.width / 2;
+      let y = r.top - c.height - 8;
+      if (y < 8) y = r.bottom + 8;
+      x = Math.max(8, Math.min(window.innerWidth - c.width - 8, x));
+      card.style.left = `${x}px`;
+      card.style.top = `${y}px`;
+    }, 180);
+  });
+  el.addEventListener('mouseleave', hideChordHover);
+  el.addEventListener('mousedown', hideChordHover);
+}
+
 export function openChordPopover(name, { db, path, save, onChange } = {}) {
   const shapes = chordShapes(name);
   let idx = chosenIndex(db, path, name);

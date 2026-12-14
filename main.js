@@ -389,6 +389,48 @@ async function listImages(dir, recursive, depth = 0, out = [], seenDirs = new Se
   return out;
 }
 
+// ---------- mini player destacado (janela própria, sempre visível) ----------
+let miniWin = null;
+const miniBoundsFile = () => path.join(app.getPath('userData'), 'mini-player.json');
+function openMiniWindow() {
+  if (miniWin && !miniWin.isDestroyed()) { miniWin.show(); miniWin.focus(); return true; }
+  let b = null;
+  try { b = JSON.parse(fs.readFileSync(miniBoundsFile(), 'utf8')); } catch { b = null; }
+  const W = 380, H = 128;
+  if (b) {
+    // Garante que a janela continue visível se o monitor salvo não existir mais.
+    const d = screen.getDisplayMatching({ x: b.x, y: b.y, width: W, height: H });
+    const wa = d.workArea;
+    if (b.x < wa.x || b.y < wa.y || b.x + W > wa.x + wa.width || b.y + H > wa.y + wa.height) b = null;
+  }
+  if (!b) { const wa = screen.getPrimaryDisplay().workArea; b = { x: wa.x + wa.width - W - 24, y: wa.y + wa.height - H - 24 }; }
+  miniWin = new BrowserWindow({
+    x: b.x, y: b.y, width: W, height: H, minWidth: 300, minHeight: 110, maxHeight: 220,
+    frame: false, resizable: true, alwaysOnTop: true, skipTaskbar: false, show: false, fullscreenable: false, maximizable: false,
+    title: 'GCP-Fluid Mídia', backgroundColor: '#11141c', icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, offscreen: !!SCREENSHOT },
+  });
+  miniWin.setAlwaysOnTop(true, 'floating');
+  miniWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+  miniWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  miniWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  miniWin.loadURL('prisma://app/mini.html');
+  miniWin.once('ready-to-show', () => { if (!SCREENSHOT) miniWin.showInactive(); });
+  const save = () => { if (!miniWin || miniWin.isDestroyed()) return; const r = miniWin.getBounds(); try { fs.writeFileSync(miniBoundsFile(), JSON.stringify({ x: r.x, y: r.y })); } catch { /* ok */ } };
+  miniWin.on('moved', save);
+  miniWin.on('closed', () => { miniWin = null; if (win && !win.isDestroyed()) win.webContents.send('mini-closed'); });
+  return true;
+}
+ipcMain.handle('mini:open', () => openMiniWindow());
+ipcMain.on('mini:close', () => { if (miniWin && !miniWin.isDestroyed()) miniWin.close(); });
+ipcMain.on('mini:state', (e, st) => { if (miniWin && !miniWin.isDestroyed() && e.sender === win?.webContents) miniWin.webContents.send('mini-state', st); });
+ipcMain.on('mini:cmd', (e, c) => {
+  if (!miniWin || e.sender !== miniWin.webContents || !win || win.isDestroyed()) return;
+  if (c?.cmd === 'expand' || c?.cmd === 'back') { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  if (c?.cmd === 'back') { win.webContents.send('mini-cmd', { cmd: 'dock' }); miniWin.close(); return; }
+  win.webContents.send('mini-cmd', c);
+});
+
 // ---------- janela ----------
 function createWindow() {
   const area = screen.getPrimaryDisplay().workAreaSize;
@@ -432,7 +474,7 @@ function createWindow() {
   if (SCREENSHOT) win.setSize(testSize ? +testSize[1] : 1500, testSize ? +testSize[2] : 940);
   win.loadURL('prisma://app/index.html');
   win.once('ready-to-show', () => { if (!SCREENSHOT) win.show(); });
-  win.on('closed', () => { win = null; abortAI(); });
+  win.on('closed', () => { win = null; abortAI(); if (miniWin && !miniWin.isDestroyed()) miniWin.close(); });
   // Fechar sempre funciona: a página decide (pergunta se há algo não salvo), mas se
   // ela não responder em 2,5 s a janela é encerrada e a IA local para junto.
   win.on('close', () => {

@@ -130,6 +130,58 @@ function stars(paths, value, after) {
     h('button', { class: `star ${value >= n ? 'on' : ''}`, title: `${n}★`, onclick: () => { Lib.setMeta(paths, { rating: value === n ? 0 : n }); after?.(); } }, '★')));
 }
 
+// ---------- Mover faixas para outro álbum (uma ou várias) ----------
+export async function moveToAlbum(items, ctx, target = null) {
+  if (!items?.length) return;
+  const T = await import('./tag-editor.js');
+  const albums = (ctx.albums?.() || []).filter((g) => g.album);
+  const canWrite = await T.canWriteTags().catch(() => false);
+  const apply = async (g, name, { useInfo = true, writeFiles = canWrite } = {}) => {
+    const album = (g?.album || name || '').trim();
+    if (!album) return;
+    const changes = items.map((item) => {
+      const cur = M.trackMeta(item);
+      const patch = {};
+      if (cur.album !== album) patch.album = album;
+      if (g && useInfo) {
+        const aa = M.trackMeta(g.tracks[0]).albumArtist || (g.artists?.size === 1 ? [...g.artists][0] : '');
+        if (aa && cur.albumArtist !== aa) patch.albumArtist = aa;
+        if (g.year && cur.year !== g.year) patch.year = g.year;
+        if (g.cover && !cur.cover) patch.cover = g.cover;
+      }
+      return { item, patch };
+    });
+    const r = await T.applyChanges(changes, { writeFiles, label: t('mus_move_album_saving') });
+    if (r.saved) toast(t('mus_moved_to_album', r.saved, album), 'ok');
+    ctx.refresh?.();
+  };
+  if (target) { await apply(target); return; }
+  const listId = `alb-${Math.random().toString(36).slice(2)}`;
+  const inp = h('input', { class: 'text', list: listId, placeholder: t('mus_move_album_ph'), value: '' });
+  const dl = h('datalist', { id: listId }, albums.map((g) => h('option', { value: g.album }, [g.artist, g.year].filter(Boolean).join(' · '))));
+  let useInfo = true, writeFiles = canWrite;
+  const grid = h('div', { class: 'mv-alb-grid' }, albums.slice(0, 60).map((g) => h('button', { type: 'button', class: 'mv-alb', onclick: (e) => { inp.value = g.album; for (const b of grid.children) b.classList.toggle('on', b === e.currentTarget); } },
+    g.cover ? h('img', { src: g.cover, alt: '' }) : h('span', { class: 'mv-alb-ph' }, iconEl('disc', 18)),
+    h('b', { class: 'ellipsis' }, g.album), h('small', { class: 'muted ellipsis' }, [g.artist, g.year].filter(Boolean).join(' · ')))));
+  const md = modal({
+    title: t('mus_move_album_n', items.length),
+    body: h('div', { class: 'col gap' },
+      field(t('mus_move_album_to'), h('div', {}, inp, dl)),
+      albums.length ? h('small', { class: 'muted upper' }, t('mus_move_album_pick')) : null,
+      albums.length ? grid : null,
+      h('label', { class: 'switch-row' }, h('input', { type: 'checkbox', checked: useInfo, onchange: (e) => { useInfo = e.target.checked; } }), h('span', {}, t('mus_move_album_info'))),
+      h('label', { class: 'switch-row' }, h('input', { type: 'checkbox', checked: writeFiles, disabled: !canWrite, onchange: (e) => { writeFiles = e.target.checked; } }), h('span', {}, t('mus_move_album_write')))),
+    footer: [btn(t('cancel'), '', () => md.close(), 'ghost'), btn(t('mus_move_album'), 'disc', async () => {
+      const name = inp.value.trim();
+      if (!name) { inp.focus(); return; }
+      md.close();
+      const g = albums.find((x) => x.album.toLowerCase() === name.toLowerCase());
+      await apply(g || null, name, { useInfo, writeFiles });
+    }, 'primary')],
+  });
+  setTimeout(() => inp.focus(), 50);
+}
+
 // ---------- Menu de contexto de faixas ----------
 export function trackMenu(items, ctx) {
   const paths = items.map((x) => x.path);
@@ -149,6 +201,7 @@ export function trackMenu(items, ctx) {
     { label: one ? t('tag_editor') : t('tag_editor_n', items.length), icon: 'tags', action: () => import('./tag-editor.js').then((T) => T.openTagEditor(items, { onSaved: ctx.refresh })) },
     { label: t('tag_search_online'), icon: 'globe', action: () => import('./tag-editor.js').then((T) => T.openAlbumSearch(items, { onSaved: ctx.refresh })) },
     { label: t('tag_renamer'), icon: 'type', action: () => import('./tag-editor.js').then((T) => T.openRenamer(items, { onDone: ctx.reload })) },
+    { label: one ? t('mus_move_album') : t('mus_move_album_n', items.length), icon: 'disc', action: () => moveToAlbum(items, ctx) },
     one && m?.album ? { label: t('mus_open_album'), icon: 'disc', action: () => { st().sub = 'albums'; st().group = albumKey(items[0]); ctx.refresh(); } } : null,
     one && artistOf(m) ? { label: t('mus_open_artist'), icon: 'user', action: () => { st().sub = 'artists'; st().group = normText(artistOf(m)); ctx.refresh(); } } : null,
     ctx.playlist ? { label: t('mus_playlist_remove_track'), icon: 'x', action: () => { M.removeFromPlaylist(ctx.playlist, paths); ctx.refresh(); } } : null,
@@ -225,7 +278,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
   // Barra de ferramentas: visualização, ordenação, filtros e busca
   const viewKey = mode === 'gallery' ? 'gview' : 'view';
   // Nas abas de grupos (álbuns, artistas, gêneros, anos, pastas) os botões mudam a forma dos cartões.
-  const modeKey = s.sub === 'tracks' || (s.group && s.sub !== 'albums' && s.sub !== 'artists') ? viewKey : 'gmode';
+  const modeKey = s.sub === 'tracks' || (s.group && s.sub !== 'artists') ? viewKey : 'gmode';
   if (!s.gmode) s.gmode = 'covers';
   const toolbar = () => {
     const years = [...new Set(tracksAll.map((x) => yearOf(M.trackMeta(x))).filter(Boolean))].sort().reverse();
@@ -273,6 +326,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
       btn(t('tag_editor'), 'tags', () => import('./tag-editor.js').then((T) => T.openTagEditor(items, { onSaved: refresh })), 'ghost xs'),
       btn(t('tag_search_online'), 'globe', () => import('./tag-editor.js').then((T) => T.openAlbumSearch(items, { onSaved: refresh })), 'ghost xs'),
       btn(t('tag_renamer'), 'type', () => import('./tag-editor.js').then((T) => T.openRenamer(items, { onDone: reload })), 'ghost xs'),
+      btn(t('mus_move_album'), 'disc', () => moveToAlbum(items, ctx), 'ghost xs'),
       stars(items.map((x) => x.path), 0, refresh),
       iconBtn('heart', t('mus_favorite'), () => { M.toggleFavorite(items.map((x) => x.path)); refresh(); }, 'xs'),
       iconBtn('copy', t('mus_copy_files'), async () => { await P().clip.writeFiles(items.map((x) => x.path)); toast(t('mus_copied_files', items.length), 'ok'); }, 'xs'),
@@ -283,6 +337,8 @@ export function renderMusicLibrary(allItems, opts = {}) {
       btn(t('mus_clear_sel'), 'x', () => { sel.clear(); refresh(); }, 'ghost xs'));
   };
 
+  // Voltar bem visível (também com Esc / botão voltar do mouse, via histórico de navegação)
+  const backBtn = () => btn(t('sc_nav_back'), 'chevronLeft', () => { s.group = null; refresh(); }, 'sm mus-back', t('sc_nav_back'));
   // ---------- Lista de faixas ----------
   const trackList = (list, { viewMode = s[viewKey], showAlbum = true, numbered = false, playlist = null } = {}) => {
     ctx.list = list;
@@ -383,7 +439,19 @@ export function renderMusicLibrary(allItems, opts = {}) {
     return arr.sort((a, b) => by(a, b) * s.dir);
   };
   const albumGrid = (albums) => albums.length ? h('div', { class: 'mus-album-grid' }, albums.map((g) =>
-    h('div', { class: 'mus-album', onclick: () => { s.group = g.key; refresh(); }, oncontextmenu: (e) => { e.preventDefault(); contextMenu(e.clientX, e.clientY, trackMenu(g.tracks, ctx)); } },
+    h('div', { class: 'mus-album', title: t('mus_drop_album_hint'), onclick: () => { s.group = g.key; refresh(); }, oncontextmenu: (e) => { e.preventDefault(); contextMenu(e.clientX, e.clientY, trackMenu(g.tracks, ctx)); },
+      ondragover: (e) => { if ([...e.dataTransfer.types].includes('text/gcp-paths')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; e.currentTarget.classList.add('drop'); } },
+      ondragleave: (e) => e.currentTarget.classList.remove('drop'),
+      ondrop: (e) => {
+        e.currentTarget.classList.remove('drop');
+        let paths = [];
+        try { paths = JSON.parse(e.dataTransfer.getData('text/gcp-paths') || '[]'); } catch { paths = []; }
+        const byPath = new Map(tracksAll.map((x) => [x.path, x]));
+        const items = paths.map((p) => byPath.get(p)).filter((x) => x && albumKey(x) !== g.key);
+        if (!items.length) return;
+        e.preventDefault();
+        confirmMove(items, g);
+      } },
       h('div', { class: 'mus-card-art' }, coverEl(g.cover, 'mus-card-img', 40),
         h('button', { class: 'mus-card-play', title: t('mus_album_play'), onclick: (e) => { e.stopPropagation(); M.playTrack(g.tracks[0], g.tracks); } }, iconEl('play', 20))),
       h('b', { class: 'ellipsis', title: g.album }, g.album),
@@ -391,6 +459,14 @@ export function renderMusicLibrary(allItems, opts = {}) {
       h('small', { class: 'muted' }, t('mus_tracks_n', g.tracks.length)))))
     : h('div', { class: 'lib-empty' }, iconEl('disc', 32), h('p', {}, t('mus_empty')));
 
+  ctx.albums = () => buildAlbums(tracksAll);
+  const confirmMove = (items, g) => {
+    const md = modal({
+      title: t('mus_move_album_n', items.length),
+      body: h('p', {}, t('mus_move_album_confirm', items.length, g.album)),
+      footer: [btn(t('cancel'), '', () => md.close(), 'ghost'), btn(t('mus_move_album'), 'disc', () => { md.close(); moveToAlbum(items, ctx, g); }, 'primary')],
+    });
+  };
   const albumPage = (g) => {
     const first = M.trackMeta(g.tracks[0]);
     const discs = new Map();
@@ -420,7 +496,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
             btn(t('tag_search_online'), 'globe', () => import('./tag-editor.js').then((T) => T.openAlbumSearch(g.tracks, { onSaved: refresh })), 'ghost sm')))),
       ...[...discs.entries()].sort((a, b) => a[0] - b[0]).map(([d, list]) => h('div', { class: 'col gap-sm' },
         discs.size > 1 ? h('h4', { class: 'mus-disc-h' }, iconEl('disc', 14), t('mus_disc', d)) : null,
-        trackList(list, { viewMode: 'list', showAlbum: false, numbered: true }))),
+        trackList(list, { viewMode: s[viewKey] || 'list', showAlbum: false, numbered: true }))),
       h('small', { class: 'muted' }, t('mus_album_order_hint')));
   };
 
@@ -528,8 +604,8 @@ export function renderMusicLibrary(allItems, opts = {}) {
       const pl = pls.find((x) => x.id === s.group);
       const list = smart ? smart.tracks : (pl?.paths || []).map((p) => byPath.get(p)).filter(Boolean);
       return h('div', { class: 'col gap' },
-        h('div', { class: 'row gap-sm wrap' },
-          btn(t('sc_nav_back'), 'chevronLeft', () => { s.group = null; refresh(); }, 'ghost xs'),
+        h('div', { class: 'row gap-sm wrap mus-back-bar' },
+          backBtn(),
           h('h3', { class: 'grow' }, smart ? smart.name : pl?.name || ''),
           list.length ? btn(t('mus_play_all'), 'play', () => M.playTrack(list[0], list), 'primary sm') : null,
           list.length ? btn(t('mus_add_queue'), 'list', () => M.addToQueue(list), 'ghost sm') : null,
@@ -578,7 +654,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
     btn(t('tag_editor'), 'tags', () => import('./tag-editor.js').then((T) => T.openTagEditor(list, { onSaved: refresh })), 'ghost sm', t('tag_editor_n', list.length)),
     btn(t('tag_search_online'), 'globe', () => import('./tag-editor.js').then((T) => T.openAlbumSearch(list, { onSaved: refresh })), 'ghost sm'),
   ] : []);
-  const back = (label, list) => h('div', { class: 'row gap-sm wrap' }, btn(t('sc_nav_back'), 'chevronLeft', () => { s.group = null; refresh(); }, 'ghost xs'), h('b', { class: 'grow' }, label), ...tagBtns(list));
+  const back = (label, list) => h('div', { class: 'row gap-sm wrap mus-back-bar' }, backBtn(), h('b', { class: 'grow mus-crumb' }, label), ...tagBtns(list));
   const sorted = [...visibleTracks].sort(sorter(s.sort, s.dir));
   if (s.sub === 'tracks') body = trackList(sorted);
   else if (s.sub === 'albums') {
@@ -617,6 +693,9 @@ export function renderMusicLibrary(allItems, opts = {}) {
     import('./tag-editor.js').then((T) => { if (body.isConnected || true) body.replaceChildren(T.renderDiagnostics(tracksAll, { onRefresh: refresh })); });
   }
 
+  // O "Voltar" sobe para o topo da tela, fixo e destacado (não fica escondido abaixo dos filtros).
+  const backBar = body?.querySelector?.(':scope > .mus-back-bar');
+  if (backBar) { backBar.remove(); root.append(backBar); }
   root.append(
     mode === 'gallery' ? h('div', { class: 'row gap-sm wrap mus-gal-head' }, segmented([{ value: 'tracks', label: t('mus_sub_tracks'), icon: 'music' }, { value: 'albums', label: t('mus_sub_albums'), icon: 'disc' }], s.sub, (v) => { s.sub = v; s.group = null; persist(); refresh(); }, 'sm'), headStats) : h('div', { class: 'col gap-sm' }, headStats, tabs),
     s.sub !== 'diagnose' && s.sub !== 'playlists' ? toolbar() : h('div', { class: 'row gap-sm wrap' }, h('span', { class: 'grow' }), actions),

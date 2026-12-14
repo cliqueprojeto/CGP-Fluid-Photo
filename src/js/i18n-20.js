@@ -135,7 +135,7 @@ const ROWS = {
   mus_chord_dict: ['Dicionário de acordes', 'Chord dictionary', 'Diccionario de acordes'],
   mus_chord_click: ['Clique para ver o diagrama do acorde', 'Click to view chord diagram', 'Haz clic para ver el diagrama del acorde'],
   mus_chord_unknown: ['Diagrama personalizado para {0} não cadastrado ainda.', 'Diagram for {0} is not in the built-in chart yet.', 'El diagrama de {0} aún no está disponible.'],
-  mus_eq: ['Equalizador (5 bandas)', 'Equalizer (5 bands)', 'Ecualizador (5 bandas)'],
+  mus_eq: ['Equalizador (10 bandas)', 'Equalizer (10 bands)', 'Ecualizador (10 bandas)'],
   mus_eq_flat: ['Flat', 'Flat', 'Plano'],
   mus_eq_bass: ['Graves+', 'Bass Boost', 'Graves+'],
   mus_eq_vocal: ['Vocal', 'Vocal', 'Vocal'],

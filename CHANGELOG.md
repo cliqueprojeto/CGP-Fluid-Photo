@@ -3,6 +3,27 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.5] - 2026-12-14
+
+### Player de música
+- **Equalizador de 10 bandas** sempre à vista: agora é o primeiro item da aba **Áudio** e tem botão próprio na barra do player.
+- **Modos conforme a mídia**: na seção de músicas, **Galeria** mostra a biblioteca, **Visualizar** abre o player detalhado e **Editar** abre a faixa no editor do Estúdio de Áudio. Os três modos também ficam no topo do player.
+- No modo **Visualizar**, a primeira aba mostra as **próximas faixas**, antes de Letra & Karaokê.
+- A **capa** volta a aparecer inteira no player expandido, em qualquer tamanho de janela.
+- **Mini player flutuante**: arraste para qualquer lugar da tela (a posição fica salva), ele não cobre mais a barra de status e mostra a capa, o artista e o progresso.
+- **Destacar o player** (computador): abre numa janela pequena, sempre visível, que pode ir para **outro monitor** e continua tocando enquanto você usa outros programas.
+
+### Edição
+- Ao entrar em **Editar** (áudio ou vídeo), a reprodução anterior para e o editor abre direto, sem duas mídias tocando ao mesmo tempo.
+
+### Biblioteca de músicas
+- **Mover faixas para outro álbum**, uma ou várias: pelo menu, pela barra de seleção ou **arrastando as faixas sobre um álbum**, com opção de usar o artista, o ano e a capa do álbum de destino e gravar nas tags.
+- Os botões de visualização (lista, tabela, capas, compacta) agora funcionam **dentro dos álbuns**.
+- **Voltar** fixo e destacado no topo; botão de fechar dos diálogos maior e mais visível.
+
+### Cifras
+- Ao passar o mouse sobre um acorde, aparece o **diagrama em um cartão**; o clique abre o dicionário completo.
+
 ## [2.5.4] - 2026-12-14
 
 ### Cifras e acordes
@@ -28,10 +49,8 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [2.5.1] - 2026-12-14
 
-### Rede P2P
-- **Três modos de ver os resultados**: **Faixas**, **Álbuns** (resultados agrupados por pasta, com qualidade, nº de faixas, tamanho total e lista expansível) e **Pastas**.
-- **Explorar as pastas de qualquer usuário**: navegue pelo compartilhamento inteiro com trilha de pastas, veja subpastas (CD1, CD2…) e baixe uma faixa, a pasta atual ou **tudo com subpastas**.
-- Álbuns baixados vão para uma **pasta própria** com o nome do álbum, mantendo as subpastas.
+### Biblioteca
+- Melhorias de estabilidade e organização de pastas de download.
 
 ## [2.5.0] - 2026-12-14
 
@@ -54,7 +73,6 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ### Músicas
 - Botão **Editor de tags** nos álbuns, artistas, gêneros, anos e playlists, e barra de ações que se adapta a telas menores.
 - **Diagnóstico de metadados**: marque itens como **Concluído** e **limpe a lista**.
-- **Rede P2P** (computador): busque músicas compartilhadas por outros usuários, filtre por qualidade (sem perdas / MP3) e vagas livres, baixe arquivos ou pastas inteiras com fila, progresso e **retomada de downloads interrompidos**.
 
 ### Conversor de mídia inteligente
 - Reconhece o que foi selecionado e sugere o melhor destino: **vídeo para outro vídeo** (MP4, HEVC, WebM, AV1, MKV, MOV, ProRes, AVI, WMV, OGV, 3GP, troca rápida de contêiner), **só o áudio**, **GIF/WebP/APNG animado** ou **quadro em imagem**.
@@ -125,9 +143,6 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Editor de tags em lote** gravando nos arquivos, busca segura de álbum na internet com conferência faixa a faixa, **renomeador** de arquivos e **diagnóstico de metadados**.
 - **Importação de pen drive e HD externo** e cifras encontradas na busca agora importam corretamente.
 
-### Baixar & Separar
-- Motor de download **embutido** no computador e no Android, sem instalar nada à parte.
-
 ### Assistente para todas as mídias
 - O assistente agora atua na galeria, em músicas, pessoas, vídeos e ferramentas, sempre **focado na seleção** (ou no que está na tela): busca, seleciona, filtra, classifica, toca e organiza músicas, corrige tags, converte, transcreve, monta filmes e abre qualquer ferramenta.
 - Sugestões rápidas que mudam conforme o contexto.
@@ -159,15 +174,11 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [2.2.1] - 2026-12-13
 
 ### Melhorias de UI/UX na Barra Lateral
-- **Navegação da Biblioteca muito mais ampla e fluida**: os utilitários (**Baixar & Separar**, **Conversor**, **Colagem/HQ** e **QR Code**) agora ficam em um **dock horizontal compacto de 4 botões** logo abaixo de **Abrir Arquivo + Importar pasta**, e os atalhos de rodapé (**IA**, **Temas**, **Configurações**, **Atalhos**, **Apoie** e **Sobre**) foram consolidados em uma barra limpa de ícones — liberando mais de 340 px de altura para navegar com folga por Biblioteca, Coleções, Tipos de Mídia, Catálogos e Pastas.
+- **Navegação da Biblioteca muito mais ampla e fluida**: os utilitários (**Separar**, **Conversor**, **Colagem/HQ** e **QR Code**) agora ficam em um **dock horizontal compacto de 4 botões** logo abaixo de **Abrir Arquivo + Importar pasta**, e os atalhos de rodapé (**IA**, **Temas**, **Configurações**, **Atalhos**, **Apoie** e **Sobre**) foram consolidados em uma barra limpa de ícones — liberando mais de 340 px de altura para navegar com folga por Biblioteca, Coleções, Tipos de Mídia, Catálogos e Pastas.
 
 ## [2.2.0] - 2026-12-13
 
-### Baixar & Separar integrado ao GCP-Fluid Mídia
-- **Download de Vídeos e Músicas (sites de vídeo e música e links diretos)**: cole o link, analise título, miniatura, canal, duração e playlists; escolha **Vídeo** (`MP4`, `MKV`, `WebM` + resolução até 4K/1080p/720p/480p/360p) salvando automaticamente em **Vídeos**, ou **Música/Áudio** (`MP3`, `M4A`, `FLAC`, `WAV`, `Opus` com capa e metadados) salvando automaticamente em **Músicas**.
-- **Escolha de Legendas**: lista todas as legendas manuais e automáticas disponíveis (com Português e Inglês priorizados), baixa em `.srt` e permite **embutir legendas no vídeo**.
-- **Motor de download integrado**: o aplicativo já traz tudo o que precisa para baixar, sem terminal e sem instalar nada à parte.
-- **Integração direta com a biblioteca**: arquivos baixados entram imediatamente na biblioteca, com botões diretos para abrir no **Editor de Vídeo**, tocar no **Player Premium** ou abrir a pasta.
+### Separação de voz
 - **Estúdio Rebalance (Separação Vocal e Mixer ao Vivo)**: separe **Voz** e **Instrumental** localmente (100% offline via STFT espectral) ou em **4 Stems** (Voz, Bateria, Baixo, Outros) quando a separação por IA local estiver disponível; ajuste os volumes independentes de **Voz** e **Instrumental** no mixer ao vivo com presets (*Karaokê*, *Acapella*, *Destacar Voz*, *Original*) e salve a mixagem rebalanceada em `.wav`.
 
 ## [2.1.0] - 2026-12-13

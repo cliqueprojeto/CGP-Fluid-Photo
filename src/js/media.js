@@ -352,6 +352,13 @@ export function closeVideoView() {
   if (wrap) { wrap.replaceChildren(); wrap.hidden = true; }
 }
 
+// Pausa o vídeo aberto (ao entrar em edição, para não tocar duas mídias ao mesmo tempo).
+export function pauseVideo() {
+  if (!activeVideo) return;
+  activeVideo.state.playing = false;
+  try { activeVideo.video.pause(); } catch { /* ok */ }
+}
+
 export function toggleVideoPlay() {
   if (!activeVideo) return false;
   const { video, state, seekTimeline } = activeVideo;

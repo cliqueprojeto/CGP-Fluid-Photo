@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' prisma:; script-src 'self' prisma:; style-src 'self' 'unsafe-inline'; img-src 'self' prisma: data: blob: https:;">
+<title>GCP-Fluid Mídia</title>
+<style>
+  :root { color-scheme: dark; --bg: #11141c; --fg: #e8eaf2; --dim: #9aa0b4; --accent: #8b93ff; --line: rgba(255,255,255,.12); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+  body { -webkit-app-region: drag; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; }
+  #bg { position: fixed; inset: 0; background-size: cover; background-position: center; filter: blur(26px) brightness(.35); transform: scale(1.3); z-index: -1; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 10px 10px 4px; flex: 1; min-height: 0; }
+  #cover { width: 76px; height: 76px; flex: none; border-radius: 8px; object-fit: cover; background: rgba(255,255,255,.07); display: grid; place-items: center; }
+  .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .meta b, .meta small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta small { color: var(--dim); font-size: 11.5px; }
+  .ctl { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  button { -webkit-app-region: no-drag; border: 0; background: transparent; color: var(--fg); width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; cursor: pointer; padding: 0; }
+  button:hover { background: rgba(255,255,255,.1); }
+  button.play { background: var(--accent); color: #0b0d14; border-radius: 50%; width: 34px; height: 34px; }
+  .top { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; opacity: .0; transition: opacity .15s; }
+  body:hover .top { opacity: 1; }
+  .top button { width: 24px; height: 24px; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 0 10px 8px; font: 10.5px ui-monospace, monospace; color: var(--dim); }
+  input[type=range] { -webkit-app-region: no-drag; flex: 1; accent-color: var(--accent); height: 14px; margin: 0; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  button.play svg { fill: currentColor; }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div class="top"><button id="expand"></button><button id="back"></button></div>
+<div class="row">
+  <img id="cover" alt="">
+  <div class="meta">
+    <b id="title">—</b>
+    <small id="artist"></small>
+    <div class="ctl"><button id="prev"></button><button id="play" class="play"></button><button id="next"></button></div>
+  </div>
+</div>
+<div class="bar"><span id="time">0:00</span><input id="seek" type="range" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
+<script type="module" src="js/mini.js"></script>
+</body>
+</html>

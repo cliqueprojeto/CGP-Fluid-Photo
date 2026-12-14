@@ -420,7 +420,7 @@ function renderTopbar() {
   const modeSeg = segmented([
     { value: 'gallery', label: t('mode_gallery'), icon: 'grid' },
     { value: 'viewer', label: t('mode_viewer'), icon: 'eye' },
-    { value: 'edit', label: vid ? t('vid_quick_edit') : t('mode_edit'), icon: vid ? 'film' : 'sliders' },
+    { value: 'edit', label: vid ? t('vid_quick_edit') : isMusicSection() && !d ? t('mus_mode_edit') : t('mode_edit'), icon: vid ? 'film' : isMusicSection() && !d ? 'waveform' : 'sliders' },
   ], app.mode, (v) => setMode(v), 'modes');
   const langSeg = h('div', { class: 'seg lang' }, LANGS.map((l) => h('button', { class: `seg-btn ${lang() === l ? 'on' : ''}`, onclick: () => { app.settings.lang = l; saveSettings(); emit('lang'); }, title: t(`lang_${l}`) }, l.toUpperCase())));
   tb.replaceChildren(
@@ -563,8 +563,34 @@ function renderEmpty() {
 }
 
 // ---------------------------------------------------------------- modos
+// Ao entrar em qualquer edição, a reprodução anterior para (música, vídeo, prévias),
+// para o editor abrir sem duas mídias tocando ao mesmo tempo.
+function haltPlayback() {
+  if (Music.isPlaying()) Music.toggleMusicPlay();
+  Media.pauseVideo();
+  for (const el of document.querySelectorAll('video, audio')) { try { if (!el.paused) el.pause(); } catch { /* ok */ } }
+}
+
+// Na seção de músicas os modos seguem a mídia: Galeria = biblioteca,
+// Visualizar = player detalhado (próximas faixas, letra, cifras, áudio), Editar = editor da faixa.
+const isMusicSection = () => app.source === 'view:music' || app.source === 'media:audio';
+async function setMusicMode(mode) {
+  if (mode === 'gallery') { Music.closeExpandedPlayer(); return; }
+  let tr = Music.currentTrack();
+  if (!tr) {
+    const auds = allLibraryItems().filter((x) => Media.isAudio(x.name));
+    if (!auds.length) { toast(t('mus_mode_empty'), 'info'); return; }
+    await Music.playTrack(auds[0], auds);
+    tr = Music.currentTrack();
+  }
+  if (mode === 'viewer') Music.openExpandedPlayer('queue');
+  else { haltPlayback(); Music.openTrackEditor(tr); }
+}
+
 function setMode(mode) {
   const vid = Media.activeVideoItem();
+  if (isMusicSection() && !app.doc && !vid) { if (app.mode !== 'gallery') setMode('gallery'); setMusicMode(mode); return; }
+  if (mode === 'edit' && app.mode !== 'edit') haltPlayback();
   if (mode !== 'gallery' && !app.doc && !vid) {
     if (app.images.length) { openIndex(app.index >= 0 ? app.index : 0, mode); return; }
     mode = 'gallery';
@@ -689,7 +715,7 @@ async function selectSource(id, { fromBack = false } = {}) {
   if (!id.startsWith('cluster:')) app.mapCluster = null;
   if (isVirtual(id)) await loadVirtual();
   renderSidebar();
-  if (app.mode === 'gallery') renderGallery(); else setMode('gallery');
+  if (app.mode === 'gallery') { renderGallery(); renderTopbar(); } else setMode('gallery');
 }
 function sourceTitle() {
   if (app.source === 'all') return t('all_images');
@@ -1588,6 +1614,7 @@ function printGallery(preset = {}) {
 
 // Estúdio de Áudio (gravar, editar, converter, transcrever). Salvar recarrega a pasta.
 function openStudio(opts = {}) {
+  haltPlayback();
   import('./audio-studio.js').then((A) => A.openAudioStudio({
     ...opts,
     onSaved: (dest) => {
@@ -1599,6 +1626,7 @@ function openStudio(opts = {}) {
 
 // Editor de Filmes: fotos, vídeos e músicas viram um filme (seleção ou pasta atual).
 function openMovie(items = selItems(), opts = {}) {
+  haltPlayback();
   return import('./movie.js').then((Mv) => Mv.openMovieEditor({
     items,
     magic: opts.magic,
@@ -1730,9 +1758,9 @@ async function openIndex(i, mode = app.mode === 'gallery' ? 'viewer' : app.mode)
   const it = app.images[i];
   if (!it) return;
   if (Media.isAudio(it.name)) {
+    if (mode === 'edit') { haltPlayback(); Music.openTrackEditor(it); return; }
     const queue = app.images.filter((x) => Media.isAudio(x.name));
     await Music.playTrack(it, queue.length ? queue : [it]);
-    if (mode === 'edit') Music.openExpandedPlayer();
     return;
   }
   if (Media.isVideo(it.name)) {
