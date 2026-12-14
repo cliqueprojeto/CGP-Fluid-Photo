@@ -2378,3 +2378,9 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .mv-prog-bar { height: 8px; border-radius: 8px; background: rgba(127,127,127,.25); overflow: hidden; }
 .mv-prog-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .mv-magic-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; }
+.as-fx-item { position: relative; display: flex; min-width: 0; }
+.as-fx-item .as-fx-btn { flex: 1; padding-right: 32px; }
+.as-fx-gear { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--fg-muted, inherit); cursor: pointer; opacity: .7; }
+.as-fx-gear:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg); }
+.as-fxp { display: flex; flex-direction: column; gap: 10px; min-width: min(380px, 80vw); }
+.as-fxp-wrap { display: flex; flex-direction: column; gap: 10px; }

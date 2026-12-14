@@ -586,34 +586,88 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     return rendered.out;
   };
 
+  // Parâmetros ajustáveis de cada efeito (ícone de ajustes no botão); os últimos valores ficam salvos.
+  const FXP_KEY = 'gcp-as-fx-params';
+  const fxSaved = () => { try { return JSON.parse(localStorage.getItem(FXP_KEY) || '{}'); } catch { return {}; } };
+  const sec = (v) => `${v.toFixed(2)} s`, dbf = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`, pct = (v) => `${Math.round(v * 100)}%`, hz = (v) => `${Math.round(v)} Hz`, ms = (v) => `${Math.round(v)} ms`;
+  const FX_PARAMS = {
+    fadein: [{ k: 'dur', l: 'as_p_dur', min: 0.1, max: 10, step: 0.1, d: 2, f: sec }],
+    fadeout: [{ k: 'dur', l: 'as_p_dur', min: 0.1, max: 10, step: 0.1, d: 2, f: sec }],
+    normalize: [{ k: 'db', l: 'as_p_target', min: -12, max: 0, step: 0.5, d: -1, f: dbf }],
+    denoise: [{ k: 'amount', l: 'as_p_amount', min: 0.1, max: 1, step: 0.05, d: 0.8, f: pct }],
+    voice: [{ k: 'low', l: 'as_p_lowcut', min: 40, max: 250, step: 5, d: 85, f: hz }, { k: 'pres', l: 'as_p_presence', min: 0, max: 9, step: 0.5, d: 3, f: dbf }, { k: 'mud', l: 'as_p_mud', min: -8, max: 0, step: 0.5, d: -2.5, f: dbf }],
+    hp: [{ k: 'f', l: 'as_p_freq', min: 20, max: 500, step: 5, d: 80, f: hz }],
+    comp: [{ k: 'th', l: 'as_p_threshold', min: -50, max: 0, step: 1, d: -20, f: dbf }, { k: 'ratio', l: 'as_p_ratio', min: 1, max: 20, step: 0.5, d: 3, f: (v) => `${v}:1` }, { k: 'at', l: 'as_p_attack', min: 1, max: 100, step: 1, d: 8, f: ms }, { k: 'rel', l: 'as_p_release', min: 20, max: 1000, step: 10, d: 150, f: ms }],
+    gate: [{ k: 'th', l: 'as_p_threshold', min: -80, max: -10, step: 1, d: -80, f: (v) => (v <= -80 ? t('as_p_auto') : dbf(v)) }, { k: 'floor', l: 'as_p_floor', min: -80, max: 0, step: 1, d: -30, f: dbf }, { k: 'rel', l: 'as_p_release', min: 20, max: 1000, step: 10, d: 120, f: ms }],
+    trimsil: [{ k: 'th', l: 'as_p_threshold', min: -70, max: -20, step: 1, d: -45, f: dbf }],
+    pauses: [{ k: 'th', l: 'as_p_threshold', min: -60, max: -20, step: 1, d: -42, f: dbf }, { k: 'min', l: 'as_p_minpause', min: 0.3, max: 3, step: 0.1, d: 0.9, f: sec }, { k: 'keep', l: 'as_p_keep', min: 0.1, max: 1, step: 0.05, d: 0.35, f: sec }],
+    echo: [{ k: 'delay', l: 'as_p_delay', min: 0.05, max: 1.5, step: 0.01, d: 0.32, f: sec }, { k: 'fb', l: 'as_p_feedback', min: 0, max: 0.9, step: 0.05, d: 0.35, f: pct }, { k: 'mix', l: 'as_p_mix', min: 0, max: 1, step: 0.05, d: 0.35, f: pct }],
+    room: [{ k: 'size', l: 'as_p_size', min: 0.1, max: 1, step: 0.05, d: 0.35, f: pct }, { k: 'damp', l: 'as_p_damp', min: 0, max: 1, step: 0.05, d: 0.4, f: pct }, { k: 'mix', l: 'as_p_mix', min: 0, max: 1, step: 0.05, d: 0.18, f: pct }],
+    hall: [{ k: 'size', l: 'as_p_size', min: 0.1, max: 1, step: 0.05, d: 0.85, f: pct }, { k: 'damp', l: 'as_p_damp', min: 0, max: 1, step: 0.05, d: 0.4, f: pct }, { k: 'mix', l: 'as_p_mix', min: 0, max: 1, step: 0.05, d: 0.3, f: pct }],
+    phone: [{ k: 'low', l: 'as_p_lowcut', min: 100, max: 1000, step: 10, d: 400, f: hz }, { k: 'high', l: 'as_p_highcut', min: 1500, max: 6000, step: 50, d: 3200, f: hz }],
+    bass: [{ k: 'db', l: 'as_p_boost', min: 0, max: 15, step: 0.5, d: 5, f: dbf }, { k: 'f', l: 'as_p_freq', min: 40, max: 300, step: 5, d: 120, f: hz }],
+    reverse: [], mono: [], stereo: [], gain: [],
+  };
+  const fxParams = (id) => { const sv = fxSaved()[id] || {}; return Object.fromEntries((FX_PARAMS[id] || []).map((q) => [q.k, Number.isFinite(sv[q.k]) ? sv[q.k] : q.d])); };
   const EFFECTS = () => [
-    { id: 'fadein', label: t('as_fx_fadein'), icon: 'arrowUp', run: (b, a, z) => F.fade(b, 'in', a ?? 0, z ?? Math.min(F.length(b), b.sr * 2)) },
-    { id: 'fadeout', label: t('as_fx_fadeout'), icon: 'chevronDown', run: (b, a, z) => F.fade(b, 'out', a ?? Math.max(0, F.length(b) - b.sr * 2), z) },
-    { id: 'normalize', label: t('as_fx_normalize'), icon: 'maximize', run: (b, a, z) => F.normalize(b, -1, a, z) },
+    { id: 'fadein', label: t('as_fx_fadein'), icon: 'arrowUp', run: (b, a, z, p = fxParams('fadein')) => F.fade(b, 'in', a ?? 0, z ?? Math.min(F.length(b), Math.round(b.sr * p.dur))) },
+    { id: 'fadeout', label: t('as_fx_fadeout'), icon: 'chevronDown', run: (b, a, z, p = fxParams('fadeout')) => F.fade(b, 'out', a ?? Math.max(0, F.length(b) - Math.round(b.sr * p.dur)), z) },
+    { id: 'normalize', label: t('as_fx_normalize'), icon: 'maximize', run: (b, a, z, p = fxParams('normalize')) => F.normalize(b, p.db, a, z) },
     { id: 'gain', label: t('as_fx_gain'), icon: 'volume', ask: true },
-    { id: 'denoise', label: t('as_fx_denoise'), icon: 'sparkles', run: (b, a, z) => F.denoise(b, { amount: 0.8, a, z }) },
-    { id: 'voice', label: t('as_fx_voice'), icon: 'mic', run: (b, a, z) => F.voiceEnhance(b, a, z) },
-    { id: 'hp', label: t('as_fx_highpass'), icon: 'sliders', run: (b, a, z) => F.highpass(b, 80, a, z) },
-    { id: 'comp', label: t('as_fx_compressor'), icon: 'contrast', run: (b, a, z) => F.compress(b, { threshold: -20, ratio: 3, a, z }) },
-    { id: 'gate', label: t('as_fx_gate'), icon: 'shield', run: (b, a, z) => F.noiseGate(b, { a, z }) },
-    { id: 'trimsil', label: t('as_fx_trim_silence'), icon: 'scissors', whole: true, run: (b) => F.trimSilence(b) },
-    { id: 'pauses', label: t('as_fx_pauses'), icon: 'zap', whole: true, run: (b) => F.shortenPauses(b) },
-    { id: 'echo', label: t('as_fx_echo'), icon: 'repeat', run: (b, a, z) => F.echo(b, { a, z }) },
-    { id: 'room', label: t('as_fx_room'), icon: 'home', run: (b, a, z) => F.reverb(b, { size: 0.35, mix: 0.18, a, z }) },
-    { id: 'hall', label: t('as_fx_hall'), icon: 'theater', run: (b, a, z) => F.reverb(b, { size: 0.85, mix: 0.3, a, z }) },
-    { id: 'phone', label: t('as_fx_phone'), icon: 'phone', run: (b, a, z) => F.telephone(b, a, z) },
-    { id: 'bass', label: t('as_fx_bass'), icon: 'disc', run: (b, a, z) => F.bassBoost(b, a, z) },
+    { id: 'denoise', label: t('as_fx_denoise'), icon: 'sparkles', run: (b, a, z, p = fxParams('denoise')) => F.denoise(b, { amount: p.amount, a, z }) },
+    { id: 'voice', label: t('as_fx_voice'), icon: 'mic', run: (b, a, z, p = fxParams('voice')) => { let o = F.filter(b, 'highpass', p.low, { q: 0.707, a, z }); o = F.filter(o, 'peaking', 250, { q: 1, db: p.mud, a, z }); o = F.filter(o, 'peaking', 3200, { q: 0.9, db: p.pres, a, z }); return F.limit(F.compress(o, { threshold: -22, ratio: 2.5, a, z }), -0.5, a, z); } },
+    { id: 'hp', label: t('as_fx_highpass'), icon: 'sliders', run: (b, a, z, p = fxParams('hp')) => F.highpass(b, p.f, a, z) },
+    { id: 'comp', label: t('as_fx_compressor'), icon: 'contrast', run: (b, a, z, p = fxParams('comp')) => F.compress(b, { threshold: p.th, ratio: p.ratio, attack: p.at / 1000, release: p.rel / 1000, a, z }) },
+    { id: 'gate', label: t('as_fx_gate'), icon: 'shield', run: (b, a, z, p = fxParams('gate')) => F.noiseGate(b, { threshold: p.th <= -80 ? 'auto' : p.th, floor: p.floor, release: p.rel / 1000, a, z }) },
+    { id: 'trimsil', label: t('as_fx_trim_silence'), icon: 'scissors', whole: true, run: (b, a, z, p = fxParams('trimsil')) => F.trimSilence(b, p.th) },
+    { id: 'pauses', label: t('as_fx_pauses'), icon: 'zap', whole: true, run: (b, a, z, p = fxParams('pauses')) => F.shortenPauses(b, { thresholdDb: p.th, minSec: p.min, keep: p.keep }) },
+    { id: 'echo', label: t('as_fx_echo'), icon: 'repeat', run: (b, a, z, p = fxParams('echo')) => F.echo(b, { delay: p.delay, feedback: p.fb, mix: p.mix, a, z }) },
+    { id: 'room', label: t('as_fx_room'), icon: 'home', run: (b, a, z, p = fxParams('room')) => F.reverb(b, { size: p.size, damp: p.damp, mix: p.mix, a, z }) },
+    { id: 'hall', label: t('as_fx_hall'), icon: 'theater', run: (b, a, z, p = fxParams('hall')) => F.reverb(b, { size: p.size, damp: p.damp, mix: p.mix, a, z }) },
+    { id: 'phone', label: t('as_fx_phone'), icon: 'phone', run: (b, a, z, p = fxParams('phone')) => F.filter(F.filter(b, 'highpass', p.low, { a, z }), 'lowpass', p.high, { a, z }) },
+    { id: 'bass', label: t('as_fx_bass'), icon: 'disc', run: (b, a, z, p = fxParams('bass')) => F.limit(F.filter(b, 'lowshelf', p.f, { db: p.db, a, z }), -0.3, a, z) },
     { id: 'reverse', label: t('as_fx_reverse'), icon: 'rotateCcw', run: (b, a, z) => F.reverse(b, a, z) },
     { id: 'mono', label: t('as_mono'), icon: 'minus', whole: true, run: (b) => F.toMono(b) },
     { id: 'stereo', label: t('as_stereo'), icon: 'columns', whole: true, run: (b) => F.toStereo(b) },
   ];
   // Efeitos de duração variável zeram a estrutura de trechos (as posições deixariam de valer).
   const RESHAPE = new Set(['trimsil', 'pauses']);
-  function runEffect(fx) {
+  // Janela de ajustes de um efeito: controles, prévia (ouvir antes) e aplicar.
+  function fxSettings(fx) {
+    if (fx.ask) return askGain();
+    const defs = FX_PARAMS[fx.id] || [];
+    if (!defs.length) return runEffect(fx);
+    const p = fxParams(fx.id);
+    const save = () => { const all = fxSaved(); all[fx.id] = p; try { localStorage.setItem(FXP_KEY, JSON.stringify(all)); } catch { /* ok */ } };
+    const sliders = h('div', { class: 'as-fxp' });
+    const draw = () => sliders.replaceChildren(...defs.map((q) => slider({ label: t(q.l), min: q.min, max: q.max, step: q.step, value: p[q.k], reset: q.d, format: q.f, onInput: (v) => { p[q.k] = v; } })));
+    draw();
+    const preview = () => {
+      if (!S.buf) return;
+      const n = F.length(S.buf);
+      const [a0, z0] = S.sel || [S.cursor >= n - 10 ? 0 : S.cursor, null];
+      const a = a0, z = Math.min(n, z0 ?? a + S.buf.sr * 8, a + S.buf.sr * 12);
+      const part = F.slice ? F.slice(S.buf, a, z) : null;
+      let out;
+      try { out = part ? fx.run(part, undefined, undefined, p) : fx.run(S.buf, a, z, p); } catch (err) { toast(err.message || String(err), 'error'); return; }
+      if (part) playBuffer(out, { from: 0, to: null }); else playBuffer(out, { from: a, to: Math.min(F.length(out), z) });
+    };
+    const mm = modal({
+      title: fx.label, kicker: t('as_fx_settings'), cls: 'small',
+      body: h('div', { class: 'as-fxp-wrap' }, sliders, h('small', { class: 'muted' }, fx.whole ? t('as_fx_whole') : S.sel ? t('as_fx_on_sel') : t('as_fx_on_all'))),
+      onClose: () => stopPlayback(),
+      footer: [
+        btn(t('as_p_reset'), 'refresh', () => { for (const q of defs) p[q.k] = q.d; draw(); }, 'ghost'),
+        btn(t('as_p_preview'), 'headphones', preview, 'ghost'),
+        btn(t('apply'), 'check', () => { save(); mm.close(); runEffect(fx, p); }, 'primary'),
+      ],
+    });
+  }
+  function runEffect(fx, params) {
     if (fx.ask) return askGain();
     // Sem seleção, mas com trechos marcados: aplica no trecho escolhido.
     if (!S.sel && S.segSel.length === 1 && !fx.whole) { const sg = AM.segments(S.splits, F.length(S.buf))[S.segSel[0]]; if (sg) S.sel = [sg[0], sg[1]]; }
-    apply((b, a, z) => (fx.whole ? fx.run(b) : fx.run(b, a, z)), { keepSel: !fx.whole, after: () => { if (RESHAPE.has(fx.id)) { S.splits = []; S.markers = []; S.regions = []; S.segSel = []; } } });
+    apply((b, a, z) => (fx.whole ? fx.run(b, undefined, undefined, params) : fx.run(b, a, z, params)), { keepSel: !fx.whole, after: () => { if (RESHAPE.has(fx.id)) { S.splits = []; S.markers = []; S.regions = []; S.segSel = []; } } });
   }
   function askGain() {
     let db = 3;
@@ -810,7 +864,14 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       h('span', { class: 'grow' }),
       h('span', { class: 'small muted' }, S.sel || S.segSel.length ? '' : t('as_sel_hint2')));
 
-    const fxGrid = h('div', { class: 'as-fx' }, EFFECTS().map((fx) => h('button', { class: 'as-fx-btn', type: 'button', onclick: () => runEffect(fx), title: fx.whole ? t('as_fx_whole') : t('as_fx_sel_hint') }, iconEl(fx.icon, 16), h('span', {}, fx.label))));
+    const fxGrid = h('div', { class: 'as-fx' }, EFFECTS().map((fx) => {
+      const hasP = fx.ask || (FX_PARAMS[fx.id] || []).length;
+      const el = h('div', { class: 'as-fx-item' },
+        h('button', { class: 'as-fx-btn', type: 'button', onclick: () => runEffect(fx), title: fx.whole ? t('as_fx_whole') : t('as_fx_sel_hint') }, iconEl(fx.icon, 16), h('span', {}, fx.label)),
+        hasP ? h('button', { class: 'as-fx-gear', type: 'button', title: t('as_fx_settings'), onclick: () => fxSettings(fx) }, iconEl('settings', 14)) : null);
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); fxSettings(fx); });
+      return el;
+    }));
 
     const marks = (S.markers.length || S.regions.length) ? h('div', { class: 'as-marks' },
       h('div', { class: 'row gap-sm' }, iconEl('flag', 14), h('b', { class: 'grow small' }, t('as_marks_title')),
@@ -848,8 +909,12 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
         S.splits.length ? btn(t('as_join_all'), 'link', removeSplits, 'sm ghost', t('as_join_all_hint')) : null),
       h('div', { class: 'as-wave-wrap' }, wave, strip, over),
       h('div', { class: 'as-edit-bar' },
-        iconBtn('skipBack', t('as_to_start'), () => { S.cursor = 0; stopPlayback(); playBtn.replaceChildren(iconEl('play', 17)); draw(); }),
+        iconBtn('skipBack', `${t('as_to_start')} (Home)`, () => { S.cursor = 0; stopPlayback(); setPlayIcon(false); focusOn(0, 0); draw(); }),
+        iconBtn('chevronLeft', t('as_back5'), () => nudge(-5)),
         playBtn,
+        iconBtn('stop', t('as_stop'), () => { const was = play; stopPlayback(); setPlayIcon(false); if (was) S.cursor = S.sel ? S.sel[0] : S.cursor; draw(); }),
+        iconBtn('chevronRight', t('as_fwd5'), () => nudge(5)),
+        iconBtn('skipForward', `${t('as_to_end')} (End)`, () => { stopPlayback(); setPlayIcon(false); S.cursor = N; focusOn(N, N); draw(); }),
         tog('loop', 'repeat', t('as_loop')),
         tog('autoPreview', 'headphones', t('as_live_preview')),
         tog('magnet', 'magnet', t('as_magnet')),
@@ -957,6 +1022,7 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       const cur = pos !== null ? pos * b.sr : S.cursor;
       const cx = sToX(cur);
       g.fillStyle = '#ff3b30'; g.fillRect(cx - 1, 0, 2, hh);
+      g.beginPath(); g.moveTo(cx - 7, 0); g.lineTo(cx + 7, 0); g.lineTo(cx + 7, 6); g.lineTo(cx, 13); g.lineTo(cx - 7, 6); g.closePath(); g.fill();
       timeLbl.textContent = `${AM.fmtPrecise(cur, b.sr)} / ${AM.fmtPrecise(N, b.sr)}`;
       // visão geral
       const ow = over.clientWidth || w;
@@ -1039,6 +1105,56 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       draw();
     }
     const setPlayIcon = (on) => playBtn.replaceChildren(iconEl(on ? 'pause' : 'play', 17));
+    function nudge(secs) {
+      const cur = play ? (playPos() || 0) * b.sr : S.cursor;
+      S.cursor = Math.max(0, Math.min(N, Math.round(cur + secs * b.sr)));
+      if (play && !play.loop) { stopPlayback(); playRange(S.cursor, null); }
+      if (S.cursor < S.view[0] || S.cursor > S.view[1]) focusOn(S.cursor, S.cursor);
+      draw();
+    }
+    // Agulha arrastável: o som acompanha a velocidade do arraste (como fita), para frente e para trás.
+    let tape = null;
+    function tapeStart(s) {
+      const ctx = audioCtx();
+      if (ctx.state === 'suspended') ctx.resume();
+      const fwd = toAudioBuffer(output());
+      let rev = null;
+      const revBuf = () => {
+        if (rev) return rev;
+        rev = ctx.createBuffer(fwd.numberOfChannels, fwd.length, fwd.sampleRate);
+        for (let c = 0; c < fwd.numberOfChannels; c++) { const src = fwd.getChannelData(c), dst = rev.getChannelData(c); for (let i = 0, n = src.length; i < n; i++) dst[n - 1 - i] = src[i]; }
+        return rev;
+      };
+      const dur = fwd.duration;
+      const st = { src: null, dir: 1, pos: s / b.sr, rate: 0, tCtx: ctx.currentTime, last: s / b.sr, tLast: performance.now(), idle: 0 };
+      const begin = (sec, dir) => {
+        try { st.src?.stop(); } catch { /* ok */ }
+        const node = ctx.createBufferSource();
+        node.buffer = dir > 0 ? fwd : revBuf();
+        node.playbackRate.value = 0.0001;
+        node.connect(ctx.destination);
+        node.start(0, Math.max(0, Math.min(dur - 0.01, dir > 0 ? sec : dur - sec)));
+        st.src = node; st.dir = dir; st.pos = sec; st.rate = 0; st.tCtx = ctx.currentTime;
+      };
+      begin(st.pos, 1);
+      st.update = (sNow) => {
+        const now = performance.now();
+        const sec = sNow / b.sr;
+        const dt = Math.max(1, now - st.tLast) / 1000;
+        const v = (sec - st.last) / dt;
+        // posição estimada da fonte (integra a velocidade aplicada)
+        st.pos += st.dir * st.rate * (ctx.currentTime - st.tCtx); st.tCtx = ctx.currentTime;
+        const dir = v < 0 ? -1 : 1;
+        if (Math.abs(v) > 0.05 && (dir !== st.dir || Math.abs(st.pos - sec) > 0.2)) begin(sec, dir);
+        st.rate = Math.min(4, Math.abs(v));
+        try { st.src.playbackRate.setTargetAtTime(Math.max(0.0001, st.rate), ctx.currentTime, 0.02); } catch { /* ok */ }
+        st.last = sec; st.tLast = now;
+        clearTimeout(st.idle);
+        st.idle = setTimeout(() => { st.rate = 0; try { st.src.playbackRate.setTargetAtTime(0.0001, ctx.currentTime, 0.03); } catch { /* ok */ } }, 90);
+      };
+      st.stop = () => { clearTimeout(st.idle); try { st.src?.stop(); } catch { /* ok */ } };
+      return st;
+    }
     function playRange(from, to, loop = S.loop) {
       playBuffer(output(), { from, to, loop: loop && to !== null, onEnd: () => setPlayIcon(false) });
       setPlayIcon(true);
@@ -1079,6 +1195,15 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       const r = wave.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       const near = (sx) => Math.abs(sx - x) <= 8;
+      const headS = play ? (playPos() || 0) * b.sr : S.cursor;
+      if (near(sToX(headS)) && !(y <= TOP + 12 && (near(sToX(S.fadeIn)) || near(sToX(N - S.fadeOut))))) {
+        if (play) { stopPlayback(); setPlayIcon(false); }
+        S.cursor = Math.round(headS);
+        tape = tapeStart(S.cursor);
+        drag = { kind: 'head' };
+        wave.style.cursor = 'grabbing';
+        return;
+      }
       if (y <= TOP + 12 && near(Math.max(6, sToX(S.fadeIn)))) { pushUndo(); drag = { kind: 'fadein' }; return; }
       if (y <= TOP + 12 && near(Math.min(W() - 6, sToX(N - S.fadeOut)))) { pushUndo(); drag = { kind: 'fadeout' }; return; }
       if (S.sel && near(sToX(S.sel[0]))) { drag = { kind: 'edge', which: 0 }; return; }
@@ -1097,10 +1222,20 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       if (!drag) {
         const y = e.clientY - r.top;
         const near = (sx) => Math.abs(sx - x) <= 8;
+        if (near(sToX(play ? (playPos() || 0) * b.sr : S.cursor))) { wave.style.cursor = 'grab'; return; }
         wave.style.cursor = (y <= TOP + 12 && (near(sToX(S.fadeIn)) || near(sToX(N - S.fadeOut)))) || (S.sel && (near(sToX(S.sel[0])) || near(sToX(S.sel[1])))) ? 'ew-resize' : 'text';
         return;
       }
       const s = xToS(x);
+      if (drag.kind === 'head') {
+        S.cursor = Math.max(0, Math.min(N, s));
+        tape?.update(S.cursor);
+        // rola a visão quando a agulha chega na borda
+        const span = S.view[1] - S.view[0];
+        if (x > r.width - 12 && S.view[1] < N) { const a = Math.min(N - span, S.view[0] + span * 0.02); S.view = [a, a + span]; } else if (x < 12 && S.view[0] > 0) { const a = Math.max(0, S.view[0] - span * 0.02); S.view = [a, a + span]; }
+        draw();
+        return;
+      }
       if (drag.kind === 'fadein') { S.fadeIn = Math.max(0, Math.min(N / 2, s)); draw(); updFadeLbl(); return; }
       if (drag.kind === 'fadeout') { S.fadeOut = Math.max(0, Math.min(N / 2, N - s)); draw(); updFadeLbl(); return; }
       if (drag.kind === 'marker') { drag.moved = true; S.markers[drag.i] = { ...S.markers[drag.i], t: magnetize(s) }; draw(); return; }
@@ -1117,6 +1252,7 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     wave.addEventListener('pointerup', () => {
       if (!drag) return;
       const d = drag; drag = null;
+      if (d.kind === 'head') { tape?.stop(); tape = null; wave.style.cursor = 'grab'; renderSelInfo(); draw(); return; }
       if (d.kind === 'marker') { if (!d.moved) S.undo.pop(); S.markers.sort((p, q) => p.t - q.t); renderEdit(); return; }
       if (d.kind === 'fadein' || d.kind === 'fadeout') { renderEdit(); return; }
       if (d.kind === 'sel' && !d.moved) {
