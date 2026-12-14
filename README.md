@@ -284,6 +284,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **2.5.3** (14/12/2026) | 💻 Desktop · 📱 Android | Editor de Filmes: **seleção múltipla** com Ctrl/Shift, caixa de seleção e Ctrl+A, apagar e mover vários de uma vez, e **painéis que se arrastam** pela alça para trocar de lado. |
 | **2.5.2** (14/12/2026) | 💻 Desktop · 📱 Android | Editor de Filmes: **mouse e cliques animados** (com e sem efeito, som de clique), molduras **Ao vivo, Gravando, Urgente, Câmera de segurança, Chamada de vídeo, Story e Binóculo**, grossura de bordas e pincel ajustáveis e **barra de progresso** de 0 a 100% com grossura e largura ajustáveis. |
 | **2.5.1** (14/12/2026) | 💻 Desktop | **Rede P2P** com modos **Faixas, Álbuns e Pastas**, navegação pelas pastas de cada usuário e download de álbuns inteiros com subpastas, organizados em pasta própria. |
 | **2.5.0** (14/12/2026) | 💻 Desktop · 📱 Android | **Cifra detectada do áudio** alinhada com a letra, diagramas com 12 variações e modo canhoto, impressão e PDF com dicionário; **Rede P2P** no computador para buscar e baixar músicas; **conversor inteligente** para todos os formatos de vídeo, áudio e imagem com predefinições; **edição automática e reenquadramento** no Editor de Filmes; Estúdio de Áudio com scrub e efeitos ajustáveis; app como **padrão para abrir arquivos**; guia ilustrado de instalação. |

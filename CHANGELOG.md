@@ -3,6 +3,13 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.3] - 2026-12-14
+
+### Editor de Filmes
+- **Selecionar vários itens**: `Ctrl` ou `Shift` + clique em clipes, áudios e elementos; **arraste uma caixa** numa área vazia da linha do tempo ou da prévia para selecionar tudo o que ela tocar; `Ctrl+A` seleciona tudo.
+- **Apagar vários de uma vez** (`Delete` ou botão), com Desfazer; mover juntos na prévia, duplicar e alinhar o início na agulha.
+- **Painéis com alça**: a barra no topo da Biblioteca e dos Ajustes agora arrasta o painel para o outro lado da tela (ou troca com duplo clique), além de botões para trocar, abrir o layout e esconder.
+
 ## [2.5.2] - 2026-12-14
 
 ### Editor de Filmes

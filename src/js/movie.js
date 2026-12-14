@@ -574,6 +574,20 @@ function hitHandle(pt) {
 }
 // Contorno e alças do elemento selecionado (só na prévia, nunca na exportação).
 function drawSelection(x) {
+  if (S.multi?.length > 1 || S.marquee) {
+    x.save();
+    x.lineWidth = Math.max(1.5, x.canvas.width / 480);
+    x.strokeStyle = getAccent(); x.setLineDash([6, 4]);
+    for (const m of selList()) {
+      if (m.type !== 'ov') continue;
+      const b = S.boxes?.find((q) => q.id === m.id);
+      if (b && !b.full) x.strokeRect(b.x, b.y, b.w, b.h);
+    }
+    const q = S.marquee;
+    if (q) { x.fillStyle = 'rgba(255,255,255,.12)'; x.strokeStyle = '#fff'; x.fillRect(Math.min(q.x0, q.x1), Math.min(q.y0, q.y1), Math.abs(q.x1 - q.x0), Math.abs(q.y1 - q.y0)); x.strokeRect(Math.min(q.x0, q.x1), Math.min(q.y0, q.y1), Math.abs(q.x1 - q.x0), Math.abs(q.y1 - q.y0)); }
+    x.restore();
+    if (S.multi?.length > 1) return;
+  }
   const b = selBox();
   if (!b) return;
   const H = selHandles(b), r = handleR();
@@ -657,6 +671,11 @@ function changed(quiet) {
   if (S.sel?.type === 'clip' && !S.p.clips.some((c) => c.id === S.sel.id)) S.sel = null;
   if (S.sel?.type === 'audio' && !S.p.audio.some((a) => a.id === S.sel.id)) S.sel = null;
   if (S.sel?.type === 'ov' && !(S.p.overlays || []).some((o) => o.id === S.sel.id)) S.sel = null;
+  if (S.multi?.length) {
+    const has = { clip: (id) => S.p.clips.some((c) => c.id === id), audio: (id) => S.p.audio.some((a) => a.id === id), ov: (id) => (S.p.overlays || []).some((o) => o.id === id) };
+    S.multi = S.multi.filter((m) => has[m.type]?.(m.id));
+    if (S.multi.length < 2) S.multi = [];
+  }
   S.t = M.clamp(S.t, 0, M.totalLength(S.p));
   renderTimeline();
   if (!quiet) renderInspector();
@@ -683,7 +702,31 @@ function redo() {
 const selClip = () => (S.sel?.type === 'clip' ? S.p.clips.find((c) => c.id === S.sel.id) : null);
 const selAudio = () => (S.sel?.type === 'audio' ? S.p.audio.find((a) => a.id === S.sel.id) : null);
 const selOv = () => (S.sel?.type === 'ov' ? (S.p.overlays || []).find((o) => o.id === S.sel.id) : null);
+// ---------- seleção múltipla (Ctrl/Shift + clique, caixa de seleção, Ctrl+A) ----------
+const sameSel = (m, type, id) => m && m.type === type && m.id === id;
+function selList() {
+  const l = [...(S.multi || [])];
+  if (S.sel && !l.some((m) => sameSel(m, S.sel.type, S.sel.id))) l.push(S.sel);
+  return l;
+}
+const isSel = (type, id) => sameSel(S.sel, type, id) || (S.multi || []).some((m) => sameSel(m, type, id));
+function setSelection(list) {
+  const uniq = list.filter((m, i) => list.findIndex((q) => sameSel(q, m.type, m.id)) === i);
+  S.multi = uniq.length > 1 ? uniq : [];
+  S.sel = uniq.at(-1) || null;
+  renderTimeline(); renderInspector(); requestRender();
+}
+function toggleSel(type, id) {
+  const l = selList();
+  const i = l.findIndex((m) => sameSel(m, type, id));
+  if (i >= 0) l.splice(i, 1); else l.push({ type, id });
+  setSelection(l);
+}
+function selectAll() {
+  setSelection([...S.p.clips.map((c) => ({ type: 'clip', id: c.id })), ...S.p.audio.map((a) => ({ type: 'audio', id: a.id })), ...(S.p.overlays || []).map((o) => ({ type: 'ov', id: o.id }))]);
+}
 function select(type, id) {
+  S.multi = [];
   S.sel = type ? { type, id } : null;
   renderTimeline();
   renderInspector();
@@ -726,6 +769,20 @@ async function makeAudioFrom(it, kind = 'music', start = 0) {
 }
 
 function deleteSel() {
+  const list = selList();
+  if (list.length > 1) {
+    const ids = (type) => new Set(list.filter((m) => m.type === type).map((m) => m.id));
+    const cl = ids('clip'), au = ids('audio'), ov = ids('ov');
+    commit((p) => {
+      p.clips = p.clips.filter((x) => !cl.has(x.id));
+      p.audio = p.audio.filter((x) => !au.has(x.id));
+      p.overlays = (p.overlays || []).filter((x) => !ov.has(x.id));
+    });
+    S.multi = []; S.sel = null;
+    renderTimeline(); renderInspector();
+    toast(t('mv_deleted_n', list.length), 'ok', 4000, [{ label: t('undo'), onClick: undo }]);
+    return;
+  }
   const c = selClip(), a = selAudio(), o = selOv();
   if (o) commit((p) => { p.overlays = p.overlays.filter((x) => x.id !== o.id); });
   else if (c) commit((p) => { p.clips = p.clips.filter((x) => x.id !== c.id); });
@@ -984,6 +1041,7 @@ function buildUI() {
     else if (ctrl && k === 'z' && !e.shiftKey) undo();
     else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
     else if (ctrl && k === 'e') exportDialog();
+    else if (ctrl && k === 'a') selectAll();
     else if (ctrl && k === 'd') { const c = selClip(); if (c) { let i = -1; commit((p) => { i = M.duplicateClip(p, p.clips.indexOf(c)); }); if (i >= 0) select('clip', S.p.clips[i].id); } }
     else if (k === 's' || k === 'b') splitHere();
     else if (k === 'delete' || k === 'backspace') deleteSel();
@@ -1081,6 +1139,50 @@ function splitter(kind) {
     else { const hide = key === 'lib' ? 'hideLib' : 'hideInsp'; S.lay[hide] = !S.lay[hide]; }
     saveLayout(); applyLayout();
   });
+  return el;
+}
+// Alça no topo de cada painel: arrastar para o outro lado troca os painéis de lugar.
+function panelGrip(which) {
+  const L = S.lay;
+  const hideKey = which === 'lib' ? 'hideLib' : 'hideInsp';
+  const el = h('div', { class: 'mv-grip', title: t('mv_grip_hint') },
+    iconEl('grip', 14),
+    h('span', { class: 'grow ellipsis' }, t(which === 'lib' ? 'mv_panel_lib' : 'mv_panel_insp')),
+    iconBtn('columns', t('mv_lay_swap'), () => { L.swap = !L.swap; saveLayout(); applyLayout(); renderTimeline(); }, 'xs'),
+    iconBtn('more', t('mv_layout'), (e) => layoutMenu(e), 'xs'),
+    iconBtn('x', t('mv_grip_hide'), () => { L[hideKey] = true; saveLayout(); applyLayout(); toast(t('mv_grip_hidden'), 'info', 4000, [{ label: t('undo'), onClick: () => { L[hideKey] = false; saveLayout(); applyLayout(); } }]); }, 'xs'));
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button') || S.narrow) return;
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY;
+    const panel = el.closest('aside');
+    const onLeft = (which === 'lib') !== !!L.swap;
+    let ghost = null, hint = null, target = onLeft ? 'left' : 'right';
+    const mv = (ev) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+        const r = panel.getBoundingClientRect();
+        ghost = h('div', { class: 'mv-grip-ghost', style: { width: `${Math.min(260, r.width)}px` } }, iconEl('grip', 14), t(which === 'lib' ? 'mv_panel_lib' : 'mv_panel_insp'));
+        hint = h('div', { class: 'mv-drop-hint' });
+        S.root.append(hint, ghost);
+        S.root.classList.add('panel-dragging');
+      }
+      ghost.style.left = `${ev.clientX + 12}px`; ghost.style.top = `${ev.clientY + 8}px`;
+      target = ev.clientX < window.innerWidth / 2 ? 'left' : 'right';
+      // Destino: o lugar do outro painel (ou o próprio, se voltar para o mesmo lado).
+      const other = (which === 'lib' ? S.ui.insp : S.ui.lib);
+      const ref = ((target === 'left') !== onLeft && other.offsetParent ? other : panel).getBoundingClientRect();
+      Object.assign(hint.style, { top: `${ref.top}px`, height: `${ref.height}px`, width: `${ref.width}px`, left: `${ref.left}px` });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      if (!ghost) return;
+      ghost.remove(); hint.remove(); S.root.classList.remove('panel-dragging');
+      if ((target === 'left') !== onLeft) { L.swap = !L.swap; saveLayout(); applyLayout(); renderTimeline(); }
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
+  el.addEventListener('dblclick', (e) => { if (e.target.closest('button')) return; L.swap = !L.swap; saveLayout(); applyLayout(); renderTimeline(); });
   return el;
 }
 function layoutMenu(e) {
@@ -1200,7 +1302,7 @@ function renderLib() {
     onclick: () => { S.libTab = tb.id; renderLib(); },
   }, iconEl(tb.icon, 17), h('span', {}, t(`mv_tab_${tb.id}`)))));
   const body = h('div', { class: 'mv-lib-body' });
-  L.replaceChildren(tabs, body);
+  L.replaceChildren(h('div', { class: 'mv-lib-top' }, panelGrip('lib'), tabs), body);
   ({ media: libMedia, titles: libTitles, elements: libElements, trans: libTrans, audio: libAudio, looks: libLooks, templates: libTemplates, themes: libThemes })[S.libTab]?.(body);
 }
 
@@ -1404,10 +1506,28 @@ function libThemes(body) {
 function renderInspector() {
   const I = S.ui.insp;
   const c = selClip(), a = selAudio(), o = selOv();
-  if (o) return inspOverlay(I, o);
-  if (c) return inspClip(I, c);
-  if (a) return inspAudio(I, a);
-  inspProject(I);
+  if (S.multi?.length > 1) inspMulti(I);
+  else if (o) inspOverlay(I, o);
+  else if (c) inspClip(I, c);
+  else if (a) inspAudio(I, a);
+  else inspProject(I);
+  if (!I.querySelector(':scope > .mv-grip')) I.prepend(panelGrip('insp'));
+}
+
+function inspMulti(I) {
+  const l = selList();
+  const n = (type) => l.filter((m) => m.type === type).length;
+  const ovs = l.filter((m) => m.type === 'ov').map((m) => (S.p.overlays || []).find((o) => o.id === m.id)).filter(Boolean);
+  I.replaceChildren(
+    h('div', { class: 'mv-insp-head' }, h('span', { class: 'mv-kind k-ov' }, iconEl('layers', 16)),
+      h('div', { class: 'min0 grow' }, h('b', {}, t('mv_sel_n', l.length)), h('small', { class: 'muted' }, [n('clip') ? t('mv_sel_clips', n('clip')) : '', n('audio') ? t('mv_sel_audio', n('audio')) : '', n('ov') ? t('mv_sel_ovs', n('ov')) : ''].filter(Boolean).join(' · '))),
+      iconBtn('x', t('mv_deselect'), () => select(null))),
+    section(t('mv_sel_actions'),
+      h('p', { class: 'muted small' }, t('mv_sel_hint')),
+      h('div', { class: 'mv-insp-actions' },
+        ovs.length ? btn(t('mv_start_playhead'), 'clock', () => { const m0 = Math.min(...ovs.map((o) => o.start)); commit(() => { for (const o of ovs) o.start = Math.max(0, S.t + (o.start - m0)); }); }, 'ghost sm') : null,
+        ovs.length ? btn(t('duplicate'), 'copy', () => { const cps = ovs.map((o) => ({ ...JSON.parse(JSON.stringify(o)), id: FX.ouid(), start: o.start + 0.5 })); commit((p) => { p.overlays.push(...cps); }); setSelection(cps.map((c) => ({ type: 'ov', id: c.id }))); }, 'ghost sm') : null,
+        btn(t('mv_sel_delete', l.length), 'trash', deleteSel, 'sm danger'))));
 }
 
 function section(title, ...kids) { return h('div', { class: 'mv-sec' }, h('div', { class: 'mv-sec-t' }, title), ...kids); }
@@ -1623,6 +1743,43 @@ function renderTimeline() {
       return;
     }
     if (e.button !== 0 || e.target.closest('.mv-clip, .mv-aclip, .mv-oclip, .mv-marker, .mv-tbadge, button')) return;
+    if (e.target.closest('.mv-track') && !e.target.closest('.mv-ruler') && S.tool === 'select') {
+      // Área vazia das trilhas: clicar posiciona a agulha; arrastar desenha uma caixa e seleciona o que tocar.
+      e.preventDefault();
+      const r0 = inner.getBoundingClientRect();
+      const x0 = e.clientX - r0.left, y0 = e.clientY - r0.top;
+      const add = e.ctrlKey || e.metaKey || e.shiftKey;
+      const base = add ? selList() : [];
+      let box = null;
+      const pick = (ev) => {
+        const r = inner.getBoundingClientRect();
+        const x1 = ev.clientX - r.left, y1 = ev.clientY - r.top;
+        const L = Math.min(x0, x1), T = Math.min(y0, y1), Wd = Math.abs(x1 - x0), Hd = Math.abs(y1 - y0);
+        Object.assign(box.style, { left: `${L}px`, top: `${T}px`, width: `${Wd}px`, height: `${Hd}px` });
+        const hits = [];
+        for (const b of inner.querySelectorAll('[data-sel]')) {
+          const q = b.getBoundingClientRect();
+          const bl = q.left - r.left, bt = q.top - r.top;
+          if (bl < L + Wd && bl + q.width > L && bt < T + Hd && bt + q.height > T) { const [type, id] = b.dataset.sel.split(':'); hits.push({ type, id }); }
+        }
+        return hits;
+      };
+      let hits = [];
+      const mv = (ev) => {
+        if (!box) { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) return; box = h('div', { class: 'mv-marquee' }); inner.append(box); }
+        hits = pick(ev);
+        for (const b of inner.querySelectorAll('[data-sel]')) b.classList.toggle('on', hits.some((m) => `${m.type}:${m.id}` === b.dataset.sel) || base.some((m) => `${m.type}:${m.id}` === b.dataset.sel));
+      };
+      const up = (ev) => {
+        window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+        if (!box) { scrub(ev); if (!add) select(null); return; }
+        box.remove();
+        setSelection([...base, ...hits]);
+      };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', up);
+      return;
+    }
     scrub(e);
     if (e.target.closest('.mv-track') && !e.target.closest('.mv-ruler')) select(null);
     const mv = (ev) => scrub(ev);
@@ -1656,10 +1813,10 @@ function renderTimeline() {
 
 function clipBlock(s) {
   const c = s.clip;
-  const on = S.sel?.type === 'clip' && S.sel.id === c.id;
+  const on = isSel('clip', c.id);
   const w = Math.max(6, (s.vEnd - s.vStart) * S.pps);
   const el = h('div', {
-    class: `mv-clip k-${c.kind} ${on ? 'on' : ''}`, 'data-id': c.id,
+    class: `mv-clip k-${c.kind} ${on ? 'on' : ''}`, 'data-id': c.id, 'data-sel': `clip:${c.id}`,
     style: { left: `${s.vStart * S.pps}px`, width: `${w}px` },
     title: `${c.kind === 'title' ? c.text?.text || '' : c.name} · ${fmtT(s.len)}`,
   });
@@ -1678,6 +1835,7 @@ function clipBlock(s) {
     if (e.button !== 0) return;
     if (S.tool === 'hand') return;
     e.stopPropagation();
+    if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleSel('clip', c.id); return; }
     if (S.tool === 'blade') { const r = el.parentElement.getBoundingClientRect(); select('clip', c.id); seek((e.clientX - r.left) / S.pps); splitHere(); return; }
     const edge = e.target.dataset?.edge;
     const x0 = e.clientX;
@@ -1787,9 +1945,9 @@ function clipMenu(e, c) {
 }
 
 function audioBlock(a) {
-  const on = S.sel?.type === 'audio' && S.sel.id === a.id;
+  const on = isSel('audio', a.id);
   const el = h('div', {
-    class: `mv-aclip k-${a.kind} ${on ? 'on' : ''}`, title: `${a.name} · ${fmtT(a.len)}`,
+    class: `mv-aclip k-${a.kind} ${on ? 'on' : ''}`, 'data-sel': `audio:${a.id}`, title: `${a.name} · ${fmtT(a.len)}`,
     style: { left: `${a.start * S.pps}px`, width: `${Math.max(8, a.len * S.pps)}px` },
   },
   h('span', { class: 'mv-aclip-fade in', style: { width: `${(a.fadeIn || 0) * S.pps}px` } }),
@@ -1815,6 +1973,7 @@ function audioBlock(a) {
     if (e.button !== 0) return;
     if (S.tool === 'hand') return;
     e.stopPropagation();
+    if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleSel('audio', a.id); return; }
     if (S.tool === 'blade') { const r = el.parentElement.getBoundingClientRect(); select('audio', a.id); const tt = (e.clientX - r.left) / S.pps; seek(tt); splitAudioAt(a, tt); return; }
     if (S.sel?.id !== a.id) select('audio', a.id);
     const edge = e.target.dataset?.edge;
@@ -2465,9 +2624,9 @@ function overlayTrack() {
     return track;
   }
   for (const o of ovs) {
-    const on = S.sel?.type === 'ov' && S.sel.id === o.id;
+    const on = isSel('ov', o.id);
     const el = h('div', {
-      class: `mv-oclip k-${o.kind} ${on ? 'on' : ''}`, title: `${ovLabel(o)} · ${fmtT(o.len)}`,
+      class: `mv-oclip k-${o.kind} ${on ? 'on' : ''}`, 'data-sel': `ov:${o.id}`, title: `${ovLabel(o)} · ${fmtT(o.len)}`,
       style: { left: `${o.start * S.pps}px`, width: `${Math.max(10, o.len * S.pps)}px`, top: `${laneOf.get(o.id) * 24 + 2}px` },
     },
     h('span', { class: 'mv-clip-lbl' }, o.kind === 'emoji' ? h('span', {}, o.emoji) : iconEl(OV_ICON[o.kind] || 'sticker', 11), h('span', { class: 'ellipsis' }, ovLabel(o))),
@@ -2488,6 +2647,7 @@ function overlayTrack() {
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleSel('ov', o.id); return; }
       if (S.sel?.id !== o.id) select('ov', o.id);
       const edge = e.target.dataset?.edge;
       const x0 = e.clientX;
@@ -2579,21 +2739,50 @@ function stageInteraction() {
     const hh = hitHandle(pt);
     if (hh) { transformOverlay(e, pt, hh); return; }
     const id = hitOverlay(pt);
-    if (!id) { if (S.sel?.type === 'ov') select(null); return; }
+    const add = e.ctrlKey || e.metaKey || e.shiftKey;
+    if (!id) {
+      // Caixa de seleção na prévia: seleciona os elementos visíveis que ela tocar.
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
+      const base = add ? selList() : [];
+      let dragging = false;
+      const mvq = (ev) => {
+        const p2 = stagePoint(ev);
+        if (!dragging && Math.hypot(p2.x - pt.x, p2.y - pt.y) < 5) return;
+        dragging = true;
+        S.marquee = { x0: pt.x, y0: pt.y, x1: p2.x, y1: p2.y };
+        drawNow();
+      };
+      const upq = () => {
+        cv.removeEventListener('pointermove', mvq); cv.removeEventListener('pointerup', upq); cv.removeEventListener('pointercancel', upq);
+        const m = S.marquee; S.marquee = null;
+        if (!dragging || !m) { if (!add && (S.sel?.type === 'ov' || S.multi?.length)) select(null); else drawNow(); return; }
+        const L = Math.min(m.x0, m.x1), R = Math.max(m.x0, m.x1), T = Math.min(m.y0, m.y1), B = Math.max(m.y0, m.y1);
+        const hits = (S.boxes || []).filter((b) => !b.full && b.x < R && b.x + b.w > L && b.y < B && b.y + b.h > T).map((b) => ({ type: 'ov', id: b.id }));
+        setSelection([...base, ...hits]);
+      };
+      cv.addEventListener('pointermove', mvq); cv.addEventListener('pointerup', upq); cv.addEventListener('pointercancel', upq);
+      return;
+    }
     if (S.playing) pause();
     e.preventDefault();
-    if (S.sel?.id !== id) select('ov', id);
-    const o = selOv();
+    if (add) { toggleSel('ov', id); return; }
+    // Arrastar um dos elementos de uma seleção múltipla move todos juntos.
+    const group = S.multi?.length > 1 && isSel('ov', id) ? selList().filter((m) => m.type === 'ov').map((m) => (S.p.overlays || []).find((q) => q.id === m.id)).filter(Boolean) : null;
+    if (!group && S.sel?.id !== id) select('ov', id);
+    const o = group ? (S.p.overlays || []).find((q) => q.id === id) : selOv();
     if (!o) return;
     try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
     const v0 = FX.kfValues(o, ovLocal(o));
+    const g0 = group ? group.map((q) => [q, FX.kfValues(q, ovLocal(q))]) : null;
     let moved = false;
     const mv = (ev) => {
       const p2 = stagePoint(ev);
       if (!moved && Math.hypot(p2.x - pt.x, p2.y - pt.y) < 3) return;
       if (!moved) { moved = true; once(); }
-      setOvProp(o, 'x', v0.x + (p2.x - pt.x) / pt.W);
-      setOvProp(o, 'y', v0.y + (p2.y - pt.y) / pt.H);
+      const dx = (p2.x - pt.x) / pt.W, dy = (p2.y - pt.y) / pt.H;
+      if (g0) for (const [q, v] of g0) { setOvProp(q, 'x', v.x + dx); setOvProp(q, 'y', v.y + dy); }
+      else { setOvProp(o, 'x', v0.x + dx); setOvProp(o, 'y', v0.y + dy); }
       drawNow();
     };
     const up = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); if (moved) changed(); };
