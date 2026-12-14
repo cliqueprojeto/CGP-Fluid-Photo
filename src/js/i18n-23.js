@@ -2,6 +2,13 @@
 // Player para audiófilos (fila, reprodução contínua sem intervalos, Hi-Fi), Editor de Tags,
 // Diagnóstico de metadados, importação de USB/HD externo e cifras importadas de verdade.
 const ROWS = {
+  diag_clear: ["Limpar lista", "Clear list", "Limpiar lista"],
+  diag_clear_hint: ["Oculta os itens atuais e detecta de novo apenas os problemas que ainda existem", "Hides the current items and detects again only the problems that still exist", "Oculta los elementos actuales y detecta de nuevo solo los problemas que siguen existiendo"],
+  diag_cleared: ["{0} item(ns) removido(s) da lista", "{0} item(s) removed from the list", "{0} elemento(s) quitado(s) de la lista"],
+  diag_show_hidden: ["Mostrar ocultos", "Show hidden", "Mostrar ocultos"],
+  diag_show_hidden_n: ["Mostrar ocultos ({0})", "Show hidden ({0})", "Mostrar ocultos ({0})"],
+  diag_done: ["Concluído", "Done", "Hecho"],
+  diag_done_hint: ["Marcar como resolvido e tirar da lista", "Mark as resolved and remove from the list", "Marcar como resuelto y quitar de la lista"],
   as_fx_settings: ["Ajustes do efeito", "Effect settings", "Ajustes del efecto"],
   as_fx_on_sel: ["Será aplicado na seleção.", "Will be applied to the selection.", "Se aplicará a la selección."],
   as_fx_on_all: ["Sem seleção: será aplicado no áudio inteiro.", "No selection: will be applied to the whole audio.", "Sin selección: se aplicará a todo el audio."],

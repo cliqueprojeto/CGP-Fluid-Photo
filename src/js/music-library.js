@@ -416,7 +416,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
             btn(t('mus_play_next'), 'skipForward', () => M.playNext(g.tracks), 'ghost sm'),
             btn(t('mus_add_queue'), 'list', () => M.addToQueue(g.tracks), 'ghost sm'),
             btn(t('mus_add_playlist'), 'plus', (e) => { const r = e.currentTarget.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, M.playlistMenu(g.tracks.map((x) => x.path), refresh)); }, 'ghost sm'),
-            btn(t('mus_album_edit'), 'tags', () => import('./tag-editor.js').then((T) => T.openTagEditor(g.tracks, { onSaved: refresh })), 'ghost sm'),
+            btn(t('tag_editor'), 'tags', () => import('./tag-editor.js').then((T) => T.openTagEditor(g.tracks, { onSaved: refresh })), 'sm', t('mus_album_edit')),
             btn(t('tag_search_online'), 'globe', () => import('./tag-editor.js').then((T) => T.openAlbumSearch(g.tracks, { onSaved: refresh })), 'ghost sm')))),
       ...[...discs.entries()].sort((a, b) => a[0] - b[0]).map(([d, list]) => h('div', { class: 'col gap-sm' },
         discs.size > 1 ? h('h4', { class: 'mus-disc-h' }, iconEl('disc', 14), t('mus_disc', d)) : null,
@@ -533,6 +533,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
           h('h3', { class: 'grow' }, smart ? smart.name : pl?.name || ''),
           list.length ? btn(t('mus_play_all'), 'play', () => M.playTrack(list[0], list), 'primary sm') : null,
           list.length ? btn(t('mus_add_queue'), 'list', () => M.addToQueue(list), 'ghost sm') : null,
+          ...tagBtns(list),
           pl ? btn(t('mus_playlist_rename'), 'pen', () => {
             const inp = h('input', { class: 'text', value: pl.name });
             const md = modal({ title: t('mus_playlist_rename'), body: field(t('mus_playlist_name'), inp), footer: [btn(t('cancel'), '', () => md.close(), 'ghost'), btn(t('save'), 'check', () => { M.renamePlaylist(pl.id, inp.value); md.close(); refresh(); }, 'primary')] });
@@ -573,7 +574,11 @@ export function renderMusicLibrary(allItems, opts = {}) {
 
   // ---------- Corpo conforme a aba ----------
   let body;
-  const back = (label) => h('div', { class: 'row gap-sm' }, btn(t('sc_nav_back'), 'chevronLeft', () => { s.group = null; refresh(); }, 'ghost xs'), h('b', {}, label));
+  const tagBtns = (list) => (list?.length ? [
+    btn(t('tag_editor'), 'tags', () => import('./tag-editor.js').then((T) => T.openTagEditor(list, { onSaved: refresh })), 'ghost sm', t('tag_editor_n', list.length)),
+    btn(t('tag_search_online'), 'globe', () => import('./tag-editor.js').then((T) => T.openAlbumSearch(list, { onSaved: refresh })), 'ghost sm'),
+  ] : []);
+  const back = (label, list) => h('div', { class: 'row gap-sm wrap' }, btn(t('sc_nav_back'), 'chevronLeft', () => { s.group = null; refresh(); }, 'ghost xs'), h('b', { class: 'grow' }, label), ...tagBtns(list));
   const sorted = [...visibleTracks].sort(sorter(s.sort, s.dir));
   if (s.sub === 'tracks') body = trackList(sorted);
   else if (s.sub === 'albums') {
@@ -585,7 +590,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
     const g = s.group && artists.find((x) => x.key === s.group);
     if (g) {
       const albums = buildAlbums(g.tracks);
-      body = h('div', { class: 'col gap' }, back(g.name),
+      body = h('div', { class: 'col gap' }, back(g.name, g.tracks),
         h('div', { class: 'row gap-sm wrap' }, btn(t('mus_play_all'), 'play', () => { const l = [...g.tracks].sort(sorter('year', 1)); M.playTrack(l[0], l); }, 'primary sm'), btn(t('mus_add_queue'), 'list', () => M.addToQueue(g.tracks), 'ghost sm'), h('small', { class: 'muted' }, `${t('mus_albums_n', albums.length)} · ${t('mus_tracks_n', g.tracks.length)}`)),
         albumGrid(albums));
     } else {
@@ -597,13 +602,13 @@ export function renderMusicLibrary(allItems, opts = {}) {
   } else if (s.sub === 'genres') {
     const groups = groupBy(visibleTracks, (m) => (genresOf(m).length ? genresOf(m) : ['-']), (k) => (k === '-' ? t('mus_unknown_genre') : k)).sort((a, b) => b.tracks.length - a.tracks.length);
     const g = s.group && groups.find((x) => x.key === s.group);
-    body = g ? h('div', { class: 'col gap' }, back(g.label), albumGrid(buildAlbums(g.tracks)), trackList([...g.tracks].sort(sorter(s.sort, s.dir)))) : chipsGroup(groups, 'genres');
+    body = g ? h('div', { class: 'col gap' }, back(g.label, g.tracks), albumGrid(buildAlbums(g.tracks)), trackList([...g.tracks].sort(sorter(s.sort, s.dir)))) : chipsGroup(groups, 'genres');
   } else if (s.sub === 'years') {
     const groups = groupBy(visibleTracks, (m) => [yearOf(m) ? `${yearOf(m).slice(0, 3)}0s` : '-'], (k) => (k === '-' ? t('mus_unknown_year') : t('mus_filter_decade', k.slice(0, 4)))).sort((a, b) => collator.compare(b.key, a.key));
     const g = s.group && groups.find((x) => x.key === s.group);
     if (g) {
       const byYear = groupBy(g.tracks, (m) => [yearOf(m) || '-'], (k) => (k === '-' ? t('mus_unknown_year') : k)).sort((a, b) => collator.compare(a.key, b.key));
-      body = h('div', { class: 'col gap' }, back(g.label), ...byYear.map((y) => h('div', { class: 'col gap-sm' }, h('h4', { class: 'mus-disc-h' }, iconEl('calendar', 14), y.label, h('small', { class: 'muted' }, ` · ${t('mus_tracks_n', y.tracks.length)}`)), albumGrid(buildAlbums(y.tracks)))));
+      body = h('div', { class: 'col gap' }, back(g.label, g.tracks), ...byYear.map((y) => h('div', { class: 'col gap-sm' }, h('h4', { class: 'mus-disc-h' }, iconEl('calendar', 14), y.label, h('small', { class: 'muted' }, ` · ${t('mus_tracks_n', y.tracks.length)}`)), albumGrid(buildAlbums(y.tracks)))));
     } else body = chipsGroup(groups, 'years');
   } else if (s.sub === 'folders') body = folderView();
   else if (s.sub === 'playlists') body = playlistsView();

@@ -115,6 +115,8 @@ export async function applyChanges(changes, { writeFiles = false, cover = null, 
     for (let i = 0; i < list.length; i++) {
       const { item, patch } = list[i];
       const full = { ...patch };
+      // título/artista/álbum preenchidos passam a contar como tags de verdade (somem do diagnóstico)
+      if (['title', 'artist', 'album'].some((k) => patch[k])) full.fromTags = true;
       if (coverThumb) full.cover = coverThumb;
       if (cover?.remove) full.cover = '';
       let wrote = false;
@@ -773,13 +775,22 @@ export function scanIssues(tracks) {
   return ISSUE_ORDER.filter((k) => grouped.has(k)).map((k) => ({ type: k, high: HIGH.has(k), items: grouped.get(k) }));
 }
 
+const IGN_KEY = 'gcp-diag-ignore';
+const loadIgn = () => { try { return new Set(JSON.parse(localStorage.getItem(IGN_KEY) || '[]')); } catch { return new Set(); } };
+const saveIgn = (set) => { try { localStorage.setItem(IGN_KEY, JSON.stringify([...set].slice(-20000))); } catch { /* ok */ } };
+
 export function renderDiagnostics(tracks, { onRefresh } = {}) {
   const root = h('div', { class: 'col gap diag' });
+  let ign = loadIgn();
   const writeChk = h('input', { type: 'checkbox' });
   canWriteTags().then((ok) => { writeChk.checked = ok; writeChk.disabled = !ok; });
   const render = () => {
     const unindexed = tracks.filter((x) => !M.isIndexed(x)).length;
-    const groups = scanIssues(tracks);
+    // itens marcados como resolvidos/ignorados saem da lista
+    const groups = scanIssues(tracks)
+      .map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, tracks: i.tracks.filter((x) => !ign.has(`${g.type}|${x.path}`)) })).filter((i) => i.tracks.length) }))
+      .filter((g) => g.items.length);
+    const hide = (type, list) => { for (const x of list) ign.add(`${type}|${x.path}`); saveIgn(ign); render(); };
     const affected = new Set(groups.flatMap((g) => g.items.flatMap((i) => i.tracks.map((x) => x.path))));
     const total = groups.reduce((s, g) => s + g.items.length, 0);
     const fixable = groups.flatMap((g) => g.items.filter((i) => i.fix));
@@ -796,6 +807,8 @@ export function renderDiagnostics(tracks, { onRefresh } = {}) {
       for (const c of changes) merged.set(c.item.path, { item: c.item, patch: { ...(merged.get(c.item.path)?.patch || {}), ...c.patch } });
       const res = await applyChanges([...merged.values()], { writeFiles: writeChk.checked });
       toast(t('diag_fixed_n', res.saved), 'ok');
+      // reanalisa: o que foi corrigido sai da lista
+      await Promise.all([...merged.values()].map((c) => M.ensureTrackMeta?.(c.item)).filter(Boolean)).catch(() => {});
       render();
       onRefresh?.();
     };
@@ -805,6 +818,8 @@ export function renderDiagnostics(tracks, { onRefresh } = {}) {
         h('div', { class: 'row gap-sm wrap' },
           unindexed ? h('small', { class: 'muted' }, t('mus_indexing', tracks.length - unindexed, tracks.length)) : null,
           btn(t('diag_scan'), 'refresh', render, 'ghost sm'),
+          total ? btn(t('diag_clear'), 'eyeOff', () => { for (const g of groups) for (const i of g.items) for (const x of i.tracks) ign.add(`${g.type}|${x.path}`); saveIgn(ign); render(); toast(t('diag_cleared'), 'ok', 5000, [{ label: t('diag_show_hidden'), onClick: () => { ign = new Set(); saveIgn(ign); render(); } }]); }, 'ghost sm', t('diag_clear_hint')) : null,
+          ign.size ? btn(t('diag_show_hidden_n', ign.size), 'eye', () => { ign = new Set(); saveIgn(ign); render(); }, 'ghost sm') : null,
           fixable.length ? btn(t('diag_fix_all'), 'wand', () => fixAll(fixable), 'primary sm') : null,
           h('label', { class: 'chk small' }, writeChk, t('tag_write_files')))),
       total ? h('div', { class: 'diag-summary' }, h('b', {}, t('diag_found', total, affected.size)), h('div', { class: 'diag-bar' }, h('i', { style: { width: `${Math.round((1 - affected.size / Math.max(1, tracks.length)) * 100)}%` } })), h('small', { class: 'muted' }, `${Math.round((1 - affected.size / Math.max(1, tracks.length)) * 100)}% OK`))
@@ -818,6 +833,7 @@ export function renderDiagnostics(tracks, { onRefresh } = {}) {
             h('span', { class: 'muted small' }, t('mus_tracks_n', all.length)),
             g.items.some((i) => i.fix) ? btn(t('diag_fix'), 'wand', (e) => { e.preventDefault(); fixAll(g.items.filter((i) => i.fix)); }, 'ghost xs') : null,
             btn(t('diag_edit'), 'tags', (e) => { e.preventDefault(); openTagEditor(all, { onSaved: () => { render(); onRefresh?.(); } }); }, 'ghost xs'),
+            btn(t('diag_done'), 'check', (e) => { e.preventDefault(); hide(g.type, all); }, 'ghost xs', t('diag_done_hint')),
             ['no_album', 'no_year', 'no_cover', 'no_genre', 'meta_mismatch', 'mixed_album'].includes(g.type) ? btn(t('tag_search_online'), 'globe', (e) => { e.preventDefault(); openAlbumSearch(all, { onSaved: () => { render(); onRefresh?.(); } }); }, 'ghost xs') : null),
           h('div', { class: 'diag-list' }, all.slice(0, 200).map((tr) => {
             const m = M.trackMeta(tr);
@@ -826,7 +842,8 @@ export function renderDiagnostics(tracks, { onRefresh } = {}) {
               h('small', { class: 'muted ellipsis' }, [m.artist, m.album].filter(Boolean).join(' · ')),
               h('small', { class: 'muted ellipsis', title: tr.path }, M.dirOf(tr.path).split(/[/\\]/).slice(-2).join('/')),
               iconBtn('play', t('mus_play_now'), () => M.playTrack(tr, [tr]), 'xs'),
-              iconBtn('pen', t('diag_edit'), () => openTagEditor([tr], { onSaved: () => { render(); onRefresh?.(); } }), 'xs'));
+              iconBtn('pen', t('diag_edit'), () => openTagEditor([tr], { onSaved: () => { render(); onRefresh?.(); } }), 'xs'),
+              iconBtn('check', t('diag_done_hint'), () => hide(g.type, [tr]), 'xs'));
           }), all.length > 200 ? h('small', { class: 'muted' }, `+${all.length - 200}`) : null));
         return det;
       }));

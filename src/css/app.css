@@ -1769,7 +1769,9 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .mus-stats > span { display: inline-flex; align-items: center; gap: 5px; }
 .mus-tabs { flex-wrap: wrap; max-width: 100%; }
 .mus-toolbar { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 6px 0; }
-.mus-actions { justify-content: flex-end; }
+.mus-actions { justify-content: flex-end; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.mus-actions .btn { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 1100px) { .mus-actions { justify-content: flex-start; width: 100%; } }
 .mus-filter { flex-wrap: wrap; }
 .mus-filter .mus-search { flex: 1 1 220px; min-width: 160px; }
 .mus-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--accent-line); background: var(--accent-soft); position: sticky; top: 92px; z-index: 3; }
@@ -1882,8 +1884,8 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .diag-group.high { border-color: color-mix(in srgb, var(--yellow) 40%, var(--border)); }
 .diag-group summary { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; flex-wrap: wrap; }
 .diag-list { display: flex; flex-direction: column; gap: 2px; padding: 4px 10px 10px; max-height: 360px; overflow: auto; }
-.diag-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr) 28px 28px; gap: 8px; align-items: center; font-size: 12.5px; }
-@media (max-width: 760px) { .diag-row { grid-template-columns: minmax(0, 1fr) 28px 28px; } .diag-row > small { display: none; } }
+.diag-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr) 28px 28px 28px; gap: 8px; align-items: center; font-size: 12.5px; }
+@media (max-width: 760px) { .diag-row { grid-template-columns: minmax(0, 1fr) 28px 28px 28px; } .diag-row > small { display: none; } }
 
 /* Toque: evita o menu nativo de "copiar imagem" sobre a interface ao segurar o dedo */
 @media (hover: none) { #app img, .mus-lib, #gallery { -webkit-touch-callout: none; } }
