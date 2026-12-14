@@ -851,7 +851,9 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
       if (importCancel) break;
       const src = typeof f === 'string' ? f : f.path;
       try {
-        const rel = srcRoot && src.startsWith(srcRoot) ? path.relative(srcRoot, src) : path.basename(src);
+        // rel explícito (envio para o dispositivo: Artista/Álbum/arquivo), sempre saneado.
+        const given = f && typeof f === 'object' && f.rel ? String(f.rel).split(/[\\/]+/).map((x) => x.replace(/[<>:"|?*\0]/g, '_').replace(/^\.+$/, '').trim()).filter(Boolean) : null;
+        const rel = given?.length ? path.join(...given) : srcRoot && src.startsWith(srcRoot) ? path.relative(srcRoot, src) : path.basename(src);
         if (rel.startsWith('..')) throw new Error('fora da origem');
         const dest = path.join(destRoot, rel);
         const st = await fsp.stat(src);

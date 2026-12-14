@@ -1059,6 +1059,8 @@ function wireMini() {
   });
   window.prisma.mini.onClosed(() => { if (player.popout) { player.popout = false; renderBars(); } });
 }
+// Comandos de mídia vindos da bandeja do sistema e da janela destacada.
+if (typeof window !== 'undefined') queueMicrotask(() => wireMini());
 export async function setPopout(on) {
   if (!canPopout()) return;
   wireMini();

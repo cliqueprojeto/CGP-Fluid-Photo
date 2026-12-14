@@ -13,7 +13,7 @@ import { brushKey } from './brush-ui.js';
 import { setErrorInfo, errorLine } from './errors.js';
 import { normBrush } from './brush.js';
 import { initAssistant } from './assistant.js';
-import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShortcuts, openMacPermissions, creditCard } from './dialogs.js';
+import { openSettings, openThemes, openAISetup, openSupport, openAbout, openShortcuts, openMacPermissions, creditCard, applyTrayPrefs } from './dialogs.js';
 import { openPrint } from './print.js';
 import { encode, FORMATS, canvasBytes, flattenOn } from './export.js';
 import { autoEnhance, ADJUST_DEFAULTS, FILTERS } from './adjust.js';
@@ -59,9 +59,12 @@ async function init() {
   app.rounding = rounding ?? (P.android ? 12 : 0);
   app.keys = keys;
   migrateSettings();
+  // Pasta da biblioteca de músicas escolhida pelo usuário (HD/SSD externo ou secundário).
+  if (app.settings.musicDir) app.info.music = app.settings.musicDir;
   // Pincel escolhido da última vez (ponta, tamanho, dureza, fluxo).
   if (app.settings.brush) app.brush = normBrush(app.settings.brush);
   setLang(resolveLang(app.settings.lang, info));
+  applyTrayPrefs();
   applyTheme();
   buildShell();
   initStage();
@@ -2428,7 +2431,7 @@ function bindGlobal() {
   on('panel', () => { renderStatusLight(); renderFloatbar(); });
   on('theme', () => { applyTheme(); renderTopbar(); renderSidebar(); renderEmpty(); });
   on('keymap', () => { renderTopbar(); renderSidebar(); renderPanel(); renderFloatbar(); });
-  on('lang', () => { setLang(resolveLang(app.settings.lang, app.info)); buildShell(); initPanels(); emit('lang-applied'); if (app.mode === 'gallery') renderGallery(); });
+  on('lang', () => { setLang(resolveLang(app.settings.lang, app.info)); buildShell(); initPanels(); emit('lang-applied'); applyTrayPrefs(); if (app.mode === 'gallery') renderGallery(); });
   on('layout', () => setMode(app.mode));
   on('ai-changed', () => renderStatus());
   on('settings', () => renderPanel());

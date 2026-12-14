@@ -2522,3 +2522,45 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .mv-alb img, .mv-alb-ph { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; display: grid; place-items: center; background: rgba(127,127,127,.12); }
 .mv-alb b { font-size: 12px; }
 .mv-alb small { font-size: 10.5px; }
+
+/* ---------- 2.5.6: Pendrive / HD externo (importar e enviar) ---------- */
+.usb-modal { width: min(1120px, 96vw); }
+.usb-dir { align-self: flex-start; }
+.usb-dir .seg-btn { padding: 8px 16px; font-weight: 600; }
+.usb-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; min-height: 420px; }
+.usb-side { display: flex; flex-direction: column; gap: 8px; padding-right: 14px; border-right: 1px solid var(--border); min-width: 0; }
+.usb-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; max-height: 52vh; }
+.usb-vol { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: transparent; color: inherit; cursor: pointer; min-width: 0; }
+.usb-vol:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.usb-vol.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.usb-vol-ic, .usb-head-ic { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.usb-head-ic { width: 52px; height: 52px; border-radius: 14px; }
+.usb-vol small { font-size: 11px; }
+.usb-bar { height: 5px; border-radius: 99px; background: rgba(127,127,127,.22); overflow: hidden; margin: 5px 0 3px; }
+.usb-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #f5a524)); }
+.usb-pick { margin-top: auto; }
+.usb-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.usb-head { display: flex; gap: 14px; align-items: center; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%); }
+.usb-head-name { font-size: 17px; }
+.usb-search { width: 220px; min-width: 0; }
+.usb-tree { border: 1px solid var(--border); border-radius: 12px; max-height: 38vh; min-height: 160px; overflow: auto; padding: 4px; }
+.usb-folder { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; min-width: 0; }
+.usb-folder:hover { background: rgba(127,127,127,.08); }
+.usb-folder.some .usb-folder-name { color: var(--fg); }
+.usb-folder-name { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; background: none; border: 0; color: var(--fg-dim, inherit); cursor: pointer; padding: 0; text-align: left; font: inherit; }
+.usb-folder-name small { margin-left: 6px; font-size: 10.5px; }
+.usb-kinds { display: flex; gap: 3px; color: var(--fg-faint); }
+.usb-files { display: flex; flex-direction: column; }
+.usb-file { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; min-width: 0; cursor: default; }
+.usb-file:hover { background: rgba(127,127,127,.07); }
+.usb-file small.mono, .usb-folder small.mono { white-space: nowrap; font-size: 10.5px; }
+.usb-rel { font-size: 11px; }
+.usb-summary { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(127,127,127,.08); flex-wrap: wrap; }
+.usb-summary .warn-text { color: #f5a524; }
+.usb-prog { height: 8px; border-radius: 99px; background: rgba(127,127,127,.2); overflow: hidden; }
+.usb-prog i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.usb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 26px 12px; text-align: center; color: var(--fg-dim); }
+.usb-empty.big { min-height: 320px; }
+.usb-actions { padding-top: 4px; }
+@media (max-width: 760px) { .usb-grid { grid-template-columns: 1fr; } .usb-side { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--border); padding-bottom: 10px; } .usb-list { max-height: 26vh; } }
+.usb-side-head { align-items: center; }

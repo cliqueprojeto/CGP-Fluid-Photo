@@ -65,6 +65,21 @@ export function openSettings() {
       h('p', { class: 'muted' }, app.settings.ai.agent ? t('ai_agent_is', `${app.settings.ai.agent.provider} · ${app.settings.ai.agent.model}`) : t('ai_not_configured')),
       h('p', { class: 'hint' }, t('ai_cloud_only')),
       btn(t('configure_ai'), 'key', () => openAISetup(), 'ghost')),
+    window.prisma?.tray ? h('section', {}, h('h4', {}, t('bg_title')),
+      h('p', { class: 'hint' }, t('bg_hint')),
+      toggle(t('bg_close'), !!s.trayClose, (v) => { s.trayClose = v; saveSettings(); applyTrayPrefs(); }, t('bg_close_hint')),
+      toggle(t('bg_minimize'), !!s.trayMinimize, (v) => { s.trayMinimize = v; saveSettings(); applyTrayPrefs(); })) : null,
+    h('section', {}, h('h4', {}, t('dirs_title')),
+      h('p', { class: 'hint' }, t('dirs_hint')),
+      dirRow(t('dirs_music'), () => s.musicDir || app.info.music || '', async (d) => {
+        s.musicDir = d || '';
+        if (d) { app.info.music = d; window.dispatchEvent(new CustomEvent('gcp-add-folder', { detail: { path: d, refresh: true } })); }
+        saveSettings();
+      }),
+      window.prisma?.p2p?.setDir ? dirRow(t('dirs_downloads'), () => s.p2pDir || '', async (d) => {
+        const r = await window.prisma.p2p.setDir(d || '');
+        if (r?.ok) { s.p2pDir = d || ''; saveSettings(); toast(t('dirs_saved'), 'ok'); } else toast(t('dirs_fail'), 'error');
+      }, t('dirs_default_dl')) : null),
     h('section', {}, h('h4', {}, t('updates')),
       toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint')),
       btn(t('update_check_now'), 'refresh', () => app.hooks.checkUpdates?.(true), 'ghost')),
@@ -78,6 +93,30 @@ export function openSettings() {
       btn(t('mac_perm_open'), 'shield', () => openMacPermissions(), 'ghost')) : null,
   );
   modal({ title: t('settings'), kicker: 'GCP-Fluid Mídia', body });
+}
+
+// ---------- pastas configuráveis (HD/SSD externo ou secundário) ----------
+function dirRow(label, get, set, placeholder = '') {
+  const inp = h('input', { class: 'text grow mono small', value: get(), placeholder, readonly: true });
+  return h('div', { class: 'col gap-xs dir-row' },
+    h('b', { class: 'small' }, label),
+    h('div', { class: 'row gap-sm' }, inp,
+      btn(t('dirs_change'), 'folder', async () => {
+        const d = (await window.prisma.fs.open({ title: label, folder: true }))?.[0];
+        if (!d) return;
+        inp.value = d;
+        await set(d);
+      }, 'ghost sm'),
+      iconBtn('refresh', t('dirs_reset'), async () => { inp.value = ''; await set(''); inp.value = get(); }, 'sm')));
+}
+
+// ---------- segundo plano / bandeja ----------
+export function applyTrayPrefs() {
+  const s = app.settings;
+  window.prisma?.tray?.({
+    minimize: !!s.trayMinimize, close: !!s.trayClose,
+    labels: { show: t('bg_show'), toggle: t('bg_toggle'), next: t('next'), prev: t('previous'), quit: t('bg_quit') },
+  }).catch(() => {});
 }
 
 // ---------- permissões rápidas no macOS ----------

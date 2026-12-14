@@ -3,7 +3,7 @@
 // área de trabalho) e expõe ao renderizador só o necessário, pelo preload.
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, shell, safeStorage, Menu, screen, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, shell, safeStorage, Menu, screen, protocol, Tray } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -121,6 +121,7 @@ app.on('open-file', (e, filePath) => {
 app.on('second-instance', (_e, argv, cwd) => {
   const files = collectFiles(argv.slice(1), cwd);
   if (win) {
+    if (!win.isVisible()) win.show();
     if (win.isMinimized()) win.restore();
     win.focus();
     if (files.length) win.webContents.send('open-files', files);
@@ -389,6 +390,50 @@ async function listImages(dir, recursive, depth = 0, out = [], seenDirs = new Se
   return out;
 }
 
+// ---------- bandeja do sistema e segundo plano ----------
+// trayMinimize: minimizar esconde na bandeja; trayClose: fechar mantém o app rodando (música tocando).
+let tray = null, quitting = false;
+const trayPrefs = { minimize: false, close: false, labels: {} };
+app.on('before-quit', () => { quitting = true; });
+function showMain() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function buildTrayMenu() {
+  const L = trayPrefs.labels || {};
+  const cmd = (c) => () => { if (win && !win.isDestroyed()) win.webContents.send('mini-cmd', { cmd: c }); };
+  return Menu.buildFromTemplate([
+    { label: L.show || 'GCP-Fluid Mídia', click: showMain },
+    { type: 'separator' },
+    { label: L.toggle || 'Play / Pause', click: cmd('toggle') },
+    { label: L.next || 'Next', click: cmd('next') },
+    { label: L.prev || 'Previous', click: cmd('prev') },
+    { type: 'separator' },
+    { label: L.quit || 'Quit', click: () => { quitting = true; app.quit(); } },
+  ]);
+}
+function applyTray() {
+  const want = trayPrefs.minimize || trayPrefs.close;
+  if (!want) { if (tray) { tray.destroy(); tray = null; } return; }
+  if (!tray) {
+    let img = nativeImage.createFromPath(path.join(__dirname, 'src', 'assets', 'icon.png'));
+    if (!img.isEmpty()) img = img.resize({ width: process.platform === 'darwin' ? 18 : 22, height: process.platform === 'darwin' ? 18 : 22 });
+    tray = new Tray(img);
+    tray.setToolTip('GCP-Fluid Mídia');
+    tray.on('click', () => { if (win && win.isVisible() && !win.isMinimized() && win.isFocused()) win.hide(); else showMain(); });
+  }
+  tray.setContextMenu(buildTrayMenu());
+}
+handle('app:tray', (prefs = {}) => {
+  trayPrefs.minimize = !!prefs.minimize;
+  trayPrefs.close = !!prefs.close;
+  if (prefs.labels && typeof prefs.labels === 'object') trayPrefs.labels = prefs.labels;
+  if (!SCREENSHOT) applyTray();
+  return { ok: true, active: !!tray };
+});
+
 // ---------- mini player destacado (janela própria, sempre visível) ----------
 let miniWin = null;
 const miniBoundsFile = () => path.join(app.getPath('userData'), 'mini-player.json');
@@ -477,8 +522,13 @@ function createWindow() {
   win.on('closed', () => { win = null; abortAI(); if (miniWin && !miniWin.isDestroyed()) miniWin.close(); });
   // Fechar sempre funciona: a página decide (pergunta se há algo não salvo), mas se
   // ela não responder em 2,5 s a janela é encerrada e a IA local para junto.
-  win.on('close', () => {
+  win.on('minimize', (e) => {
+    if (tray && trayPrefs.minimize) { e.preventDefault(); win.hide(); }
+  });
+  win.on('close', (e) => {
     if (SCREENSHOT || !win) return;
+    // Segundo plano: fechar só esconde a janela; a música continua e o app fica na bandeja.
+    if (!quitting && tray && trayPrefs.close) { e.preventDefault(); win.hide(); return; }
     closeAsked = true;
     setTimeout(() => { closeAsked = false; }, 8000);
     const id = Date.now();
@@ -705,7 +755,8 @@ function getP2P() {
   const { P2P } = require('./p2p.js');
   let music = HOME;
   try { music = app.getPath('music'); } catch { /* sem pasta Músicas */ }
-  p2p = new P2P({ downloadsDir: path.join(music, 'GCP-Fluid P2P') });
+  const custom = readJSON(settingsFile(), {})?.p2pDir;
+  p2p = new P2P({ downloadsDir: custom && path.isAbsolute(custom) ? custom : path.join(music, 'GCP-Fluid P2P') });
   const fwd = (type) => (data) => { try { win?.webContents.send('p2p-event', { type, data }); } catch { /* janela fechada */ } };
   p2p.on('status', fwd('status'));
   p2p.on('results', fwd('results'));
@@ -739,6 +790,14 @@ handle('p2p:download', (item, sub) => {
   return getP2P().download(item, parts.length ? path.join(getP2P().downloadsDir, ...parts) : null);
 });
 handle('p2p:cancel', (id) => getP2P().cancel(id));
+handle('p2p:set-dir', async (dir) => {
+  let music = HOME;
+  try { music = app.getPath('music'); } catch { /* sem pasta Músicas */ }
+  const d = dir && path.isAbsolute(String(dir)) ? String(dir) : path.join(music, 'GCP-Fluid P2P');
+  try { await fsp.mkdir(d, { recursive: true }); } catch { return { ok: false }; }
+  getP2P().downloadsDir = d;
+  return { ok: true, dir: d };
+});
 handle('p2p:retry', (id) => getP2P().retry(id));
 handle('p2p:clear', () => getP2P().clearDone());
 app.on('will-quit', () => { try { p2p?.logout(); } catch { /* ok */ } });
@@ -1176,5 +1235,5 @@ app.whenReady().then(() => {
     writeAppIcon(readOmarchyTheme());
   }
 });
-app.on('activate', () => { if (!win) createWindow(); });
+app.on('activate', () => { if (!win) createWindow(); else showMain(); });
 app.on('window-all-closed', () => app.quit());

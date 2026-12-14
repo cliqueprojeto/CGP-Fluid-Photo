@@ -3,6 +3,20 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.6] - 2026-12-14
+
+### Pendrive, cartão e HD externo
+- Tela nova e mais completa com dois sentidos: **Importar do dispositivo** e **Enviar para o dispositivo**.
+- **Importar escolhendo pastas e arquivos**: as mídias aparecem por pasta, com caixas de seleção por pasta e por arquivo, filtro por nome, Fotos/Vídeos/Músicas e total selecionado em tamanho.
+- **Enviar álbuns e músicas para o pendrive**: pela barra de seleção, pelo menu da faixa ou pelo botão no álbum. Organize como **Artista/Álbum**, pasta do álbum ou só os arquivos, confira o espaço livre antes e pule o que já estiver lá.
+
+### Segundo plano e bandeja (computador)
+- Em **Configurações**: **ao fechar, continuar em segundo plano na bandeja** (a música continua tocando) e **minimizar para a bandeja**.
+- O ícone da bandeja abre o app e tem tocar/pausar, próxima, anterior e sair.
+
+### Pastas
+- Escolha em **Configurações** a pasta da **biblioteca de músicas** e a pasta de **downloads de músicas**, inclusive num HD/SSD externo ou num disco secundário.
+
 ## [2.5.5] - 2026-12-14
 
 ### Player de música
