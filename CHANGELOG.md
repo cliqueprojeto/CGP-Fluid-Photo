@@ -3,6 +3,39 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.4.0] - 2026-12-14
+
+### Editor de Filmes ampliado
+- **45 transições** em grupos (básicas, movimento, formas, 3D, luz, estilizadas…) com **prévia animada** de cada uma e botão **Variar transições**.
+- **Elementos animados**: emojis, ícones, botões de redes sociais (curtir, seguir, inscrever-se, sininho), formas, setas, balões, **desfoque e pixelização** para censurar, molduras e teclas de atalho na tela.
+- **Quadros-chave automáticos**: arraste, gire ou redimensione o elemento direto na prévia e o movimento é gravado sozinho; animações de entrada, saída e repetição.
+- **Desenho livre** na tela, **captura de atalhos de teclado** para tutoriais e **marcadores com nome e cor** na régua (`M`).
+- **Modelos por finalidade**: notícias, esportes, educação, redes sociais, documentário, cinema, terror, desenho animado e outros, com textos, molduras e trilha.
+- **Textos prontos** animados com prévia e muitos estilos novos.
+- **Banco de sons**: 24 efeitos sonoros e 16 trilhas por estilo criados no próprio aparelho, sem download.
+- **Mais vídeos da biblioteca na mesma linha do tempo**, com busca na pasta atual ou em toda a biblioteca.
+- **Girar, espelhar, zoom e enquadramento** por clipe e movimento de câmera também em vídeos.
+- **Editar** um vídeo agora abre direto a linha do tempo (o editor rápido continua a um toque).
+- Botões de **Desfazer/Refazer** sempre à vista e avisos com **Desfazer** ao apagar.
+
+### Estúdio de Áudio
+- **Cortar trechos como num editor de vídeo**: `S` divide (`Ctrl+B` / `⌘B`), apague vários trechos e junte com **ímã**; regiões, marcadores e fades.
+- **Plugins externos (VST, AU, LV2…)** no computador: envie a seleção ou o áudio inteiro ao seu programa de áudio favorito; ao salvar lá, o resultado volta sozinho para o editor (com Desfazer).
+- **Karaokê mais forte** com o novo modo **Máxima** para remover a voz.
+
+### Músicas
+- **Busca de álbuns ampliada** em várias fontes de catálogo musical (inclusive lojas e bases colaborativas), com capas, nomes, anos e faixas.
+- Botões de modo de exibição da biblioteca de músicas voltaram a funcionar.
+- Player de música **recolhível ou ocultável** durante a edição de vídeo.
+- **Limpar a fila** de vídeos baixados (com Desfazer).
+
+### Android
+- Vídeos voltam a tocar (leitura por trechos e tipo de arquivo correto) e **miniaturas nativas** de vídeos e fotos (inclusive HEIC).
+- **Importação de pastas com subpastas** e arquivos sem extensão; prévia da primeira foto de cada pasta.
+- **Aplicar dados do álbum** agora grava as tags nos arquivos MP3 e FLAC e baixa as capas.
+- Linha do tempo de vídeo pensada para **modo retrato e toque**.
+- Corrigido: ao reabrir o app depois de fechado, a tela podia ficar escura e parecer travada enquanto lia a biblioteca.
+
 ## [2.3.0] - 2026-12-13
 
 ### Novo: Editor de Filmes
