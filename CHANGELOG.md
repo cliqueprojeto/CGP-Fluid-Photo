@@ -3,6 +3,39 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.0] - 2026-12-14
+
+### Editor de Filmes
+- **Painéis redimensionáveis e móveis** (a posição fica salva), ferramentas com atalhos (`V` `H` `C` `P` `T`), **alças para redimensionar e girar** direto na prévia com quadros-chave e corte de trilhas de áudio.
+- **Som inteligente**: forma de onda, música que abaixa só quando há fala, **remover silêncios**, sincronia automática de áudio e vídeo e **cortes no ritmo** da música.
+- **Edição automática** com os melhores momentos e **reenquadramento** seguindo o assunto para 9:16, 1:1 ou 4:5.
+- **Filme mágico** com duração escolhida, música automática e **10 temas novos**.
+
+### Estúdio de Áudio
+- **Agulha arrastável com som** na velocidade do arraste, transporte completo e **ajustes de cada efeito com prévia**.
+
+### Cifras e acordes
+- **Cifra detectada a partir do áudio**: quando não há cifra online, o app reconhece os acordes e o tom da música e monta a cifra **alinhada com a letra**, já com o dicionário de acordes.
+- **Diagramas sempre montados** para qualquer acorde (com sétimas, nonas, baixo invertido etc.), com **até 12 variações** por acorde e opção **canhoto**.
+- **Escolha a variação** de cada acorde e salve **nesta cifra**.
+- **Novo editor de cifra** em janela própria, com texto e prévia lado a lado, transposição e salvar com `Ctrl+S`.
+- **Imprimir e exportar em PDF** com dicionário de acordes: papel A4 (retrato ou paisagem), A5, A3, Carta, Ofício e Tabloide, margens, fonte, colunas, tamanho dos diagramas e **caber numa folha**.
+
+### Músicas
+- Botão **Editor de tags** nos álbuns, artistas, gêneros, anos e playlists, e barra de ações que se adapta a telas menores.
+- **Diagnóstico de metadados**: marque itens como **Concluído** e **limpe a lista**.
+- **Rede P2P** (computador): busque músicas compartilhadas por outros usuários, filtre por qualidade (sem perdas / MP3) e vagas livres, baixe arquivos ou pastas inteiras com fila, progresso e **retomada de downloads interrompidos**.
+
+### Conversor de mídia inteligente
+- Reconhece o que foi selecionado e sugere o melhor destino: **vídeo para outro vídeo** (MP4, HEVC, WebM, AV1, MKV, MOV, ProRes, AVI, WMV, OGV, 3GP, troca rápida de contêiner), **só o áudio**, **GIF/WebP/APNG animado** ou **quadro em imagem**.
+- **Predefinições por destino**: WhatsApp, Reels/Stories, YouTube, web, TV, e-mail, arquivo e edição, com qualidade, resolução, fps, velocidade, sem áudio e normalização.
+- Áudio também em **AAC, AIFF, AC3, WMA e AMR**; vídeo para MP3 corrigido.
+- Escolha de **pasta de saída** e nomes que nunca sobrescrevem arquivos.
+
+### Sistema
+- **Abrir arquivos com o GCP-Fluid**: torne o app o padrão para fotos, RAW, vídeos e músicas no Windows, macOS e Linux, com guia passo a passo.
+- **Guia ilustrado de instalação** ([docs/INSTALACAO.md](docs/INSTALACAO.md)) explicando os avisos do Windows, macOS, Android e Linux: o app é gratuito e de código aberto, e o aviso aparece só porque não pagamos certificados às empresas.
+
 ## [2.4.0] - 2026-12-14
 
 ### Editor de Filmes ampliado
