@@ -2386,3 +2386,17 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .as-fx-gear:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg); }
 .as-fxp { display: flex; flex-direction: column; gap: 10px; min-width: min(380px, 80vw); }
 .as-fxp-wrap { display: flex; flex-direction: column; gap: 10px; }
+
+/* Conversor inteligente */
+.cv .cv-card { display: flex; flex-direction: column; gap: 10px; }
+.cv .cv-card h4 { margin: 0; }
+.cv-why { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; line-height: 1.4; }
+.cv-why.warn { background: color-mix(in srgb, #f5a524 16%, transparent); }
+.cv-why .ic, .cv-why svg { flex: none; margin-top: 2px; }
+.cv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cv-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg2); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.cv-chip:hover { border-color: var(--accent); }
+.cv-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--fg-bright); }
+.cv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.cv-foot { position: sticky; bottom: -1px; z-index: 2; padding: 10px 0 4px; background: var(--bg); border-top: 1px solid var(--border); }
+.cv-foot .btn.grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; justify-content: flex-start; }

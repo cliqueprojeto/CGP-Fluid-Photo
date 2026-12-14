@@ -504,7 +504,13 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     wav: (o) => ['-c:a', o.bits === 24 ? 'pcm_s24le' : o.bits === 32 ? 'pcm_f32le' : 'pcm_s16le'],
     opus: (o) => ['-c:a', 'libopus', '-b:a', `${o.bitrate || 128}k`, '-vbr', 'on', ...(o.voice ? ['-application', 'voip'] : [])],
     ogg: (o) => ['-c:a', 'libvorbis', '-q:a', String(o.quality ?? 7)],
+    aac: (o) => ['-c:a', 'aac', '-b:a', `${o.bitrate || 256}k`],
+    aiff: (o) => ['-c:a', o.bits === 24 ? 'pcm_s24be' : 'pcm_s16be'],
+    ac3: (o) => ['-c:a', 'ac3', '-b:a', `${o.bitrate || 448}k`],
+    wma: (o) => ['-c:a', 'wmav2', '-b:a', `${o.bitrate || 192}k`],
+    amr: () => ['-c:a', 'libopencore_amrnb', '-ar', '8000', '-ac', '1', '-b:a', '12.2k'],
   };
+  const CONV_MUX = { aac: 'adts', aiff: 'aiff', ac3: 'ac3', wma: 'asf', amr: 'amr', mp3: 'mp3', flac: 'flac', wav: 'wav' };
   const COVER_OK = new Set(['mp3', 'm4a', 'alac', 'flac']);
   let convChild = null;
   handle('audio:can-convert', () => !!findFfmpeg());
@@ -527,7 +533,9 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     if (path.resolve(out) === path.resolve(src)) out = src.replace(/\.[^.\\/]+$/, '') + `-conv.${ext}`;
     const part = `${out}.gcp-part.${ext}`;
     const args = ['-hide_banner', '-nostdin', '-y', '-i', src];
-    const withCover = COVER_OK.has(fmt) && opts.keepCover !== false;
+    // Capa só vem de arquivos de áudio (em vídeos, a faixa de imagem é o próprio vídeo).
+    const VIDEO_SRC = /\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|3gp|mts|m2ts|ts|ogv|mpg|mpeg)$/i;
+    const withCover = COVER_OK.has(fmt) && opts.keepCover !== false && !VIDEO_SRC.test(src);
     args.push('-map', '0:a:0');
     if (withCover) args.push('-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic');
     args.push('-map_metadata', '0');
@@ -538,10 +546,11 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     if (opts.normalize) af.push('loudnorm=I=-16:TP=-1.5:LRA=11');
     if (af.length) args.push('-af', af.join(','));
     if (opts.mono) args.push('-ac', '1');
-    if (opts.sampleRate) args.push('-ar', String(Number(opts.sampleRate)));
+    if (opts.sampleRate && fmt !== 'amr') args.push('-ar', String(Number(opts.sampleRate)));
     args.push(...CONV[fmt](opts));
     if (fmt === 'opus' || fmt === 'ogg') args.push('-f', 'ogg');
     if (fmt === 'm4a' || fmt === 'alac') args.push('-f', 'ipod');
+    else if (CONV_MUX[fmt] && fmt !== 'mp3' && fmt !== 'flac' && fmt !== 'wav') args.push('-f', CONV_MUX[fmt]);
     args.push('-progress', 'pipe:1', '-nostats', part);
     const dur = Number(opts.duration) || 0;
     const res = await new Promise((resolve) => {
@@ -566,6 +575,116 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
       return { ok: true, bytes };
     }
     return { ok: true, output: out };
+  });
+
+  // ---------- Conversor universal de vídeo / imagem ----------
+  // Vídeo → vídeo (MP4 H.264/H.265, WebM VP9/AV1, MKV, MOV, ProRes, AVI, WMV, OGV, troca rápida de recipiente),
+  // vídeo → GIF / WebP animado / APNG / quadro em JPG, e imagem → TIFF/PNG/JPG/WebP/BMP pelo ffmpeg.
+  const evenScale = (h) => `scale=-2:'min(${h},ih)':flags=lanczos`;
+  const VQ = { high: { crf264: 18, crf265: 22, crfvp9: 28, crfav1: 30, q: 2 }, balanced: { crf264: 22, crf265: 26, crfvp9: 33, crfav1: 36, q: 4 }, small: { crf264: 27, crf265: 30, crfvp9: 38, crfav1: 42, q: 7 } };
+  const VFMT = {
+    mp4: { ext: 'mp4', v: (q) => ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(q.crf264), '-pix_fmt', 'yuv420p', '-profile:v', 'high'], a: (o) => ['-c:a', 'aac', '-b:a', `${o.audioBitrate || 192}k`], mux: ['-movflags', '+faststart'] },
+    hevc: { ext: 'mp4', v: (q) => ['-c:v', 'libx265', '-preset', 'medium', '-crf', String(q.crf265), '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1'], a: (o) => ['-c:a', 'aac', '-b:a', `${o.audioBitrate || 160}k`], mux: ['-movflags', '+faststart'] },
+    webm: { ext: 'webm', v: (q) => ['-c:v', 'libvpx-vp9', '-crf', String(q.crfvp9), '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '3', '-pix_fmt', 'yuv420p'], a: (o) => ['-c:a', 'libopus', '-b:a', `${o.audioBitrate || 128}k`] },
+    av1: { ext: 'webm', v: (q) => ['-c:v', 'libaom-av1', '-crf', String(q.crfav1), '-b:v', '0', '-cpu-used', '8', '-row-mt', '1', '-pix_fmt', 'yuv420p'], a: (o) => ['-c:a', 'libopus', '-b:a', `${o.audioBitrate || 128}k`] },
+    mkv: { ext: 'mkv', v: (q) => ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(q.crf264), '-pix_fmt', 'yuv420p'], a: (o) => ['-c:a', 'aac', '-b:a', `${o.audioBitrate || 192}k`] },
+    mov: { ext: 'mov', v: (q) => ['-c:v', 'libx264', '-preset', 'medium', '-crf', String(q.crf264), '-pix_fmt', 'yuv420p'], a: (o) => ['-c:a', 'aac', '-b:a', `${o.audioBitrate || 192}k`], mux: ['-movflags', '+faststart'] },
+    prores: { ext: 'mov', v: () => ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0'], a: () => ['-c:a', 'pcm_s16le'] },
+    avi: { ext: 'avi', v: (q) => ['-c:v', 'libxvid', '-q:v', String(q.q), '-pix_fmt', 'yuv420p'], a: (o) => ['-c:a', 'libmp3lame', '-b:a', `${o.audioBitrate || 192}k`] },
+    wmv: { ext: 'wmv', v: (q) => ['-c:v', 'wmv2', '-q:v', String(q.q)], a: (o) => ['-c:a', 'wmav2', '-b:a', `${o.audioBitrate || 192}k`] },
+    ogv: { ext: 'ogv', v: (q) => ['-c:v', 'libtheora', '-q:v', String(10 - q.q)], a: () => ['-c:a', 'libvorbis', '-q:a', '5'] },
+    '3gp': { ext: '3gp', v: () => ['-c:v', 'libx264', '-preset', 'fast', '-crf', '28', '-profile:v', 'baseline', '-pix_fmt', 'yuv420p'], a: () => ['-c:a', 'aac', '-b:a', '64k', '-ac', '1'] },
+    'remux-mp4': { ext: 'mp4', copy: true, mux: ['-movflags', '+faststart'] },
+    'remux-mkv': { ext: 'mkv', copy: true },
+  };
+  handle('media:can-convert', () => !!findFfmpeg());
+  handle('media:convert', async (src, opts = {}) => {
+    const ff = findFfmpeg();
+    if (!ff) return { ok: false, reason: 'no-ffmpeg' };
+    if (typeof src !== 'string' || !path.isAbsolute(src) || !fs.existsSync(src)) return { ok: false, error: 'Arquivo não encontrado.' };
+    const fmt = String(opts.format || 'mp4');
+    const q = VQ[opts.quality] || VQ.balanced;
+    const args = ['-hide_banner', '-nostdin', '-y'];
+    if (opts.trimStart) args.push('-ss', String(Number(opts.trimStart)));
+    args.push('-i', src);
+    if (opts.trimEnd) args.push('-t', String(Math.max(0.1, Number(opts.trimEnd) - (Number(opts.trimStart) || 0))));
+    const vf = [];
+    if (opts.height && opts.kind !== 'image') vf.push(evenScale(Number(opts.height)));
+    if (opts.fps && opts.kind === 'video') vf.push(`fps=${Number(opts.fps)}`);
+    let ext;
+    if (opts.kind === 'gif' || opts.kind === 'animated') {
+      // Animação: GIF com paleta otimizada, WebP animado ou APNG.
+      const fps = Math.min(30, Number(opts.fps) || 12);
+      const hgt = Math.min(1080, Number(opts.height) || 480);
+      const base = `fps=${fps},scale=-2:'min(${hgt},ih)':flags=lanczos`;
+      ext = fmt === 'webp' ? 'webp' : fmt === 'apng' ? 'png' : 'gif';
+      if (ext === 'gif') args.push('-filter_complex', `[0:v]${base},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a`, '-loop', '0');
+      else if (ext === 'webp') args.push('-vf', base, '-c:v', 'libwebp_anim', '-lossless', '0', '-q:v', '75', '-loop', '0', '-an');
+      else args.push('-vf', base, '-c:v', 'apng', '-plays', '0', '-f', 'apng', '-an');
+      if (!opts.trimEnd && opts.duration > 15) args.push('-t', '15');
+    } else if (opts.kind === 'frame') {
+      ext = fmt === 'png' ? 'png' : 'jpg';
+      const at = Number(opts.at ?? (Number(opts.duration) || 0) * 0.1) || 0;
+      args.splice(args.indexOf('-i'), 0, '-ss', String(at));
+      args.push('-frames:v', '1', ...(ext === 'jpg' ? ['-q:v', '2'] : []), '-update', '1');
+    } else if (opts.kind === 'image') {
+      const IM = { tiff: ['-c:v', 'tiff', '-compression_algo', 'lzw'], png: ['-c:v', 'png'], jpg: ['-q:v', String(Math.max(1, Math.round((100 - (opts.imgQuality || 90)) / 6)))], webp: ['-c:v', 'libwebp', '-q:v', String(opts.imgQuality || 90)], bmp: ['-c:v', 'bmp'] };
+      if (!IM[fmt]) return { ok: false, error: 'formato' };
+      ext = fmt;
+      if (opts.maxSide) vf.push(`scale='if(gt(iw,ih),min(${Number(opts.maxSide)},iw),-2)':'if(gt(iw,ih),-2,min(${Number(opts.maxSide)},ih))':flags=lanczos`);
+      if (vf.length) args.push('-vf', vf.join(','));
+      args.push('-frames:v', '1', ...IM[fmt], '-update', '1');
+    } else {
+      const F = VFMT[fmt];
+      if (!F) return { ok: false, error: 'formato' };
+      ext = F.ext;
+      args.push('-map', '0:v:0', ...(opts.mute ? [] : ['-map', '0:a?']), '-map_metadata', '0');
+      if (F.copy) args.push('-c', 'copy', ...(fmt === 'remux-mp4' ? ['-c:a', 'aac', '-b:a', '256k'] : []));
+      else {
+        const af = [];
+        if (opts.speed && Number(opts.speed) !== 1) {
+          const sp = Math.max(0.25, Math.min(4, Number(opts.speed)));
+          vf.push(`setpts=PTS/${sp}`);
+          af.push(sp > 2 ? `atempo=2,atempo=${sp / 2}` : sp < 0.5 ? `atempo=0.5,atempo=${sp * 2}` : `atempo=${sp}`);
+        }
+        if (opts.normalize) af.push('loudnorm=I=-16:TP=-1.5:LRA=11');
+        if (vf.length) args.push('-vf', vf.join(','));
+        args.push(...F.v(q));
+        if (opts.maxRate) args.push('-maxrate', `${Number(opts.maxRate)}k`, '-bufsize', `${Number(opts.maxRate) * 2}k`);
+        if (!opts.mute) args.push(...F.a(opts), ...(opts.mono ? ['-ac', '1'] : []), ...(af.length ? ['-af', af.join(',')] : []));
+      }
+      if (opts.mute) args.push('-an');
+      if (F.mux) args.push(...F.mux);
+    }
+    const dir = opts.outDir && fs.existsSync(opts.outDir) ? opts.outDir : path.dirname(src);
+    const baseName = path.basename(src).replace(/\.[^.]+$/, '');
+    let out = path.join(dir, `${baseName}${opts.suffix || ''}.${ext}`);
+    if (path.resolve(out) === path.resolve(src) || (fs.existsSync(out) && !opts.overwrite)) {
+      let n = 1;
+      do { out = path.join(dir, `${baseName}${opts.suffix || ''}-conv${n > 1 ? `-${n}` : ''}.${ext}`); n++; } while (fs.existsSync(out) && n < 200);
+    }
+    const part = path.join(dir, `.${path.basename(out)}.gcp-part.${ext}`);
+    const muxOf = { mp4: 'mp4', mkv: 'matroska', mov: 'mov', webm: 'webm', avi: 'avi', wmv: 'asf', ogv: 'ogg', '3gp': '3gp', gif: 'gif', webp: 'webp', png: opts.kind === 'gif' || opts.kind === 'animated' ? 'apng' : 'image2', jpg: 'image2', tiff: 'image2', bmp: 'image2' };
+    if (!args.includes('-f')) args.push('-f', muxOf[ext] || ext);
+    args.push('-progress', 'pipe:1', '-nostats', part);
+    const dur = Math.max(0.1, (Number(opts.trimEnd) || Number(opts.duration) || 0) - (Number(opts.trimStart) || 0));
+    const res = await new Promise((resolve) => {
+      const child = cp.spawn(ff, args, { ...HIDDEN });
+      convChild = child;
+      let err = '';
+      child.stdout.on('data', (d) => {
+        const m = /out_time_ms=(\d+)/.exec(String(d));
+        if (m && dur) send('convert-progress', { input: src, p: Math.min(0.99, Number(m[1]) / 1e6 / dur / (Number(opts.speed) > 0 && opts.kind === 'video' ? 1 / Number(opts.speed) : 1)) });
+      });
+      child.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+      child.on('error', (e) => resolve({ ok: false, error: String(e.message || e) }));
+      child.on('close', (code) => resolve(code === 0 ? { ok: true } : { ok: false, error: err.trim().split('\n').pop() || `ffmpeg ${code}` }));
+    });
+    convChild = null;
+    if (!res.ok || !fs.existsSync(part)) { await fsp.rm(part, { force: true }).catch(() => {}); return res.ok ? { ok: false, error: 'sem saída' } : res; }
+    await fsp.rename(part, out);
+    const size = (await fsp.stat(out).catch(() => ({ size: 0 }))).size;
+    return { ok: true, output: out, size };
   });
 
   // Finaliza um filme do Editor de Filmes em MP4 universal (H.264 + AAC), que
@@ -643,6 +762,15 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
       bitDepth: Number(bitDepth) || 0,
       bitrate: br ? Number(br[1]) : 0,
       duration: dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0,
+      ...(() => {
+        // Primeira faixa de vídeo real (capas de álbum aparecem como "attached pic").
+        const lines = s.split('\n').filter((l) => /Stream #.*Video:/.test(l) && !/attached pic/.test(l));
+        const v = lines[0] ? /Video:\s*([a-z0-9_]+)[^\n]*?(\d{2,5})x(\d{2,5})/.exec(lines[0]) : null;
+        const fps = lines[0] ? /([\d.]+)\s*fps/.exec(lines[0]) : null;
+        const rot = /rotate\s*:\s*(-?\d+)|rotation of (-?[\d.]+)/.exec(s);
+        const container = /Input #0,\s*([^,\n]+)/.exec(s)?.[1] || '';
+        return v ? { vcodec: v[1], w: Number(v[2]), h: Number(v[3]), fps: fps ? Number(fps[1]) : 0, rotate: rot ? Math.abs(Number(rot[1] || rot[2])) : 0, container } : { container };
+      })(),
     };
   });
 

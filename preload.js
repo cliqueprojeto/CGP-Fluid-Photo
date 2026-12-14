@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('prisma', {
   fetchPage: call('net:fetch-page'),
   fetchBytes: call('net:fetch-bytes'),
   audio: { hasAI: call('audio:has-ai'), separateAI: call('audio:separate-ai'), probe: call('audio:probe'), pcm: call('audio:pcm') },
-  convert: { can: call('audio:can-convert'), run: call('audio:convert'), cancel: call('audio:convert-cancel'), onProgress: on('convert-progress'), movieMp4: call('video:finish-mp4') },
+  convert: { can: call('audio:can-convert'), run: call('audio:convert'), cancel: call('audio:convert-cancel'), onProgress: on('convert-progress'), movieMp4: call('video:finish-mp4'), canMedia: call('media:can-convert'), media: call('media:convert') },
   tags: { canWrite: call('tags:can-write'), write: call('tags:write') },
   volumes: { list: call('fs:volumes'), listMedia: call('fs:list-volume'), importMedia: call('fs:import-media'), cancel: call('fs:import-cancel'), onProgress: on('import-progress') },
   yt: {
