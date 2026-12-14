@@ -1058,5 +1058,44 @@ await test('tags de pessoas sem duplicar por grafia diferente', () => {
   assert.deepEqual(PE.normalizeTags(['Família', 'familia', ' FAMÍLIA ', 'Praia']), ['Família', 'Praia']);
 });
 
+console.log('Editor de áudio (trechos, ímã, regiões)');
+const AEM = await import(path.join(JS, 'audio-edit-model.js'));
+await test('trechos, exclusão com ímã e marcadores', () => {
+  assert.deepEqual(AEM.segments([300, 100, 100, 0, 1000], 1000), [[0, 100], [100, 300], [300, 1000]]);
+  const st = AEM.rippleState({ splits: [100, 300, 600], markers: [{ t: 50 }, { t: 200 }, { t: 700, name: 'x' }], regions: [{ a: 650, z: 800, name: 'r' }, { a: 250, z: 400 }] }, 100, 300);
+  assert.deepEqual(st.splits, [100, 400]);
+  assert.deepEqual(st.markers.map((m) => m.t), [50, 500]);
+  assert.deepEqual(st.regions, [{ a: 450, z: 600, name: 'r' }, { a: 100, z: 200 }]);
+  assert.deepEqual(AEM.mergeRanges([[300, 400], [0, 100], [90, 150]]), [[0, 150], [300, 400]]);
+});
+await test('reordenar trechos leva marcadores junto', () => {
+  const segs = AEM.segments([100, 300], 600); // [0,100] [100,300] [300,600]
+  const plan = AEM.reorderPlan(segs, 2, 0);
+  assert.deepEqual(plan.order, [2, 0, 1]);
+  assert.deepEqual(plan.newStart, [300, 400, 0]);
+  const st = AEM.reorderState({ markers: [{ t: 350 }, { t: 50 }], regions: [{ a: 120, z: 200 }] }, segs, plan);
+  assert.deepEqual(st.splits, [300, 400]);
+  assert.deepEqual(st.markers.map((m) => m.t), [50, 350]);
+  assert.deepEqual(st.regions, [{ a: 420, z: 500 }]);
+  const b = { sr: 10, ch: [new Float32Array([1, 2, 3, 4])] };
+  const c = AEM.concat([{ sr: 10, ch: [b.ch[0].slice(2)] }, { sr: 10, ch: [b.ch[0].slice(0, 2)] }]);
+  assert.deepEqual([...c.ch[0]], [3, 4, 1, 2]);
+});
+await test('fades, ímã, corte limpo e tempo preciso', () => {
+  const b = { sr: 100, ch: [new Float32Array(100).fill(1)] };
+  const f = AEM.applyFades(b, 10, 20);
+  assert.equal(f.ch[0][0], 0); assert.ok(f.ch[0][5] > 0.3 && f.ch[0][5] < 0.7); assert.equal(f.ch[0][50], 1); assert.ok(f.ch[0][99] < 0.01);
+  assert.equal(b.ch[0][0], 1);
+  assert.equal(AEM.snapTo(103, [0, 100, 500], 5), 100);
+  assert.equal(AEM.snapTo(120, [0, 100, 500], 5), 120);
+  const sine = new Float32Array(1000).map((_, i) => Math.sin(i / 20));
+  const z = AEM.snapZero(sine, 70);
+  assert.ok(Math.abs(sine[z]) < 0.06 && Math.abs(z - 63) <= 1);
+  assert.equal(AEM.parseClock('1:02.5', 1000), 62500);
+  assert.equal(AEM.parseClock('12,25', 100), 1225);
+  assert.equal(AEM.parseClock('abc', 100), null);
+  assert.equal(AEM.fmtPrecise(62500, 1000), '1:02.500');
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

@@ -568,7 +568,7 @@ export async function runKaraokeHD(tr, useAI = false) {
       if (res?.reason === 'not-installed') toast(t('mus_karaoke_ai_fallback'), 'info', 4500);
     }
     const s = Eng.settings;
-    const res = await processKaraokeLocal(tr.path, { strength: s.kStrength, guide: s.kGuide, preserve: s.kPreserve, onProgress: (p) => b.progress(p) });
+    const res = await processKaraokeLocal(tr.path, { strength: s.kStrength, guide: s.kGuide, preserve: s.kPreserve, mode: s.kMode, onProgress: (p) => b.progress(p) });
     karaokeCache.set(tr.path, { url: res.url, vocalsUrl: res.vocalsUrl, wavBytes: res.wavBytes, vocalsWavBytes: res.vocalsWavBytes, mode: 'hd' });
     await useStem(tr, true);
     toast(t('mus_karaoke_hd_ready'), 'ok');
@@ -615,14 +615,37 @@ export async function fetchCoverOnline(item, { quiet = false } = {}) {
   const m = await ensureTrackMeta(item);
   if (!m.album || !(m.albumArtist || m.artist)) { if (!quiet) toast(t('mus_cover_need_album'), 'info', 4000); return false; }
   const artist = m.albumArtist || m.artist;
-  const json = await fetchJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${m.album}`)}&entity=album&limit=12`);
-  const na = normText(artist), nb = normText(m.album);
-  const hit = (json?.results || []).find((r) => {
-    const ra = normText(r.artistName || ''), rb = normText(r.collectionName || '').replace(/\s*(deluxe|remaster(ed)?|edition|ao vivo|live)\b.*$/, '').trim();
-    return (ra === na || ra.includes(na) || na.includes(ra)) && (rb === nb || rb.startsWith(nb) || nb.startsWith(rb));
-  });
-  if (!hit?.artworkUrl100) { if (!quiet) toast(t('mus_cover_not_found'), 'info'); return false; }
-  const cover = hit.artworkUrl100.replace('100x100bb', '600x600bb');
+  const albumQ = m.album.replace(/\s*[([]\s*(?:19|20)\d{2}\s*[)\]]\s*$/, '');
+  const na = normText(artist), nb = normText(albumQ);
+  const okName = (ra, rb) => {
+    ra = normText(ra || ''); rb = normText(rb || '').replace(/\s*(deluxe|remaster(ed)?|edition|ao vivo|live|edicao|expanded)\b.*$/, '').trim();
+    return !!ra && !!rb && (ra === na || ra.includes(na) || na.includes(ra)) && (rb === nb || rb.startsWith(nb) || nb.startsWith(rb));
+  };
+  // Várias fontes, da melhor resolução para a mais comum.
+  let cover = '';
+  const term = encodeURIComponent(`${artist} ${albumQ}`);
+  for (const cc of ['BR', 'US']) {
+    if (cover) break;
+    const json = await fetchJSON(`https://itunes.apple.com/search?term=${term}&entity=album&limit=12&country=${cc}`);
+    const hit = (json?.results || []).find((r) => okName(r.artistName, r.collectionName));
+    if (hit?.artworkUrl100) cover = hit.artworkUrl100.replace('100x100bb', '1000x1000bb');
+  }
+  if (!cover) {
+    const json = await fetchJSON(`https://api.deezer.com/search/album?q=${term}&limit=12`);
+    const hit = (json?.data || []).find((r) => okName(r.artist?.name, r.title));
+    if (hit) cover = hit.cover_xl || hit.cover_big || '';
+  }
+  if (!cover) {
+    const q = `release:"${albumQ.replace(/"/g, '')}" AND artist:"${artist.replace(/"/g, '')}"`;
+    const json = await fetchJSON(`https://musicbrainz.org/ws/2/release-group/?query=${encodeURIComponent(q)}&fmt=json&limit=5`);
+    const hit = (json?.['release-groups'] || []).find((r) => okName((r['artist-credit'] || []).map((a) => a.name).join(' '), r.title));
+    if (hit) {
+      const ca = await fetchJSON(`https://coverartarchive.org/release-group/${hit.id}`);
+      const img = (ca?.images || []).find((i) => i.front) || ca?.images?.[0];
+      cover = img?.thumbnails?.large || img?.thumbnails?.['500'] || img?.image || '';
+    }
+  }
+  if (!cover) { if (!quiet) toast(t('mus_cover_not_found'), 'info'); return false; }
   const same = Object.values(musicDB().musicMeta).filter((x) => x._v === META_VERSION && normText(x.album) === nb && normText(x.albumArtist || x.artist) === na);
   for (const [p, x] of Object.entries(musicDB().musicMeta)) if (same.includes(x) && !x.cover) setTrackMeta(p, { cover });
   setTrackMeta(item.path, { cover });
@@ -906,7 +929,13 @@ function pathText(sp) {
 
 // ---------- Mini-player persistente (#music-bar) ----------
 let barProg = null, barTime = null;
+export function setBarCollapsed(on) {
+  player.barCollapsed = !!on;
+  try { localStorage.setItem('gcp-music-bar-collapsed', on ? '1' : ''); } catch { /* sem armazenamento */ }
+  renderBars();
+}
 export function renderBars() {
+  if (player.barCollapsed === undefined) { try { player.barCollapsed = localStorage.getItem('gcp-music-bar-collapsed') === '1'; } catch { player.barCollapsed = false; } }
   const bar = $('#music-bar');
   if (!bar) return;
   const tr = currentTrack();
@@ -922,6 +951,19 @@ export function renderBars() {
   barTime = h('span', { class: 'mono small muted mb-time' }, `${fmtDuration(cur)} / ${fmtDuration(dur)}`);
   const fav = isFavorite(tr.path);
   const nextUp = player.queue[nextIndex()];
+  bar.classList.toggle('collapsed', !!player.barCollapsed);
+  if (player.barCollapsed) {
+    bar.replaceChildren(
+      h('button', { class: 'mb-mini-cover', type: 'button', title: t('mus_expand'), onclick: () => openExpandedPlayer() },
+        m.cover ? h('img', { src: m.cover, alt: '' }) : iconEl('music', 16)),
+      h('div', { class: 'mb-mini-meta' }, h('b', { class: 'ellipsis' }, m.title), barTime),
+      h('button', { class: `btn primary xs mb-play ${loading ? 'loading' : ''}`, title: paused ? t('play') : t('pause'), onclick: () => toggleMusicPlay() }, iconEl(loading ? 'refresh' : paused ? 'play' : 'pause', 14)),
+      iconBtn('skipForward', t('next'), () => stepTrack(1), 'xs'),
+      iconBtn('chevronUp', t('mus_bar_show'), () => setBarCollapsed(false), 'xs'),
+      iconBtn('x', t('mus_bar_close'), () => stopPlayer(), 'xs'));
+    bar.hidden = false;
+    return;
+  }
   bar.replaceChildren(
     h('div', { class: 'mb-track', onclick: () => openExpandedPlayer() },
       m.cover ? h('img', { class: 'mb-cover', src: m.cover, alt: '' }) : h('span', { class: 'mb-cover empty' }, iconEl('music', 18)),
@@ -944,7 +986,8 @@ export function renderBars() {
       iconBtn('list', `${t('mus_queue')} (${player.queue.length})`, () => { player.tab = 'queue'; openExpandedPlayer(); }, 'sm'),
       h('input', { type: 'range', class: 'mb-vol', min: 0, max: 100, value: Math.round(Eng.settings.volume * 100), title: t('vid_volume'), oninput: (e) => { Eng.setVolume(+e.target.value / 100); }, onchange: () => savePrefs() }),
       iconBtn('maximize', t('mus_expand'), () => openExpandedPlayer(), 'sm'),
-      iconBtn('x', t('close'), () => stopPlayer(), 'xs')));
+      iconBtn('chevronDown', t('mus_bar_hide'), () => setBarCollapsed(true), 'xs'),
+      iconBtn('x', t('mus_bar_close'), () => stopPlayer(), 'xs')));
   bar.hidden = false;
   updateQualityBadges();
 }
@@ -1102,6 +1145,9 @@ function practiceBox(tr) {
     player.useStem
       ? h('small', { class: 'muted' }, t('mus_karaoke_hd_active'))
       : h('div', { class: 'col gap-xs' },
+        h('div', { class: 'row gap-sm wrap' }, h('span', { class: 'small muted' }, t('mus_karaoke_method')),
+          segmented([{ value: 'smart', label: t('mus_karaoke_smart') }, { value: 'max', label: t('mus_karaoke_max') }], s.kMode || 'smart', (v) => { Eng.setKaraoke({ kMode: v }); savePrefs(); renderOverlay(); }, 'xs')),
+        h('small', { class: 'muted' }, t(s.kMode === 'max' ? 'mus_karaoke_max_hint' : 'mus_karaoke_smart_hint')),
         slider({ label: t('mus_vocal_cut'), min: 0, max: 100, value: Math.round(s.kStrength * 100), reset: 95, format: (v) => `${v}%`, onInput: (v) => Eng.setKaraoke({ kStrength: v / 100 }), onChange: () => savePrefs() }),
         slider({ label: t('mus_guide_vocal'), min: 0, max: 100, value: Math.round(s.kGuide * 100), reset: 0, format: (v) => `${v}%`, onInput: (v) => Eng.setKaraoke({ kGuide: v / 100 }), onChange: () => savePrefs() }),
         slider({ label: t('mus_preserve_instr'), min: 0, max: 100, value: Math.round(s.kPreserve * 100), reset: 50, format: (v) => `${v}%`, onInput: (v) => Eng.setKaraoke({ kPreserve: v / 100 }), onChange: () => savePrefs() })),

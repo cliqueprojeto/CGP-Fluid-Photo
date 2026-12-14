@@ -536,6 +536,18 @@ handle('net:fetch-json', async (url) => {
   catch (e) { return { ok: false, error: String(e) }; }
 });
 
+// Acervo colaborativo de discos (API oficial; usa a chave pessoal opcional do usuário).
+handle('net:catalog', async (pathQ) => {
+  const token = loadKeys().catalog;
+  if (!token) return { ok: false, error: 'no-key' };
+  const p = String(pathQ || '');
+  if (!/^\/(database\/search|releases\/\d+|masters\/\d+)(\?|$)/.test(p)) return { ok: false, error: 'path' };
+  try {
+    const r = await fetch(`https://api.discogs.com${p}`, { headers: { 'User-Agent': 'GCP-Fluid-Midia/2.4', Authorization: `Discogs token=${token}` } });
+    return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null };
+  } catch (e) { return { ok: false, error: String(e) }; }
+});
+
 // Texto de fontes públicas conhecidas (perfis de lente do lensfun no GitHub).
 const TEXT_HOSTS = new Set(['raw.githubusercontent.com', 'api.github.com']);
 handle('net:fetch-text', async (url) => {

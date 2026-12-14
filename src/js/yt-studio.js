@@ -32,6 +32,7 @@ const st = {
   rebResult: null, // { url, vocalsUrl, wavBytes, vocalsWavBytes, left, right, vocalsLeft, vocalsRight, sampleRate }
   rebInstVol: 100,
   rebVocVol: 0,
+  rebMode: 'smart',
   rebPlaying: false,
   rebInstAudio: null,
   rebVocAudio: null,
@@ -300,7 +301,13 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
     }
 
     const histCard = st.history.length ? h('div', { class: 'sto-card col gap-sm' },
-      h('h4', {}, t('yt_recent_downloads')),
+      h('div', { class: 'row gap-sm' },
+        h('h4', { class: 'grow' }, t('yt_recent_downloads')),
+        btn(t('yt_clear_list'), 'trash', () => {
+          const prev = st.history.slice();
+          st.history = []; onRefresh();
+          toast(t('yt_list_cleared'), 'info', 6000, [{ label: t('undo'), onClick: () => { st.history = prev; onRefresh(); } }]);
+        }, 'ghost xs', t('yt_clear_list_hint'))),
       h('div', { class: 'mus-list' }, st.history.slice(0, 12).map((item) =>
         h('div', { class: 'mus-row' },
           iconEl(item.mode === 'audio' ? 'music' : 'film', 18),
@@ -308,7 +315,12 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
             h('b', { class: 'ellipsis' }, item.title),
             h('small', { class: 'muted ellipsis' }, item.file)),
           btn(t('yt_open_media'), 'play', () => onOpenMedia?.(item.file, item.mode), 'primary xs'),
-          btn(t('reveal_in_folder'), 'folder', () => P.fs.reveal?.(item.file), 'ghost xs'))))) : null;
+          btn(t('reveal_in_folder'), 'folder', () => P.fs.reveal?.(item.file), 'ghost xs'),
+          btn('', 'x', () => {
+            const prev = st.history.slice();
+            st.history = st.history.filter((x) => x !== item); onRefresh();
+            toast(t('yt_list_item_removed'), 'info', 5000, [{ label: t('undo'), onClick: () => { st.history = prev; onRefresh(); } }]);
+          }, 'ghost xs', t('yt_remove_from_list')))))) : null;
 
     const androidNote = isAndroid ? h('small', { class: 'muted' }, t('yt_android_note')) : null;
     return h('div', { class: 'col gap' }, header, installBanner, urlCard, androidNote, previewCard, histCard);
@@ -323,7 +335,8 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
     const b = busy(t('yt_rebalancing'), st.rebName);
     try {
       const res = await processKaraokeLocal(st.rebFile, {
-        strength: 0.94,
+        strength: 0.97,
+        mode: st.rebMode,
         onProgress: (p) => b.progress(p),
       });
       st.rebResult = res;
@@ -422,6 +435,8 @@ export function renderYTStudio(allItems, { onRefresh, onOpenMedia, onMediaAdded 
         }
       }, 'ghost sm')),
     st.rebFile ? h('div', { class: 'row gap-sm wrap' },
+      h('span', { class: 'small muted' }, t('mus_karaoke_method')),
+      segmented([{ value: 'smart', label: t('mus_karaoke_smart'), title: t('mus_karaoke_smart_hint') }, { value: 'max', label: t('mus_karaoke_max'), title: t('mus_karaoke_max_hint') }], st.rebMode, (v) => { st.rebMode = v; }, 'xs'),
       btn(t('yt_run_rebalance_local'), 'sparkles', runLocalRebalance, 'primary sm'),
       st.status?.demucs ? btn(t('yt_run_4stems_ai'), 'zap', runAI4Stems, 'ghost sm') : null) : null);
 

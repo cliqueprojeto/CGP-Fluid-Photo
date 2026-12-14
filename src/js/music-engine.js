@@ -69,6 +69,7 @@ export const settings = {
   kStrength: 0.95,
   kGuide: 0,
   kPreserve: 0.5,
+  kMode: 'smart', // smart | max
 };
 
 export function on(ev, cb) {
@@ -142,7 +143,7 @@ async function ensureWorklet() {
 }
 
 function pushKaraokeParams() {
-  S.worklet?.port.postMessage({ params: { karaoke: settings.karaoke, strength: settings.kStrength, guide: settings.kGuide, preserve: settings.kPreserve, semitones: settings.semitones } });
+  S.worklet?.port.postMessage({ params: { karaoke: settings.karaoke, strength: settings.kStrength, guide: settings.kGuide, preserve: settings.kPreserve, mode: settings.kMode, semitones: settings.semitones } });
 }
 
 function processingActive() { return settings.karaoke || !!settings.semitones; }

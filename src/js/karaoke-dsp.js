@@ -55,6 +55,10 @@ function median(arr, n, tmp) {
 }
 
 const TWO_PI = Math.PI * 2;
+// Ajuste fino calibrado com voz centralizada + reverberação estéreo + bateria central.
+const TUNE = { est: 2, mp: 0.5, nb: 1.5, nk: 3, sk: 0.25, pb: 0.35, pk: 0.4, ts: 0.2 };
+// Modo "Máxima": tudo o que é comum aos dois lados sai, sem proteções (instrumentos abertos ficam).
+const TUNE_MAX = { est: 1, cp: 1, mp: 0.3, sk: 0, pb: 0, pk: 0, ts: 0.1 };
 
 export class KaraokeDSP {
   constructor({ sampleRate = 44100, N = 2048 } = {}) {
@@ -164,9 +168,12 @@ export class KaraokeDSP {
     const p = this.params;
     const amount = Math.max(0, Math.min(1, p.strength)) * (1 - Math.max(0, Math.min(1, p.guide)));
     const preserve = Math.max(0, Math.min(1, p.preserve));
-    const narrow = 3 + 6 * preserve;
-    const statW = 0.6 * preserve;
-    const percW = 0.5 + 0.5 * preserve;
+    const maxMode = p.mode === 'max';
+    const T_ = { ...TUNE, ...(maxMode ? TUNE_MAX : null), ...(p.tune || {}) };
+    const narrow = (T_.nb ?? 3) + (T_.nk ?? 6) * preserve;
+    const statW = (T_.sk ?? 0.6) * preserve;
+    const percW = (T_.pb ?? 0.5) + (T_.pk ?? 0.5) * preserve;
+    const tsm = T_.ts ?? 0.35;
     for (let k = 0; k <= half; k++) {
       const ml = Math.hypot(lRe[k], lIm[k]), mr = Math.hypot(rRe[k], rIm[k]);
       mag[k] = 0.5 * (ml + mr);
@@ -198,7 +205,15 @@ export class KaraokeDSP {
       const absCross = Math.sqrt(cross * cross + crossIm * crossIm);
       const sim = (2 * absCross) / (pl + pr + 1e-20); // 1 = mesma amplitude nos dois lados
       const coh = absCross > 0 ? Math.max(0, cross / absCross) : 0; // 1 = mesma fase
-      let center = Math.pow(sim * coh, narrow);
+      let center;
+      if (T_.est) {
+        // Estimativa da componente comum: o lado mais fraco limita o que pode estar no centro.
+        const ml = Math.sqrt(pl), mr = Math.sqrt(pr);
+        const sr_ = lr + rr, si_ = li + ri;
+        const mm = 0.5 * Math.sqrt(sr_ * sr_ + si_ * si_) + 1e-20;
+        center = Math.min(1, Math.min(ml, mr) / mm) * Math.pow(coh, T_.cp ?? 2);
+        if (T_.est === 2) center = Math.max(center, Math.pow(sim * coh, narrow));
+      } else center = Math.pow(sim * coh, narrow);
       // Harmônico (mediana no tempo) x percussivo (mediana na frequência)
       for (let t = 0; t < nT; t++) col[t] = hist[t][k];
       const H = median(col, nT, this.tmpA);
@@ -222,9 +237,9 @@ export class KaraokeDSP {
       prev = cur;
     }
     for (let k = 0; k <= half; k++) {
-      const m = 0.65 * mask[k] + 0.35 * prevMask[k];
+      const m = (1 - tsm) * mask[k] + tsm * prevMask[k];
       prevMask[k] = mask[k];
-      const g = Math.min(0.995, amount * m);
+      const g = Math.min(0.995, amount * (T_.mp ? Math.pow(m, T_.mp) : m));
       if (g <= 0) continue;
       const cRe = 0.5 * (lRe[k] + rRe[k]) * g, cIm = 0.5 * (lIm[k] + rIm[k]) * g;
       lRe[k] -= cRe; lIm[k] -= cIm;

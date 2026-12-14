@@ -297,6 +297,21 @@ export function parseFilename(name, pattern) {
   return out;
 }
 
+// Deduz artista/álbum/ano da pasta: "Artista - Álbum (1974)", "Artista/1974 - Álbum", "Artista/Álbum [1974]".
+export function guessFromFolder(dir) {
+  const parts = String(dir || '').split(/[/\\]/).filter(Boolean);
+  let name = parts.pop() || '';
+  let parent = parts.pop() || '';
+  if (/^(cd|disc|disco|disk)\s*\d+$/i.test(name)) { name = parent; parent = parts.pop() || ''; }
+  const year = (/(?:^|[\s([\-])((?:19|20)\d{2})(?:[\s)\]\-]|$)/.exec(name) || [])[1] || '';
+  let clean = name.replace(/[([]\s*(?:19|20)\d{2}\s*[)\]]/g, '').replace(/^\s*(?:19|20)\d{2}\s*[-–.]\s*/, '').replace(/[_]+/g, ' ').replace(/\s*[([][^)\]]*(?:flac|mp3|320|24bit|web|cd|remaster)[^)\]]*[)\]]/gi, '').trim();
+  let artist = '';
+  const m = /^(.+?)\s+[-–]\s+(.+)$/.exec(clean);
+  if (m) { artist = m[1].trim(); clean = m[2].trim(); }
+  else if (parent && !/^(music|músicas|musicas|downloads|albums|álbuns|home|users|media|mnt)$/i.test(parent)) artist = parent;
+  return { artist, album: clean, year };
+}
+
 // ---------- Busca de álbum na internet (com conferência faixa a faixa) ----------
 async function fetchJSON(url) {
   try { const r = await P().fetchJSON(url); return r?.ok ? r.json : null; } catch { return null; }
@@ -330,13 +345,45 @@ async function searchMusicBrainz(artist, album) {
   }));
 }
 async function searchItunes(artist, album) {
-  const json = await fetchJSON(`https://itunes.apple.com/search?term=${encodeURIComponent([artist, album].filter(Boolean).join(' '))}&entity=album&limit=15`);
-  return (json?.results || []).map((r) => ({
-    source: 'itunes', id: String(r.collectionId), title: r.collectionName, artist: r.artistName, year: (r.releaseDate || '').slice(0, 4),
-    country: r.country || '', tracks: r.trackCount || 0, format: 'Digital', label: r.copyright || '', genre: r.primaryGenreName || '',
-    score: 0, cover: (r.artworkUrl100 || '').replace('100x100bb', '250x250bb'), coverBig: (r.artworkUrl100 || '').replace('100x100bb', '1200x1200bb'),
+  const term = encodeURIComponent([artist, album].filter(Boolean).join(' '));
+  const lists = await Promise.all(['BR', 'US'].map((c) => fetchJSON(`https://itunes.apple.com/search?term=${term}&entity=album&limit=15&country=${c}`)));
+  const seen = new Set();
+  return lists.flatMap((json) => json?.results || []).filter((r) => !seen.has(r.collectionId) && seen.add(r.collectionId)).map((r) => ({
+    source: 'itunes', id: String(r.collectionId), country: r.country || '', title: r.collectionName, artist: r.artistName, year: (r.releaseDate || '').slice(0, 4),
+    tracks: r.trackCount || 0, format: 'Digital', label: r.copyright || '', genre: r.primaryGenreName || '',
+    score: 0, cover: (r.artworkUrl100 || '').replace('100x100bb', '250x250bb'), coverBig: (r.artworkUrl100 || '').replace('100x100bb', '1400x1400bb'),
   }));
 }
+async function searchDeezer(artist, album) {
+  const q = [artist ? `artist:"${artist.replace(/"/g, '')}"` : '', album ? `album:"${album.replace(/"/g, '')}"` : ''].filter(Boolean).join(' ');
+  let json = await fetchJSON(`https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=15`);
+  if (!json?.data?.length) json = await fetchJSON(`https://api.deezer.com/search/album?q=${encodeURIComponent([artist, album].filter(Boolean).join(' '))}&limit=15`);
+  return (json?.data || []).map((r) => ({
+    source: 'deezer', id: String(r.id), title: r.title, artist: r.artist?.name || '', year: '', country: '',
+    tracks: r.nb_tracks || 0, format: r.record_type === 'single' ? 'Single' : r.record_type === 'ep' ? 'EP' : 'Digital', label: '', score: 0,
+    cover: r.cover_medium || '', coverBig: r.cover_xl || r.cover_big || '',
+  }));
+}
+// Acervo colaborativo de discos (opcional, com chave pessoal): ótimo para LPs, CDs e lançamentos raros.
+async function catalogJSON(pathQ) {
+  try { const r = await P().catalog?.(pathQ); return r?.ok ? r.json : null; } catch { return null; }
+}
+async function searchCatalog(artist, album) {
+  if (!P().catalog) return [];
+  const json = await catalogJSON(`/database/search?type=release&per_page=15${artist ? `&artist=${encodeURIComponent(artist)}` : ''}${album ? `&release_title=${encodeURIComponent(album)}` : ''}`);
+  return (json?.results || []).map((r) => {
+    const [a, ...rest] = String(r.title || '').split(' - ');
+    return {
+      source: 'catalog', id: String(r.id), title: rest.join(' - ') || r.title, artist: rest.length ? a : '', year: String(r.year || ''), country: r.country || '',
+      tracks: 0, format: (r.format || []).slice(0, 2).join(' '), label: (r.label || [])[0] || '', genre: (r.style || r.genre || []).slice(0, 2).join('; '), score: 0,
+      cover: r.thumb || '', coverBig: r.cover_image || '',
+    };
+  });
+}
+const SOURCE_NAMES = { musicbrainz: 'MusicBrainz', itunes: 'Apple Music', deezer: 'Deezer', catalog: () => t('tag_src_catalog') };
+const sourceName = (s) => { const v = SOURCE_NAMES[s]; return typeof v === 'function' ? v() : v || s; };
+const durSec = (s) => { const m = /^(\d+):(\d{2})(?::(\d{2}))?$/.exec(String(s || '').trim()); if (!m) return 0; return m[3] ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : (+m[1]) * 60 + (+m[2]); };
+
 async function releaseDetails(rel) {
   if (rel.source === 'musicbrainz') {
     const json = await fetchJSON(`https://musicbrainz.org/ws/2/release/${rel.id}?inc=recordings+artist-credits+labels+genres+release-groups&fmt=json`);
@@ -351,7 +398,41 @@ async function releaseDetails(rel) {
     })));
     return { album: json.title, albumArtist: artist, year: (json.date || json['release-group']?.['first-release-date'] || '').slice(0, 4), genre: genres.join('; '), tracks, cover: `https://coverartarchive.org/release/${rel.id}/front-1200`, coverAlt: `https://coverartarchive.org/release/${rel.id}/front` };
   }
-  const json = await fetchJSON(`https://itunes.apple.com/lookup?id=${rel.id}&entity=song`);
+  if (rel.source === 'deezer') {
+    const json = await fetchJSON(`https://api.deezer.com/album/${rel.id}`);
+    if (!json || json.error) return null;
+    let items = json.tracks?.data || [];
+    // A lista resumida não traz o número do disco: busca faixa a faixa só quando há mais de um disco possível.
+    const discTotal = 1;
+    return {
+      album: json.title, albumArtist: json.artist?.name || rel.artist, year: (json.release_date || '').slice(0, 4),
+      genre: (json.genres?.data || []).slice(0, 2).map((g) => g.name).join('; '),
+      tracks: items.map((x, i) => ({ disc: String(x.disk_number || 1), discTotal: String(discTotal), track: String(x.track_position || i + 1), trackTotal: String(json.nb_tracks || items.length), title: x.title, artist: x.artist?.name || json.artist?.name || '', duration: x.duration || 0 })),
+      cover: json.cover_xl || rel.coverBig, coverAlt: json.cover_big || rel.cover,
+    };
+  }
+  if (rel.source === 'catalog') {
+    const json = await catalogJSON(`/releases/${rel.id}`);
+    if (!json) return null;
+    const artist = (json.artists || []).map((a) => `${a.name.replace(/\s\(\d+\)$/, '')}${a.join && a.join !== ',' ? ` ${a.join} ` : a.join === ',' ? ', ' : ''}`).join('').trim();
+    const list = (json.tracklist || []).filter((x) => x.type_ === 'track');
+    const tracks = [];
+    let disc = 1, n = 0, lastSide = '';
+    for (const x of list) {
+      const pos = String(x.position || '');
+      const dm = /^(\d+)[-.](\d+)$/.exec(pos);
+      if (dm) { if (+dm[1] !== disc) { disc = +dm[1]; n = 0; } }
+      else if (/^[A-Z]/.test(pos)) lastSide = pos[0];
+      n++;
+      tracks.push({ disc: String(disc), discTotal: '', track: String(n), trackTotal: '', title: x.title, artist: (x.artists || []).map((a) => a.name.replace(/\s\(\d+\)$/, '')).join(', ') || artist, duration: durSec(x.duration) });
+    }
+    const discTotal = String(Math.max(1, ...tracks.map((x) => +x.disc)));
+    for (const tr of tracks) { tr.discTotal = discTotal; tr.trackTotal = String(tracks.filter((y) => y.disc === tr.disc).length); }
+    void lastSide;
+    const img = (json.images || []).find((i) => i.type === 'primary') || (json.images || [])[0];
+    return { album: json.title, albumArtist: artist || rel.artist, year: String(json.year || rel.year || ''), genre: (json.styles?.length ? json.styles : json.genres || []).slice(0, 2).join('; '), tracks, cover: img?.uri || rel.coverBig, coverAlt: img?.uri150 || rel.cover };
+  }
+  const json = await fetchJSON(`https://itunes.apple.com/lookup?id=${rel.id}&entity=song${rel.country === 'USA' ? '&country=US' : rel.country === 'BRA' ? '&country=BR' : ''}`);
   const items = (json?.results || []).filter((x) => x.wrapperType === 'track');
   if (!items.length) return null;
   const discTotal = Math.max(...items.map((x) => x.discCount || 1));
@@ -389,14 +470,33 @@ export function matchTracks(locals, remote) {
   return out;
 }
 
+async function catalogKeyDialog(after) {
+  let has = false;
+  try { has = !!(await P().keys.status())?.catalog; } catch { /* sem chaves */ }
+  const inp = h('input', { class: 'text', type: 'password', placeholder: has ? '••••••••' : t('tag_catalog_key_ph'), autocomplete: 'off' });
+  const d = modal({
+    title: t('tag_more_sources'),
+    body: h('div', { class: 'col gap-sm' },
+      h('p', { class: 'small' }, t('tag_catalog_key_text')),
+      h('a', { href: '#', class: 'small', onclick: (e) => { e.preventDefault(); P().open?.('https://www.discogs.com/settings/developers'); } }, t('tag_catalog_key_get')),
+      inp),
+    footer: [
+      has ? btn(t('remove'), 'trash', async () => { await P().keys.set('catalog', ''); d.close(); toast(t('tag_catalog_key_removed'), 'info'); }, 'ghost danger') : null,
+      btn(t('cancel'), '', () => d.close(), 'ghost'),
+      btn(t('save'), 'check', async () => { const v = inp.value.trim(); if (v) await P().keys.set('catalog', v); d.close(); if (v) { toast(t('tag_catalog_key_saved'), 'ok'); after?.(); } }, 'primary'),
+    ].filter(Boolean),
+  });
+}
+
 export async function openAlbumSearch(items, { onSaved } = {}) {
   if (!items?.length) return;
   await Promise.all(items.map((x) => M.ensureTrackMeta(x)));
   const tracks = [...items].sort(discOrder);
   const m0 = M.trackMeta(tracks[0]);
   const folderName = M.dirOf(tracks[0].path).split(/[/\\]/).pop() || '';
-  const artistInp = h('input', { class: 'text', value: m0.albumArtist || m0.artist || '', placeholder: t('mus_field_artist') });
-  const albumInp = h('input', { class: 'text', value: m0.album || folderName.replace(/^\(?\d{4}\)?\s*[-–]?\s*/, ''), placeholder: t('mus_field_album') });
+  const guess = guessFromFolder(M.dirOf(tracks[0].path));
+  const artistInp = h('input', { class: 'text', value: m0.albumArtist || m0.artist || guess.artist || '', placeholder: t('mus_field_artist') });
+  const albumInp = h('input', { class: 'text', value: m0.album || guess.album || '', placeholder: t('mus_field_album') });
   const listEl = h('div', { class: 'col gap-sm tag-rel-list' });
   const prevEl = h('div', { class: 'col gap-sm tag-rel-prev' }, h('p', { class: 'muted small' }, t('tag_match_preview')));
   const keepTitles = h('input', { type: 'checkbox' });
@@ -434,15 +534,17 @@ export async function openAlbumSearch(items, { onSaved } = {}) {
 
   const run = async () => {
     listEl.replaceChildren(h('p', { class: 'muted small' }, t('mus_searching')));
-    const [mb, it] = await Promise.all([searchMusicBrainz(artistInp.value.trim(), albumInp.value.trim()), searchItunes(artistInp.value.trim(), albumInp.value.trim())]);
+    const A = artistInp.value.trim(), B = albumInp.value.trim().replace(/\s*[([]\d{4}[)\]]\s*$/, '');
+    const lists = await Promise.all([searchMusicBrainz(A, B), searchItunes(A, B), searchDeezer(A, B), searchCatalog(A, B)].map((p) => p.catch(() => [])));
     const n = tracks.length;
-    const rank = (r) => similarity(r.title, albumInp.value) * 50 + similarity(r.artist, artistInp.value) * 40 + (r.tracks === n ? 20 : Math.abs(r.tracks - n) <= 2 ? 8 : 0) + (r.source === 'musicbrainz' ? r.score / 20 : 0);
-    const all = [...mb, ...it].filter((r) => similarity(r.title, albumInp.value) > 0.2 || similarity(r.artist, artistInp.value) > 0.5).sort((a, b) => rank(b) - rank(a)).slice(0, 24);
+    const wantYear = (/(19|20)\d{2}/.exec(`${albumInp.value} ${folderName} ${m0.year || ''}`) || [])[0] || '';
+    const rank = (r) => similarity(r.title, B) * 50 + similarity(r.artist, A) * 40 + (r.tracks === n ? 20 : Math.abs(r.tracks - n) <= 2 ? 8 : 0) + (r.source === 'musicbrainz' ? r.score / 20 : 0) + (wantYear && r.year === wantYear ? 12 : 0) + (r.source === 'catalog' ? 4 : 0);
+    const all = lists.flat().filter((r) => similarity(r.title, B) > 0.2 || similarity(r.artist, A) > 0.5).sort((a, b) => rank(b) - rank(a)).slice(0, 40);
     if (!all.length) { listEl.replaceChildren(h('p', { class: 'muted small' }, t('tag_search_none'))); return; }
     listEl.replaceChildren(...all.map((r) => {
       const row = h('div', { class: 'tag-rel', onclick: () => showRelease(r, row) },
         r.cover ? h('img', { src: r.cover, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(h('span', { class: 'tag-rel-ph' }, iconEl('disc', 18))) }) : h('span', { class: 'tag-rel-ph' }, iconEl('disc', 18)),
-        h('div', { class: 'grow ellipsis' }, h('b', { class: 'ellipsis' }, r.title), h('small', { class: 'muted ellipsis' }, [r.artist, r.year, r.country, r.format, t('tag_tracks_n_release', r.tracks, r.source === 'musicbrainz' ? 'MusicBrainz' : 'iTunes')].filter(Boolean).join(' · '))),
+        h('div', { class: 'grow ellipsis' }, h('b', { class: 'ellipsis' }, r.title), h('small', { class: 'muted ellipsis' }, [r.artist, r.year, r.country, r.format, r.tracks ? t('tag_tracks_n_release', r.tracks, sourceName(r.source)) : sourceName(r.source)].filter(Boolean).join(' · '))),
         r.tracks === n ? h('span', { class: 'badge ok' }, '✓') : null);
       return row;
     }));
@@ -489,7 +591,8 @@ export async function openAlbumSearch(items, { onSaved } = {}) {
         h('label', { class: 'chk' }, keepTitles, t('tag_keep_titles')),
         h('label', { class: 'chk' }, onlyEmpty, t('tag_only_empty')),
         h('label', { class: 'chk' }, useCover, t('tag_cover')),
-        h('label', { class: 'chk', title: writable ? t('tag_write_hint') : t('tag_write_unavailable') }, writeChk, t('tag_write_files')))),
+        h('label', { class: 'chk', title: writable ? t('tag_write_hint') : t('tag_write_unavailable') }, writeChk, t('tag_write_files')),
+        P().catalog ? btn(t('tag_more_sources'), 'plus', () => catalogKeyDialog(run), 'ghost xs', t('tag_more_sources_hint')) : null)),
     footer: [btn(t('cancel'), '', () => md.close(), 'ghost'), btn(t('tag_apply_release'), 'check', apply, 'primary')],
   });
   run();

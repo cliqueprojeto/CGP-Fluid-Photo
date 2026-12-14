@@ -61,9 +61,9 @@ export function fft(re, im, inverse = false) {
 }
 
 // Separação de alta precisão: localização central + proteção de percussão e instrumentos sustentados.
-export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { strength = 0.95, guide = 0, preserve = 0.5, onProgress } = {}) {
+export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { strength = 0.95, guide = 0, preserve = 0.5, mode = 'smart', onProgress } = {}) {
   const len = Math.min(leftIn.length, rightIn.length);
-  const res = processWhole(leftIn.subarray(0, len), rightIn.subarray(0, len), sampleRate, { karaoke: true, strength, guide, preserve, N: 4096 }, onProgress);
+  const res = processWhole(leftIn.subarray(0, len), rightIn.subarray(0, len), sampleRate, { karaoke: true, strength, guide, preserve, mode, N: 4096 }, onProgress);
   let peak = 0;
   for (let i = 0; i < len; i++) { const a = Math.abs(res.left[i]), b = Math.abs(res.right[i]); if (a > peak) peak = a; if (b > peak) peak = b; }
   if (peak > 0.99) { const g = 0.98 / peak; for (let i = 0; i < len; i++) { res.left[i] *= g; res.right[i] *= g; } }
@@ -71,7 +71,7 @@ export function separateInstrumentalPCM(leftIn, rightIn, sampleRate = 44100, { s
 }
 
 // Pré-processamento assíncrono em blocos (não congela a interface!) retornando Instrumental + Voz em WAV.
-export async function processKaraokeLocal(filePath, { strength = 0.95, guide = 0, preserve = 0.5, onProgress } = {}) {
+export async function processKaraokeLocal(filePath, { strength = 0.95, guide = 0, preserve = 0.5, mode = 'smart', onProgress } = {}) {
   const bytes = await window.prisma.fs.read(filePath);
   onProgress?.(0.05);
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -85,7 +85,7 @@ export async function processKaraokeLocal(filePath, { strength = 0.95, guide = 0
     const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : ch0;
 
     const len = ch0.length;
-    const res = await separateInWorker(ch0, ch1, sr, { strength, guide, preserve }, (p) => onProgress?.(0.15 + p * 0.72));
+    const res = await separateInWorker(ch0, ch1, sr, { strength, guide, preserve, mode }, (p) => onProgress?.(0.15 + p * 0.72));
 
     const outBuf = ctx.createBuffer(2, len, sr);
     outBuf.copyToChannel(res.left, 0);

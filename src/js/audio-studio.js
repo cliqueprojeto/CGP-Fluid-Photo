@@ -2,6 +2,7 @@
 // de áudio), editor com forma de onda e efeitos base, conversor e transcrição.
 // Abre áudios do WhatsApp (opus/ogg/m4a/aac/amr) em todos os modos.
 import * as F from './audio-fx.js';
+import * as AM from './audio-edit-model.js';
 import { app, saveSettings } from './state.js';
 import { t } from './i18n.js';
 import { h, iconEl, iconBtn, btn, toast, modal, field, segmented, slider, busy, contextMenu } from './ui.js';
@@ -234,6 +235,7 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
   const S = {
     tab: tab || (file ? 'edit' : 'rec'),
     buf: null, name: '', path: '', undo: [], redo: [], sel: null, cursor: 0, view: null, markers: [], clip: null, loop: false,
+    splits: [], regions: [], segSel: [], fadeIn: 0, fadeOut: 0, magnet: true, snapZero: true, autoPreview: true,
     takes: [], conv: [], trSegs: null, trText: '', convFiles: [],
   };
   const cleanups = [];
@@ -257,7 +259,8 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     S.buf = b; S.sel = null; S.cursor = 0; S.undo = []; S.redo = []; S.view = null;
     if (name !== undefined) S.name = name;
     if (path !== undefined) S.path = path;
-    S.markers = markers || [];
+    S.markers = (markers || []).map((mk) => (typeof mk === 'number' ? { t: Math.round(mk * b.sr), name: '' } : mk));
+    S.splits = []; S.regions = []; S.segSel = []; S.fadeIn = 0; S.fadeOut = 0;
   }
   async function loadFile(path) {
     const bz = busy(t('as_loading'), baseName(path));
@@ -539,30 +542,49 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     return play.from + el;
   };
 
-  // ===== EDITOR =====
-  function pushUndo() { S.undo.push({ buf: S.buf, sel: S.sel, markers: S.markers.slice() }); if (S.undo.length > 15) S.undo.shift(); S.redo = []; }
-  function apply(fn, { keepSel = true } = {}) {
+  // ===== EDITOR (estilo DAW: trechos, ímã, fades na forma de onda, regiões nomeadas) =====
+  const snap = () => ({ buf: S.buf, sel: S.sel, markers: S.markers.slice(), regions: S.regions.slice(), splits: S.splits.slice(), fadeIn: S.fadeIn, fadeOut: S.fadeOut, segSel: S.segSel.slice() });
+  function pushUndo() { S.undo.push(snap()); if (S.undo.length > 40) S.undo.shift(); S.redo = []; }
+  function apply(fn, { keepSel = true, after } = {}) {
     if (!S.buf) return;
     stopPlayback();
     const [a, z] = S.sel || [undefined, undefined];
     const bz = busy(t('as_processing'));
     setTimeout(() => {
       try {
+        const before = snap();
         const out = fn(S.buf, a, z);
-        if (out) { pushUndo(); S.buf = out; if (!keepSel) S.sel = null; clampView(); }
+        if (out) {
+          S.undo.push(before); if (S.undo.length > 40) S.undo.shift(); S.redo = [];
+          S.buf = out; if (!keepSel) S.sel = null; after?.(); clampView();
+        }
       } catch (err) { toast(err.message || String(err), 'error'); }
       bz.done();
       renderEdit();
     }, 20);
   }
-  function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push({ buf: S.buf, sel: S.sel, markers: S.markers }); Object.assign(S, u); clampView(); renderEdit(); }
-  function redo() { const u = S.redo.pop(); if (!u) return; S.undo.push({ buf: S.buf, sel: S.sel, markers: S.markers }); Object.assign(S, u); clampView(); renderEdit(); }
+  function undo() { const u = S.undo.pop(); if (!u) return; stopPlayback(); S.redo.push(snap()); Object.assign(S, u); clampView(); renderEdit(); toast(t('done_undo'), 'info', 900); }
+  function redo() { const u = S.redo.pop(); if (!u) return; stopPlayback(); S.undo.push(snap()); Object.assign(S, u); clampView(); renderEdit(); }
   function clampView() {
     const n = F.length(S.buf);
     if (!S.view || S.view[1] > n || S.view[1] - S.view[0] < 64) S.view = [0, n];
     S.cursor = Math.min(S.cursor, n);
-    if (S.sel) { S.sel = [Math.min(S.sel[0], n), Math.min(S.sel[1], n)]; if (S.sel[1] - S.sel[0] < 2) S.sel = null; }
+    if (S.sel) { S.sel = [Math.max(0, Math.min(S.sel[0], n)), Math.min(S.sel[1], n)]; if (S.sel[1] - S.sel[0] < 2) S.sel = null; }
+    S.splits = S.splits.filter((s) => s > 0 && s < n);
+    S.markers = S.markers.filter((m) => m.t >= 0 && m.t <= n);
+    S.regions = S.regions.filter((r) => r.z > r.a && r.a < n).map((r) => ({ ...r, z: Math.min(r.z, n) }));
+    const segs = AM.segments(S.splits, n);
+    S.segSel = S.segSel.filter((i) => i < segs.length);
+    S.fadeIn = Math.min(S.fadeIn, n / 2); S.fadeOut = Math.min(S.fadeOut, n / 2);
   }
+  // Áudio que será ouvido/salvo (com os fades da linha do tempo).
+  let rendered = null;
+  const output = () => {
+    if (!S.fadeIn && !S.fadeOut) return S.buf;
+    if (rendered && rendered.src === S.buf && rendered.fi === S.fadeIn && rendered.fo === S.fadeOut) return rendered.out;
+    rendered = { src: S.buf, fi: S.fadeIn, fo: S.fadeOut, out: AM.applyFades(S.buf, S.fadeIn, S.fadeOut) };
+    return rendered.out;
+  };
 
   const EFFECTS = () => [
     { id: 'fadein', label: t('as_fx_fadein'), icon: 'arrowUp', run: (b, a, z) => F.fade(b, 'in', a ?? 0, z ?? Math.min(F.length(b), b.sr * 2)) },
@@ -585,9 +607,13 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     { id: 'mono', label: t('as_mono'), icon: 'minus', whole: true, run: (b) => F.toMono(b) },
     { id: 'stereo', label: t('as_stereo'), icon: 'columns', whole: true, run: (b) => F.toStereo(b) },
   ];
+  // Efeitos de duração variável zeram a estrutura de trechos (as posições deixariam de valer).
+  const RESHAPE = new Set(['trimsil', 'pauses']);
   function runEffect(fx) {
     if (fx.ask) return askGain();
-    apply((b, a, z) => (fx.whole ? fx.run(b) : fx.run(b, a, z)), { keepSel: !fx.whole });
+    // Sem seleção, mas com trechos marcados: aplica no trecho escolhido.
+    if (!S.sel && S.segSel.length === 1 && !fx.whole) { const sg = AM.segments(S.splits, F.length(S.buf))[S.segSel[0]]; if (sg) S.sel = [sg[0], sg[1]]; }
+    apply((b, a, z) => (fx.whole ? fx.run(b) : fx.run(b, a, z)), { keepSel: !fx.whole, after: () => { if (RESHAPE.has(fx.id)) { S.splits = []; S.markers = []; S.regions = []; S.segSel = []; } } });
   }
   function askGain() {
     let db = 3;
@@ -597,16 +623,119 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       footer: [btn(t('cancel'), null, () => mm.close(), 'ghost'), btn(t('apply'), 'check', () => { mm.close(); apply((b, a, z) => F.limit(F.gain(b, db, a, z), -0.1, a, z)); }, 'primary')],
     });
   }
+
+  // Intervalos alvo das operações: a seleção, ou os trechos marcados.
+  function targetRanges() {
+    if (S.sel) return [S.sel.slice()];
+    if (S.segSel.length) { const segs = AM.segments(S.splits, F.length(S.buf)); return AM.mergeRanges(S.segSel.map((i) => segs[i]).filter(Boolean)); }
+    return [];
+  }
+  function removeRanges(ranges, { magnet = S.magnet } = {}) {
+    if (!ranges.length) return toast(t('as_need_sel'), 'info', 1600);
+    const first = ranges[0][0];
+    if (!magnet) { apply((b) => { let o = b; for (const [a, z] of ranges) o = F.silence(o, a, z); return o; }, { keepSel: false, after: () => { S.segSel = []; } }); return; }
+    apply((b) => {
+      let o = b;
+      let st = { splits: S.splits, markers: S.markers, regions: S.regions };
+      for (const [a, z] of [...ranges].sort((x, y) => y[0] - x[0])) { o = F.cut(o, a, z); st = AM.rippleState(st, a, z); }
+      S._nextStructure = st;
+      return o;
+    }, { keepSel: false, after: () => { Object.assign(S, S._nextStructure); delete S._nextStructure; S.segSel = []; S.cursor = first; } });
+  }
+  function splitAt(pos) {
+    if (!S.buf) return;
+    const n = F.length(S.buf);
+    let s = Math.round(pos);
+    if (S.snapZero) s = AM.snapZero(S.buf.ch[0], s);
+    if (s <= 0 || s >= n || S.splits.includes(s)) return;
+    pushUndo();
+    S.splits = [...S.splits, s].sort((x, y) => x - y);
+    renderEdit();
+  }
+  function splitSelectionEdges() {
+    if (!S.sel) return splitAt(play ? (playPos() || 0) * S.buf.sr : S.cursor);
+    pushUndo();
+    const n = F.length(S.buf);
+    for (const v of S.sel) if (v > 0 && v < n && !S.splits.includes(v)) S.splits.push(v);
+    S.splits.sort((x, y) => x - y);
+    const segs = AM.segments(S.splits, n);
+    S.segSel = [AM.segmentAt(segs, S.sel[0])];
+    S.sel = null;
+    renderEdit();
+  }
+  function moveSegment(from, to) {
+    const n = F.length(S.buf);
+    const segs = AM.segments(S.splits, n);
+    if (from === to || from < 0 || from >= segs.length) return;
+    const plan = AM.reorderPlan(segs, from, to);
+    apply((b) => AM.concat(plan.order.map((i) => F.slice(b, segs[i][0], segs[i][1]))), {
+      keepSel: false,
+      after: () => { Object.assign(S, AM.reorderState(S, segs, plan)); S.segSel = [plan.order.indexOf(from)]; },
+    });
+  }
+  function addMarker(pos, name = '') {
+    pushUndo();
+    S.markers = [...S.markers, { t: Math.round(pos), name }].sort((a, b) => a.t - b.t);
+    renderEdit();
+  }
+  function addRegion() {
+    const rg = S.sel || (S.segSel.length === 1 ? AM.segments(S.splits, F.length(S.buf))[S.segSel[0]] : null);
+    if (!rg) return toast(t('as_need_sel'), 'info', 1600);
+    askName(t('as_region_name'), `${t('as_region')} ${S.regions.length + 1}`, (name) => {
+      pushUndo();
+      S.regions = [...S.regions, { a: rg[0], z: rg[1], name, color: AM.REGION_COLORS[S.regions.length % AM.REGION_COLORS.length] }].sort((a, b) => a.a - b.a);
+      renderEdit();
+    });
+  }
+  function askName(title, value, done) {
+    const inp = h('input', { class: 'text', value, maxlength: 60 });
+    const ok = () => { const v = inp.value.trim(); d.close(); if (v) done(v); };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    const d = modal({ title, cls: 'small', body: inp, footer: [btn(t('cancel'), null, () => d.close(), 'ghost'), btn(t('ok'), 'check', ok, 'primary')] });
+    setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  }
+  function removeMarker(i) { pushUndo(); S.markers = S.markers.filter((_, k) => k !== i); renderEdit(); }
+  function removeRegion(i) { pushUndo(); S.regions = S.regions.filter((_, k) => k !== i); renderEdit(); }
+  function clearMarks() {
+    if (!S.markers.length && !S.regions.length) return;
+    pushUndo(); S.markers = []; S.regions = []; renderEdit();
+    toast(t('as_marks_cleared'), 'info', 5000, [{ label: t('undo'), onClick: undo }]);
+  }
+  function removeSplits() { if (!S.splits.length) return; pushUndo(); S.splits = []; S.segSel = []; renderEdit(); }
+
   const editOps = {
-    cut: () => { if (!S.sel) return; S.clip = F.slice(S.buf, ...S.sel); const s0 = S.sel[0]; apply((b) => F.cut(b, ...S.sel), { keepSel: false }); S.cursor = s0; },
-    copy: () => { if (!S.sel) return; S.clip = F.slice(S.buf, ...S.sel); toast(t('copied'), 'ok', 1000); },
-    paste: () => { if (!S.clip) return; const at = S.sel ? S.sel[0] : S.cursor; const clip = S.clip; apply((b) => (S.sel ? F.insert(F.cut(b, ...S.sel), at, clip) : F.insert(b, at, clip)), { keepSel: false }); },
-    del: () => { if (!S.sel) return; const s0 = S.sel[0]; apply((b) => F.cut(b, ...S.sel), { keepSel: false }); S.cursor = s0; },
-    crop: () => { if (!S.sel) return; apply((b) => F.slice(b, ...S.sel), { keepSel: false }); S.cursor = 0; },
-    silence: () => { if (S.sel) apply((b, a, z) => F.silence(b, a, z)); },
-    insertSilence: () => { const at = S.sel ? S.sel[0] : S.cursor; apply((b) => F.insert(b, at, F.silenceClip(b.sr, 1, b.ch.length)), { keepSel: false }); },
-    selectAll: () => { if (S.buf) { S.sel = [0, F.length(S.buf)]; renderEdit(); } },
+    cut: () => { const r = targetRanges(); if (!r.length) return; S.clip = AM.concat(r.map(([a, z]) => F.slice(S.buf, a, z))); removeRanges(r); },
+    copy: () => { const r = targetRanges(); if (!r.length) return; S.clip = AM.concat(r.map(([a, z]) => F.slice(S.buf, a, z))); toast(t('copied'), 'ok', 1000); },
+    paste: () => {
+      if (!S.clip) return;
+      const at = S.sel ? S.sel[0] : S.cursor; const clip = S.clip; const len = F.length(clip);
+      apply((b) => {
+        let o = b; let st = { splits: S.splits, markers: S.markers, regions: S.regions };
+        if (S.sel) { o = F.cut(o, ...S.sel); st = AM.rippleState(st, ...S.sel); }
+        o = F.insert(o, at, clip);
+        S._nextStructure = { splits: [...AM.shiftPointsInsert(st.splits, at, len), at, at + len], markers: AM.shiftPointsInsert(st.markers, at, len, 't'), regions: AM.shiftRegionsInsert(st.regions, at, len) };
+        return o;
+      }, { keepSel: false, after: () => { Object.assign(S, S._nextStructure); delete S._nextStructure; S.sel = [at, at + len]; } });
+    },
+    del: () => removeRanges(targetRanges()),
+    delGap: () => removeRanges(targetRanges(), { magnet: false }),
+    crop: () => {
+      const r = targetRanges(); if (!r.length) return;
+      const [a, z] = [r[0][0], r[r.length - 1][1]];
+      apply((b) => F.slice(b, a, z), { keepSel: false, after: () => {
+        const st = AM.rippleState(AM.rippleState({ splits: S.splits, markers: S.markers, regions: S.regions }, z, F.length(S.undo[S.undo.length - 1].buf)), 0, a);
+        Object.assign(S, st); S.splits = S.splits.filter((v) => v > 0); S.segSel = []; S.cursor = 0;
+      } });
+    },
+    silence: () => { const r = targetRanges(); if (r.length) apply((b) => { let o = b; for (const [a, z] of r) o = F.silence(o, a, z); return o; }); },
+    insertSilence: () => {
+      const at = S.sel ? S.sel[0] : S.cursor; const len = S.buf.sr;
+      apply((b) => F.insert(b, at, F.silenceClip(b.sr, 1, b.ch.length)), { keepSel: false, after: () => { S.splits = AM.shiftPointsInsert(S.splits, at, len); S.markers = AM.shiftPointsInsert(S.markers, at, len, 't'); S.regions = AM.shiftRegionsInsert(S.regions, at, len); } });
+    },
+    selectAll: () => { if (S.buf) { S.sel = [0, F.length(S.buf)]; S.segSel = []; renderEdit(); } },
   };
+  const isMac = () => (app.info?.platform || navigator.platform || '').toLowerCase().startsWith('mac') || /darwin/i.test(app.info?.platform || '');
+  const splitKey = () => (isMac() ? 'S · ⌘B' : 'S · Ctrl+B');
 
   function renderEdit() {
     stopEditLoop();
@@ -624,13 +753,16 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     clampView();
     const pf = prefs();
     const b = S.buf;
+    const N = F.length(b);
+    const segs = AM.segments(S.splits, N);
     const nameIn = h('input', { class: 'text', value: S.name, placeholder: t('as_name'), oninput: (e) => { S.name = e.target.value; } });
-    const info = h('div', { class: 'muted text-xs' }, `${F.fmtClock(F.duration(b))} · ${(b.sr / 1000).toFixed(1)} kHz · ${b.ch.length === 1 ? t('as_mono') : t('as_stereo')} · ${t('as_peak')} ${F.gainToDb(F.peak(b)).toFixed(1)} dBFS`);
-    const wave = h('canvas', { class: 'as-wave', height: 200, tabindex: 0 });
+    const info = h('div', { class: 'muted text-xs' }, `${F.fmtClock(F.duration(b))} · ${(b.sr / 1000).toFixed(1)} kHz · ${b.ch.length === 1 ? t('as_mono') : t('as_stereo')} · ${t('as_peak')} ${F.gainToDb(F.peak(b)).toFixed(1)} dBFS · ${t('as_segments_n', segs.length)}`);
+    const wave = h('canvas', { class: 'as-wave', tabindex: 0 });
+    const strip = h('div', { class: 'as-strip' });
     const over = h('canvas', { class: 'as-overview', height: 36 });
     const timeLbl = h('div', { class: 'as-time mono' });
     const playBtn = iconBtn('play', `${t('play')} (${t('as_space')})`, () => togglePlay(), 'lg');
-    const loopBtn = iconBtn('repeat', t('as_loop'), () => { S.loop = !S.loop; loopBtn.classList.toggle('on', S.loop); }, S.loop ? 'on' : '');
+    const tog = (key, icon, label) => { const el = btn(label, icon, () => { S[key] = !S[key]; el.classList.toggle('on', S[key]); if (key === 'loop' && play && S.sel) { stopPlayback(); togglePlay(); } }, `xs as-tog ${S[key] ? 'on' : ''}`); return el; };
 
     const fmts = h('select', { class: 'sel sm' });
     const qSel = h('select', { class: 'sel sm' });
@@ -651,147 +783,369 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     const doSave = async (ask) => {
       try {
         const sameFmt = S.path && FORMATS.find((f) => f.id === pf.format)?.ext === S.path.split('.').pop().toLowerCase();
-        const d = await saveBuffer(S.buf, { fmt: pf.format, q: Number(pf.q) || undefined, name: S.name || 'audio', path: S.path, ask: ask || !sameFmt });
+        const d = await saveBuffer(output(), { fmt: pf.format, q: Number(pf.q) || undefined, name: S.name || 'audio', path: S.path, ask: ask || !sameFmt });
         if (d) { S.path = d; changed(d); toast(t('as_saved_to', baseName(d)), 'ok'); }
       } catch (e) { toast(e.message || String(e), 'error'); }
     };
 
+    // Seleção precisa (início/fim/duração editáveis)
+    const selIn = (which) => h('input', {
+      class: 'text mono as-selin', placeholder: '0:00.000',
+      value: S.sel ? AM.fmtPrecise(which === 'len' ? S.sel[1] - S.sel[0] : S.sel[which === 'a' ? 0 : 1], b.sr) : '',
+      onchange: (e) => {
+        const v = AM.parseClock(e.target.value, b.sr);
+        if (v === null) { e.target.value = ''; return; }
+        let [a, z] = S.sel || [S.cursor, S.cursor];
+        if (which === 'a') a = v; else if (which === 'z') z = v; else z = a + v;
+        a = Math.max(0, Math.min(N, a)); z = Math.max(0, Math.min(N, z));
+        S.sel = z - a > 1 ? [Math.min(a, z), Math.max(a, z)] : null; S.segSel = [];
+        renderEdit();
+      },
+    });
+    const selRow = h('div', { class: 'as-selrow' },
+      h('span', { class: 'small muted' }, t('as_sel_start')), selIn('a'),
+      h('span', { class: 'small muted' }, t('as_sel_end')), selIn('z'),
+      h('span', { class: 'small muted' }, t('as_sel_len')), selIn('len'),
+      S.sel ? iconBtn('x', t('as_sel_clear'), () => { S.sel = null; renderEdit(); }, 'xs') : null,
+      h('span', { class: 'grow' }),
+      h('span', { class: 'small muted' }, S.sel || S.segSel.length ? '' : t('as_sel_hint2')));
+
     const fxGrid = h('div', { class: 'as-fx' }, EFFECTS().map((fx) => h('button', { class: 'as-fx-btn', type: 'button', onclick: () => runEffect(fx), title: fx.whole ? t('as_fx_whole') : t('as_fx_sel_hint') }, iconEl(fx.icon, 16), h('span', {}, fx.label))));
+
+    const marks = (S.markers.length || S.regions.length) ? h('div', { class: 'as-marks' },
+      h('div', { class: 'row gap-sm' }, iconEl('flag', 14), h('b', { class: 'grow small' }, t('as_marks_title')),
+        btn(t('as_marks_clear'), 'trash', clearMarks, 'ghost xs')),
+      h('div', { class: 'as-mark-list' },
+        ...S.regions.map((r, i) => h('div', { class: 'as-mark-chip region', style: { '--rc': r.color } },
+          h('button', { type: 'button', class: 'as-mark-go', title: t('as_region_select'), onclick: () => { S.sel = [r.a, r.z]; S.segSel = []; focusOn(r.a, r.z); renderEdit(); } },
+            h('i', { class: 'dot' }), h('b', {}, r.name), h('small', { class: 'mono' }, `${AM.fmtPrecise(r.a, b.sr)}–${AM.fmtPrecise(r.z, b.sr)}`)),
+          iconBtn('pen', t('as_rename'), () => askName(t('as_region_name'), r.name, (nm) => { pushUndo(); S.regions = S.regions.map((x, k) => (k === i ? { ...x, name: nm } : x)); renderEdit(); }), 'xs'),
+          iconBtn('x', t('delete'), () => removeRegion(i), 'xs'))),
+        ...S.markers.map((mk, i) => h('div', { class: 'as-mark-chip' },
+          h('button', { type: 'button', class: 'as-mark-go', title: t('as_marker_go'), onclick: () => { S.cursor = mk.t; S.sel = null; focusOn(mk.t, mk.t); renderEdit(); } },
+            iconEl('flag', 12), h('b', {}, mk.name || `${t('as_marker')} ${i + 1}`), h('small', { class: 'mono' }, AM.fmtPrecise(mk.t, b.sr))),
+          iconBtn('pen', t('as_rename'), () => askName(t('as_marker_name'), mk.name || `${t('as_marker')} ${i + 1}`, (nm) => { pushUndo(); S.markers = S.markers.map((x, k) => (k === i ? { ...x, name: nm } : x)); renderEdit(); }), 'xs'),
+          iconBtn('x', t('delete'), () => removeMarker(i), 'xs'))))) : null;
 
     body.replaceChildren(h('div', { class: 'as-edit' },
       h('div', { class: 'as-edit-top' },
         h('div', { class: 'grow min0' }, nameIn, info),
         iconBtn('open', t('as_open_file'), async () => { const [p] = await pickAudio({ multi: false }); if (p) loadFile(p); }),
         iconBtn('whatsapp', t('as_open_whatsapp'), async () => { const [p] = await pickAudio({ whatsapp: true, multi: false }); if (p) loadFile(p); }),
-        iconBtn('undo', `${t('undo')} (Ctrl+Z)`, undo, S.undo.length ? '' : 'dim'),
-        iconBtn('redo', `${t('redo')} (Ctrl+Shift+Z)`, redo, S.redo.length ? '' : 'dim')),
-      h('div', { class: 'as-wave-wrap' }, wave, over),
-      h('div', { class: 'as-edit-bar' },
-        iconBtn('skipBack', t('as_to_start'), () => { S.cursor = 0; stopPlayback(); draw(); }),
-        playBtn, loopBtn, timeLbl,
-        h('span', { class: 'grow' }),
-        iconBtn('zoomOut', t('zoom_out'), () => zoom(2)),
-        iconBtn('fit', t('as_zoom_fit'), () => { S.view = [0, F.length(S.buf)]; draw(); }),
-        iconBtn('zoomIn', t('zoom_in'), () => zoom(0.5))),
+        btn(t('undo'), 'undo', undo, `sm ${S.undo.length ? '' : 'dim'}`, `${t('undo')} (${isMac() ? '⌘Z' : 'Ctrl+Z'})`),
+        btn(t('redo'), 'redo', redo, `sm ${S.redo.length ? '' : 'dim'}`, `${t('redo')} (${isMac() ? '⇧⌘Z' : 'Ctrl+Y'})`)),
       h('div', { class: 'as-edit-ops' },
-        btn(t('as_cut'), 'scissors', editOps.cut, 'sm ghost'),
-        btn(t('copy'), 'copy', editOps.copy, 'sm ghost'),
-        btn(t('paste'), 'paste', editOps.paste, 'sm ghost'),
-        btn(t('delete'), 'trash', editOps.del, 'sm ghost'),
+        btn(t('as_split'), 'scissors', () => splitSelectionEdges(), 'sm', `${t('as_split_hint')} (${splitKey()})`),
+        btn(t('delete'), 'trash', editOps.del, 'sm', `${t('as_delete_hint')} (Del)`),
+        btn(t('as_cut'), 'scissors', editOps.cut, 'sm ghost', isMac() ? '⌘X' : 'Ctrl+X'),
+        btn(t('copy'), 'copy', editOps.copy, 'sm ghost', isMac() ? '⌘C' : 'Ctrl+C'),
+        btn(t('paste'), 'paste', editOps.paste, 'sm ghost', isMac() ? '⌘V' : 'Ctrl+V'),
         btn(t('as_crop'), 'crop', editOps.crop, 'sm ghost'),
         btn(t('as_silence'), 'volume', editOps.silence, 'sm ghost'),
-        btn(t('as_insert_silence'), 'plus', editOps.insertSilence, 'sm ghost')),
-      h('div', { class: 'muted text-xs' }, S.sel ? t('as_sel_info', F.fmtClock(S.sel[0] / b.sr), F.fmtClock(S.sel[1] / b.sr), F.fmtClock((S.sel[1] - S.sel[0]) / b.sr)) : t('as_sel_hint')),
+        btn(t('as_insert_silence'), 'plus', editOps.insertSilence, 'sm ghost'),
+        btn(t('as_region_add'), 'tag', addRegion, 'sm ghost', `${t('as_region_hint')} (R)`),
+        btn(t('as_marker'), 'flag', () => addMarker(play ? (playPos() || 0) * b.sr : S.sel ? S.sel[0] : S.cursor), 'sm ghost', `${t('as_marker_hint')} (M)`),
+        S.splits.length ? btn(t('as_join_all'), 'link', removeSplits, 'sm ghost', t('as_join_all_hint')) : null),
+      h('div', { class: 'as-wave-wrap' }, wave, strip, over),
+      h('div', { class: 'as-edit-bar' },
+        iconBtn('skipBack', t('as_to_start'), () => { S.cursor = 0; stopPlayback(); playBtn.replaceChildren(iconEl('play', 17)); draw(); }),
+        playBtn,
+        tog('loop', 'repeat', t('as_loop')),
+        tog('autoPreview', 'headphones', t('as_live_preview')),
+        tog('magnet', 'magnet', t('as_magnet')),
+        tog('snapZero', 'activity', t('as_snap_zero')),
+        timeLbl,
+        h('span', { class: 'grow' }),
+        h('span', { class: 'small muted as-fades-lbl' }, `${t('as_fade_in')} ${(S.fadeIn / b.sr).toFixed(2)}s · ${t('as_fade_out')} ${(S.fadeOut / b.sr).toFixed(2)}s`),
+        iconBtn('zoomOut', t('zoom_out'), () => zoom(2)),
+        iconBtn('fit', t('as_zoom_fit'), () => { S.view = [0, N]; draw(); }),
+        iconBtn('zoomIn', t('zoom_in'), () => zoom(0.5))),
+      selRow,
+      marks,
       fxGrid,
       h('div', { class: 'as-export' },
         h('b', {}, t('as_export')), fmts, qSel,
         btn(t('save'), 'save', () => doSave(false), 'primary sm'),
         btn(t('save_as'), 'download', () => doSave(true), 'sm'),
         btn(t('as_tab_transcribe'), 'type', () => setTab('transcribe'), 'sm ghost'),
+        S.markers.length || S.splits.length ? btn(t('as_split_files'), 'columns', () => splitToFiles(), 'sm ghost', t('as_split_files_hint')) : null,
         S.path ? btn(t('wa_share'), 'whatsapp', () => import('./whatsapp.js').then((W) => W.shareFiles([S.path])), 'sm ghost') : null)));
 
-    // --- desenho ---
+    // --- desenho (cores fixas de alto contraste, independentes do tema) ---
     const css = getComputedStyle(document.body);
     const col = (v, d) => (css.getPropertyValue(v) || '').trim() || d;
-    const xToS = (x) => Math.round(S.view[0] + (x / wave.clientWidth) * (S.view[1] - S.view[0]));
-    const sToX = (s) => ((s - S.view[0]) / (S.view[1] - S.view[0])) * wave.clientWidth;
+    const accent = col('--accent', '#7aa2f7');
+    const SEL_BG = 'rgba(12,18,40,.88)', SEL_WAVE = '#ffd60a', SEL_EDGE = '#ffd60a';
+    const TOP = 18; // faixa superior para nomes de regiões/marcadores
+    const W = () => wave.clientWidth || 800;
+    const xToS = (x) => Math.round(S.view[0] + (x / W()) * (S.view[1] - S.view[0]));
+    const sToX = (s) => ((s - S.view[0]) / (S.view[1] - S.view[0])) * W();
+    function focusOn(a, z) {
+      const span = S.view[1] - S.view[0];
+      if (a >= S.view[0] && z <= S.view[1]) return;
+      const c = (a + z) / 2;
+      const na = Math.max(0, Math.min(N - span, Math.round(c - span / 2)));
+      S.view = [na, na + span];
+    }
     function draw() {
-      const w = wave.clientWidth || 800, hh = wave.height;
-      if (wave.width !== w) wave.width = w;
+      const dpr = window.devicePixelRatio || 1;
+      const w = W(), hh = wave.clientHeight || 220;
+      if (wave.width !== Math.round(w * dpr) || wave.height !== Math.round(hh * dpr)) { wave.width = Math.round(w * dpr); wave.height = Math.round(hh * dpr); }
       const g = wave.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, hh);
-      if (S.sel) { const x0 = sToX(S.sel[0]), x1 = sToX(S.sel[1]); g.fillStyle = 'rgba(122,162,247,.22)'; g.fillRect(x0, 0, Math.max(1, x1 - x0), hh); }
-      const nch = b.ch.length, laneH = hh / nch;
-      const accent = col('--accent', '#7aa2f7');
+      // regiões (faixas coloridas no topo e véu suave)
+      for (const r of S.regions) {
+        const x0 = sToX(r.a), x1 = sToX(r.z);
+        if (x1 < 0 || x0 > w) continue;
+        g.globalAlpha = 0.13; g.fillStyle = r.color; g.fillRect(x0, TOP, x1 - x0, hh - TOP);
+        g.globalAlpha = 1; g.fillRect(x0, 0, Math.max(2, x1 - x0), TOP - 2);
+        g.fillStyle = '#111'; g.font = '600 11px system-ui';
+        g.save(); g.beginPath(); g.rect(x0, 0, Math.max(0, x1 - x0), TOP); g.clip(); g.fillText(r.name, Math.max(x0, 0) + 4, 12); g.restore();
+      }
+      // trechos marcados
+      for (const i of S.segSel) { const sg = segs[i]; if (!sg) continue; const x0 = sToX(sg[0]), x1 = sToX(sg[1]); g.fillStyle = 'rgba(76,201,240,.22)'; g.fillRect(x0, TOP, x1 - x0, hh - TOP); }
+      // seleção: fundo escuro + onda amarela (contraste máximo em qualquer tema)
+      let sx0 = -1, sx1 = -1;
+      if (S.sel) { sx0 = sToX(S.sel[0]); sx1 = sToX(S.sel[1]); g.fillStyle = SEL_BG; g.fillRect(sx0, TOP, Math.max(1, sx1 - sx0), hh - TOP); }
+      const nch = b.ch.length, laneH = (hh - TOP) / nch;
+      const outBuf = (S.fadeIn || S.fadeOut) ? output() : b;
       for (let c = 0; c < nch; c++) {
-        const pk = F.peaks({ sr: b.sr, ch: [b.ch[c]] }, S.view[0], S.view[1], w);
-        const mid = laneH * c + laneH / 2;
-        g.fillStyle = accent;
+        const pk = F.peaks({ sr: b.sr, ch: [outBuf.ch[c]] }, S.view[0], S.view[1], Math.round(w));
+        const mid = TOP + laneH * c + laneH / 2;
         for (let x = 0; x < w; x++) {
-          const y0 = mid - pk[x * 2 + 1] * laneH * 0.48, y1 = mid - pk[x * 2] * laneH * 0.48;
+          const y0 = mid - pk[x * 2 + 1] * laneH * 0.47, y1 = mid - pk[x * 2] * laneH * 0.47;
+          g.fillStyle = x >= sx0 && x <= sx1 ? SEL_WAVE : accent;
           g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
         }
         g.fillStyle = 'rgba(127,127,127,.25)'; g.fillRect(0, mid, w, 1);
       }
+      if (S.sel) {
+        g.fillStyle = SEL_EDGE; g.fillRect(sx0 - 1, TOP, 2, hh - TOP); g.fillRect(sx1 - 1, TOP, 2, hh - TOP);
+        g.fillRect(sx0 - 5, hh - 12, 10, 12); g.fillRect(sx1 - 5, hh - 12, 10, 12);
+      }
+      // divisões (cortes) tracejadas
+      g.strokeStyle = col('--fg-bright', '#fff'); g.lineWidth = 1.5; g.setLineDash([5, 4]);
+      for (const s of S.splits) { const x = sToX(s); if (x < 0 || x > w) continue; g.beginPath(); g.moveTo(x, TOP); g.lineTo(x, hh); g.stroke(); }
+      g.setLineDash([]);
+      // fades (curvas e alças arrastáveis)
+      const fiX = sToX(S.fadeIn), foX = sToX(N - S.fadeOut);
+      g.fillStyle = 'rgba(0,0,0,.28)';
+      g.beginPath(); g.moveTo(sToX(0), TOP); for (let k = 0; k <= 24; k++) { const x = sToX(0) + (fiX - sToX(0)) * (k / 24); g.lineTo(x, TOP + (hh - TOP) * (1 - AM.fadeCurve(k / 24))); } g.lineTo(sToX(0), hh); g.closePath(); if (S.fadeIn) g.fill();
+      g.beginPath(); g.moveTo(sToX(N), TOP); for (let k = 0; k <= 24; k++) { const x = sToX(N) - (sToX(N) - foX) * (k / 24); g.lineTo(x, TOP + (hh - TOP) * (1 - AM.fadeCurve(k / 24))); } g.lineTo(sToX(N), hh); g.closePath(); if (S.fadeOut) g.fill();
+      const handle = (x, on) => { g.fillStyle = on ? '#ffd60a' : '#fff'; g.strokeStyle = '#111'; g.lineWidth = 1.5; g.beginPath(); g.rect(x - 6, TOP - 1, 12, 12); g.fill(); g.stroke(); };
+      if (sToX(0) >= -6) handle(Math.max(6, fiX), S.fadeIn > 0);
+      if (sToX(N) <= w + 6) handle(Math.min(w - 6, foX), S.fadeOut > 0);
       // grade de tempo
       const secs = (S.view[1] - S.view[0]) / b.sr;
-      const step = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => secs / s <= w / 90) || 1200;
+      const step = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => secs / s <= w / 90) || 1200;
       g.fillStyle = col('--fg-dim', '#888'); g.font = '10px system-ui';
       for (let s = Math.ceil(S.view[0] / b.sr / step) * step; s * b.sr < S.view[1]; s += step) {
         const x = sToX(s * b.sr);
-        g.fillRect(x, 0, 1, 5);
-        g.fillText(F.fmtClock(s, step < 1), x + 3, 11);
+        g.fillRect(x, hh - 5, 1, 5);
+        g.fillText(step < 0.1 ? `${s.toFixed(step < 0.05 ? 3 : 2)}s` : F.fmtClock(s, step < 1), x + 3, hh - 7);
       }
-      for (const mk of S.markers) { const x = sToX(mk * b.sr); g.fillStyle = '#f5a524'; g.fillRect(x, 0, 2, hh); }
+      // marcadores nomeados
+      S.markers.forEach((mk, i) => {
+        const x = sToX(mk.t); if (x < -2 || x > w + 2) return;
+        g.fillStyle = '#ff9f1c'; g.fillRect(x - 1, TOP, 2, hh - TOP);
+        g.beginPath(); g.moveTo(x, TOP); g.lineTo(x + 8, TOP + 5); g.lineTo(x, TOP + 10); g.closePath(); g.fill();
+        g.font = '600 10px system-ui'; g.fillStyle = '#ff9f1c'; g.fillText(mk.name || String(i + 1), x + 10, TOP + 9);
+      });
       const pos = playPos();
       const cur = pos !== null ? pos * b.sr : S.cursor;
       const cx = sToX(cur);
-      g.fillStyle = col('--red', '#e5484d'); g.fillRect(cx, 0, 2, hh);
-      timeLbl.textContent = `${F.fmtClock(cur / b.sr)} / ${F.fmtClock(F.duration(b))}`;
+      g.fillStyle = '#ff3b30'; g.fillRect(cx - 1, 0, 2, hh);
+      timeLbl.textContent = `${AM.fmtPrecise(cur, b.sr)} / ${AM.fmtPrecise(N, b.sr)}`;
       // visão geral
       const ow = over.clientWidth || w;
       if (over.width !== ow) over.width = ow;
       const og = over.getContext('2d');
       og.clearRect(0, 0, ow, over.height);
-      if (!over._pk || over._pkLen !== F.length(b) || over._pkW !== ow) { over._pk = F.peaks(b, 0, F.length(b), ow); over._pkLen = F.length(b); over._pkW = ow; }
+      if (!over._pk || over._pkLen !== N || over._pkW !== ow) { over._pk = F.peaks(b, 0, N, ow); over._pkLen = N; over._pkW = ow; }
       og.fillStyle = 'rgba(127,127,127,.6)';
       for (let x = 0; x < ow; x++) { const y0 = 18 - over._pk[x * 2 + 1] * 17, y1 = 18 - over._pk[x * 2] * 17; og.fillRect(x, y0, 1, Math.max(1, y1 - y0)); }
-      const n = F.length(b);
+      if (S.sel) { og.fillStyle = 'rgba(255,214,10,.45)'; og.fillRect((S.sel[0] / N) * ow, 0, Math.max(2, ((S.sel[1] - S.sel[0]) / N) * ow), over.height); }
       og.strokeStyle = accent; og.lineWidth = 2;
-      og.strokeRect((S.view[0] / n) * ow + 1, 1, Math.max(4, ((S.view[1] - S.view[0]) / n) * ow - 2), over.height - 2);
+      og.strokeRect((S.view[0] / N) * ow + 1, 1, Math.max(4, ((S.view[1] - S.view[0]) / N) * ow - 2), over.height - 2);
+      drawStrip();
+    }
+    // Faixa de trechos (blocos clicáveis e arrastáveis para reordenar com ímã)
+    function drawStrip() {
+      const w = W();
+      strip.replaceChildren(...segs.map((sg, i) => {
+        const x0 = sToX(sg[0]), x1 = sToX(sg[1]);
+        if (x1 < 0 || x0 > w) return null;
+        const el = h('div', {
+          class: `as-seg ${S.segSel.includes(i) ? 'on' : ''}`,
+          style: { left: `${Math.max(0, x0)}px`, width: `${Math.max(3, Math.min(w, x1) - Math.max(0, x0))}px` },
+          title: `${t('as_segment')} ${i + 1} · ${AM.fmtPrecise(sg[1] - sg[0], b.sr)}`,
+        }, h('span', {}, `${i + 1}`), h('small', { class: 'mono' }, AM.fmtPrecise(sg[1] - sg[0], b.sr)));
+        el.addEventListener('pointerdown', (e) => segPointer(e, i, el));
+        el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); if (!S.segSel.includes(i)) { S.segSel = [i]; S.sel = null; draw(); } segMenu(e.clientX, e.clientY); });
+        return el;
+      }).filter(Boolean));
+    }
+    function segMenu(x, y) {
+      contextMenu(x, y, [
+        { label: t('as_play_segment'), icon: 'play', action: () => { const sg = segs[S.segSel[0]]; if (sg) playRange(sg[0], sg[1]); } },
+        { label: t('delete'), icon: 'trash', action: editOps.del },
+        { label: t('as_delete_gap'), icon: 'minus', action: editOps.delGap },
+        { label: t('as_region_add'), icon: 'tag', action: addRegion },
+        { label: t('as_select_range'), icon: 'maximize', action: () => { const r = targetRanges(); if (r.length) { S.sel = [r[0][0], r[r.length - 1][1]]; S.segSel = []; renderEdit(); } } },
+        '-',
+        { label: t('as_join_all'), icon: 'link', action: removeSplits },
+      ]);
+    }
+    function segPointer(e, i, el) {
+      if (e.button === 2) return;
+      e.preventDefault();
+      const x0 = e.clientX;
+      let moving = false, ghost = null, target = i;
+      const mv = (ev) => {
+        if (!moving && Math.abs(ev.clientX - x0) > 6) { moving = true; ghost = h('div', { class: 'as-seg-ghost' }); strip.append(ghost); el.classList.add('drag'); }
+        if (!moving) return;
+        const r = strip.getBoundingClientRect();
+        const s = xToS(ev.clientX - r.left);
+        // ponto de encaixe mais próximo (ímã nas bordas dos trechos)
+        let best = 0, bd = Infinity;
+        segs.forEach((sg, k) => { for (const [edge, idx] of [[sg[0], k], [sg[1], k + 1]]) { const d = Math.abs(edge - s); if (d < bd) { bd = d; best = idx; } } });
+        target = best;
+        ghost.style.left = `${sToX(best === segs.length ? N : segs[best][0]) - 2}px`;
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+        if (moving) {
+          ghost?.remove(); el.classList.remove('drag');
+          const to = target > i ? target - 1 : target;
+          if (to !== i) moveSegment(i, to);
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || e.shiftKey) S.segSel = S.segSel.includes(i) ? S.segSel.filter((k) => k !== i) : [...S.segSel, i];
+        else S.segSel = S.segSel.length === 1 && S.segSel[0] === i ? [] : [i];
+        S.sel = null;
+        if (S.segSel.length === 1 && S.autoPreview) { const sg = segs[S.segSel[0]]; playRange(sg[0], sg[1]); }
+        renderSelInfo(); draw();
+      };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     }
     function zoom(f, centerS) {
-      const n = F.length(b);
       const c = centerS ?? (S.sel ? (S.sel[0] + S.sel[1]) / 2 : S.cursor);
-      const span = Math.max(256, Math.min(n, (S.view[1] - S.view[0]) * f));
+      const span = Math.max(64, Math.min(N, (S.view[1] - S.view[0]) * f));
       let a = Math.round(c - span / 2);
-      a = Math.max(0, Math.min(n - span, a));
+      a = Math.max(0, Math.min(N - span, a));
       S.view = [a, a + span];
       draw();
     }
-    function togglePlay() {
-      if (play) { S.cursor = Math.round((playPos() || 0) * b.sr); stopPlayback(); playBtn.replaceChildren(iconEl('play', 17)); draw(); return; }
-      const from = S.sel ? S.sel[0] : S.cursor >= F.length(b) - 10 ? 0 : S.cursor;
-      playBuffer(b, { from, to: S.sel ? S.sel[1] : null, loop: S.loop && !!S.sel, onEnd: () => { playBtn.replaceChildren(iconEl('play', 17)); } });
-      playBtn.replaceChildren(iconEl('pause', 17));
+    const setPlayIcon = (on) => playBtn.replaceChildren(iconEl(on ? 'pause' : 'play', 17));
+    function playRange(from, to, loop = S.loop) {
+      playBuffer(output(), { from, to, loop: loop && to !== null, onEnd: () => setPlayIcon(false) });
+      setPlayIcon(true);
     }
-    // seleção com o mouse / dedo
+    function togglePlay() {
+      if (play) { S.cursor = Math.round((playPos() || 0) * b.sr); stopPlayback(); setPlayIcon(false); draw(); return; }
+      const sg = !S.sel && S.segSel.length === 1 ? segs[S.segSel[0]] : null;
+      const from = S.sel ? S.sel[0] : sg ? sg[0] : S.cursor >= N - 10 ? 0 : S.cursor;
+      const to = S.sel ? S.sel[1] : sg ? sg[1] : null;
+      playRange(from, to);
+    }
+    // Atualiza o laço ao vivo enquanto as bordas são ajustadas.
+    function liveLoopUpdate() {
+      if (!play || !play.loop || !S.sel) return;
+      try { play.src.loopStart = S.sel[0] / b.sr; play.src.loopEnd = S.sel[1] / b.sr; play.from = S.sel[0] / b.sr; play.end = S.sel[1] / b.sr; } catch { /* ok */ }
+    }
+    // "Scrub": toca um pedacinho ao arrastar as bordas para achar o ponto exato do corte.
+    let lastScrub = 0;
+    function scrub(s) {
+      const now = performance.now();
+      if (now - lastScrub < 90 || (play && play.loop)) return;
+      lastScrub = now;
+      playBuffer(output(), { from: Math.max(0, s - b.sr * 0.03), to: Math.min(N, s + b.sr * 0.09), onEnd: () => setPlayIcon(false) });
+    }
+    const snapTargets = () => [0, N, S.cursor, ...S.splits, ...S.markers.map((m) => m.t), ...S.regions.flatMap((r) => [r.a, r.z])];
+    const magnetize = (s) => {
+      const tol = ((S.view[1] - S.view[0]) / W()) * 7;
+      let v = S.magnet ? AM.snapTo(s, snapTargets(), tol) : s;
+      if (S.snapZero && v === s) v = AM.snapZero(b.ch[0], v);
+      return Math.max(0, Math.min(N, v));
+    };
+    // seleção, bordas, fades e marcadores com o mouse / dedo
     let drag = null;
     wave.addEventListener('pointerdown', (e) => {
       if (e.button === 2) return;
-      wave.setPointerCapture(e.pointerId);
+      wave.focus({ preventScroll: true });
+      try { wave.setPointerCapture(e.pointerId); } catch { /* ponteiro sintético */ }
       const r = wave.getBoundingClientRect();
-      drag = { x: e.clientX - r.left, s: xToS(e.clientX - r.left), moved: false };
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      const near = (sx) => Math.abs(sx - x) <= 8;
+      if (y <= TOP + 12 && near(Math.max(6, sToX(S.fadeIn)))) { pushUndo(); drag = { kind: 'fadein' }; return; }
+      if (y <= TOP + 12 && near(Math.min(W() - 6, sToX(N - S.fadeOut)))) { pushUndo(); drag = { kind: 'fadeout' }; return; }
+      if (S.sel && near(sToX(S.sel[0]))) { drag = { kind: 'edge', which: 0 }; return; }
+      if (S.sel && near(sToX(S.sel[1]))) { drag = { kind: 'edge', which: 1 }; return; }
+      const mi = S.markers.findIndex((mk) => near(sToX(mk.t)) && y <= TOP + 14);
+      if (mi >= 0) { pushUndo(); drag = { kind: 'marker', i: mi, moved: false }; return; }
+      if (y < TOP) {
+        const ri = S.regions.findIndex((rg) => x >= sToX(rg.a) && x <= sToX(rg.z));
+        if (ri >= 0) { const rg = S.regions[ri]; S.sel = [rg.a, rg.z]; S.segSel = []; renderSelInfo(); draw(); return; }
+      }
+      drag = { kind: 'sel', x, s: magnetize(xToS(x)), moved: false };
     });
     wave.addEventListener('pointermove', (e) => {
-      if (!drag) return;
       const r = wave.getBoundingClientRect();
-      const x = e.clientX - r.left;
+      const x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+      if (!drag) {
+        const y = e.clientY - r.top;
+        const near = (sx) => Math.abs(sx - x) <= 8;
+        wave.style.cursor = (y <= TOP + 12 && (near(sToX(S.fadeIn)) || near(sToX(N - S.fadeOut)))) || (S.sel && (near(sToX(S.sel[0])) || near(sToX(S.sel[1])))) ? 'ew-resize' : 'text';
+        return;
+      }
+      const s = xToS(x);
+      if (drag.kind === 'fadein') { S.fadeIn = Math.max(0, Math.min(N / 2, s)); draw(); updFadeLbl(); return; }
+      if (drag.kind === 'fadeout') { S.fadeOut = Math.max(0, Math.min(N / 2, N - s)); draw(); updFadeLbl(); return; }
+      if (drag.kind === 'marker') { drag.moved = true; S.markers[drag.i] = { ...S.markers[drag.i], t: magnetize(s) }; draw(); return; }
+      if (drag.kind === 'edge') {
+        const v = magnetize(s);
+        const other = S.sel[1 - drag.which];
+        S.sel = drag.which === 0 ? [Math.min(v, other - 1), other] : [S.sel[0], Math.max(v, S.sel[0] + 1)];
+        liveLoopUpdate(); scrub(v); renderSelInfo(); draw();
+        return;
+      }
       if (Math.abs(x - drag.x) > 4) drag.moved = true;
-      if (drag.moved) { const s = xToS(Math.max(0, Math.min(r.width, x))); S.sel = [Math.min(drag.s, s), Math.max(drag.s, s)]; draw(); }
+      if (drag.moved) { const v = magnetize(s); S.sel = [Math.min(drag.s, v), Math.max(drag.s, v)]; S.segSel = []; liveLoopUpdate(); renderSelInfo(); draw(); }
     });
     wave.addEventListener('pointerup', () => {
       if (!drag) return;
-      if (!drag.moved) { S.sel = null; S.cursor = drag.s; if (play) { stopPlayback(); togglePlay(); } }
-      drag = null;
-      renderSelInfo();
-      draw();
+      const d = drag; drag = null;
+      if (d.kind === 'marker') { if (!d.moved) S.undo.pop(); S.markers.sort((p, q) => p.t - q.t); renderEdit(); return; }
+      if (d.kind === 'fadein' || d.kind === 'fadeout') { renderEdit(); return; }
+      if (d.kind === 'sel' && !d.moved) {
+        S.sel = null; S.cursor = d.s;
+        const segI = AM.segmentAt(segs, d.s);
+        if (S.segSel.length && !S.segSel.includes(segI)) S.segSel = [];
+        if (play) { stopPlayback(); togglePlay(); }
+      } else if (S.sel && S.autoPreview && !(play && play.loop)) playRange(S.sel[0], S.sel[1]);
+      renderSelInfo(); draw();
     });
-    wave.addEventListener('dblclick', () => editOps.selectAll());
+    wave.addEventListener('dblclick', (e) => {
+      const r = wave.getBoundingClientRect();
+      const s = xToS(e.clientX - r.left);
+      const sg = segs[AM.segmentAt(segs, s)];
+      if (segs.length > 1 && sg) { S.sel = [sg[0], sg[1]]; S.segSel = []; renderSelInfo(); draw(); } else editOps.selectAll();
+    });
     wave.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = wave.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) zoom(e.deltaY > 0 ? 1.25 : 0.8, xToS(e.clientX - r.left));
       else {
-        const n = F.length(b), span = S.view[1] - S.view[0];
+        const span = S.view[1] - S.view[0];
         const d = Math.round(((e.deltaX || e.deltaY) / r.width) * span);
-        const a = Math.max(0, Math.min(n - span, S.view[0] + d));
+        const a = Math.max(0, Math.min(N - span, S.view[0] + d));
         S.view = [a, a + span]; draw();
       }
     }, { passive: false });
     over.addEventListener('pointerdown', (e) => {
       const r = over.getBoundingClientRect();
-      const go = (cx) => { const n = F.length(b), span = S.view[1] - S.view[0]; const c = ((cx - r.left) / r.width) * n; const a = Math.max(0, Math.min(n - span, Math.round(c - span / 2))); S.view = [a, a + span]; draw(); };
+      const go = (cx) => { const span = S.view[1] - S.view[0]; const c = ((cx - r.left) / r.width) * N; const a = Math.max(0, Math.min(N - span, Math.round(c - span / 2))); S.view = [a, a + span]; draw(); };
       go(e.clientX);
       const mv = (ev) => go(ev.clientX);
       const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
@@ -799,28 +1153,48 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     });
     wave.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      const r = wave.getBoundingClientRect();
+      const s = xToS(e.clientX - r.left);
+      const mi = S.markers.findIndex((mk) => Math.abs(sToX(mk.t) - (e.clientX - r.left)) <= 8);
+      const ri = S.regions.findIndex((rg) => s >= rg.a && s <= rg.z);
       contextMenu(e.clientX, e.clientY, [
+        { label: `${t('as_split')} (${splitKey()})`, icon: 'scissors', action: () => (S.sel ? splitSelectionEdges() : splitAt(s)) },
+        { label: t('delete'), icon: 'trash', action: editOps.del },
+        { label: t('as_delete_gap'), icon: 'minus', action: editOps.delGap },
         { label: t('as_cut'), icon: 'scissors', action: editOps.cut },
         { label: t('copy'), icon: 'copy', action: editOps.copy },
         { label: t('paste'), icon: 'paste', action: editOps.paste },
-        { label: t('delete'), icon: 'trash', action: editOps.del },
         { label: t('as_crop'), icon: 'crop', action: editOps.crop },
         { label: t('as_silence'), icon: 'volume', action: editOps.silence },
         { label: t('as_select_all'), icon: 'maximize', action: editOps.selectAll },
         '-',
+        { label: t('as_region_add'), icon: 'tag', action: addRegion },
+        { label: t('as_marker'), icon: 'flag', action: () => addMarker(S.sel ? S.sel[0] : s) },
+        mi >= 0 ? { label: t('as_marker_delete'), icon: 'x', danger: true, action: () => removeMarker(mi) } : null,
+        ri >= 0 ? { label: t('as_region_delete', S.regions[ri].name), icon: 'x', danger: true, action: () => removeRegion(ri) } : null,
+        S.markers.length || S.regions.length ? { label: t('as_marks_clear'), icon: 'trash', danger: true, action: clearMarks } : null,
+        '-',
         { label: t('as_effects'), icon: 'sparkles', sub: EFFECTS().map((fx) => ({ label: fx.label, icon: fx.icon, action: () => runEffect(fx) })) },
-        { label: t('as_marker'), icon: 'flag', action: () => { S.markers.push((S.sel ? S.sel[0] : S.cursor) / b.sr); draw(); } },
-        S.markers.length ? { label: t('as_split_markers'), icon: 'columns', action: () => splitAtMarkers() } : null,
       ].filter(Boolean));
     });
-    function renderSelInfo() {
-      const el = body.querySelector('.as-edit > .muted.text-xs');
-      if (el) el.textContent = S.sel ? t('as_sel_info', F.fmtClock(S.sel[0] / b.sr), F.fmtClock(S.sel[1] / b.sr), F.fmtClock((S.sel[1] - S.sel[0]) / b.sr)) : t('as_sel_hint');
+    function updFadeLbl() {
+      const el = body.querySelector('.as-fades-lbl');
+      if (el) el.textContent = `${t('as_fade_in')} ${(S.fadeIn / b.sr).toFixed(2)}s · ${t('as_fade_out')} ${(S.fadeOut / b.sr).toFixed(2)}s`;
     }
-    async function splitAtMarkers() {
-      const cuts = [0, ...S.markers.map((m2) => Math.round(m2 * b.sr)).sort((x, y) => x - y), F.length(b)];
+    function renderSelInfo() {
+      const ins = body.querySelectorAll('.as-selin');
+      if (ins.length === 3) {
+        ins[0].value = S.sel ? AM.fmtPrecise(S.sel[0], b.sr) : '';
+        ins[1].value = S.sel ? AM.fmtPrecise(S.sel[1], b.sr) : '';
+        ins[2].value = S.sel ? AM.fmtPrecise(S.sel[1] - S.sel[0], b.sr) : '';
+      }
+    }
+    // Salva cada trecho (entre divisões e marcadores) como um arquivo separado.
+    async function splitToFiles() {
+      const cuts = [...new Set([0, ...S.splits, ...S.markers.map((mk) => mk.t), N])].sort((x, y) => x - y);
+      const src = output();
       const parts = [];
-      for (let i = 0; i < cuts.length - 1; i++) if (cuts[i + 1] - cuts[i] > b.sr * 0.2) parts.push(F.slice(b, cuts[i], cuts[i + 1]));
+      for (let i = 0; i < cuts.length - 1; i++) if (cuts[i + 1] - cuts[i] > b.sr * 0.2) parts.push(F.slice(src, cuts[i], cuts[i + 1]));
       if (!S.path && !app.info?.music) return toast(t('as_save_first'), 'warn');
       const dir = S.path ? dirOf(S.path) : `${app.info.music}${sep()}GCP Gravações`;
       let k = 0;
@@ -832,9 +1206,14 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
     loopRaf = requestAnimationFrame(loopDraw);
     stopEditLoop = () => cancelAnimationFrame(loopRaf);
     requestAnimationFrame(draw);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => draw()) : null;
+    ro?.observe(wave);
+    const prevStop = stopEditLoop;
+    stopEditLoop = () => { prevStop(); ro?.disconnect(); };
     editKeys = (e) => {
-      if (S.tab !== 'edit' || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      if (S.tab !== 'edit' || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector('.modal-root .modal ~ .modal')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      const at = () => (play ? (playPos() || 0) * b.sr : S.cursor);
       if (k === ' ') { e.preventDefault(); togglePlay(); }
       else if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if (mod && k === 'y') { e.preventDefault(); redo(); }
@@ -843,11 +1222,25 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
       else if (mod && k === 'v') { e.preventDefault(); editOps.paste(); }
       else if (mod && k === 'a') { e.preventDefault(); editOps.selectAll(); }
       else if (mod && k === 's') { e.preventDefault(); doSave(e.shiftKey); }
-      else if (k === 'delete' || k === 'backspace') { e.preventDefault(); editOps.del(); }
-      else if (k === 'm') { S.markers.push((S.sel ? S.sel[0] : S.cursor) / b.sr); draw(); }
+      else if (mod && k === 'b') { e.preventDefault(); S.sel ? splitSelectionEdges() : splitAt(at()); }
+      else if (!mod && k === 's') { e.preventDefault(); S.sel ? splitSelectionEdges() : splitAt(at()); }
+      else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (e.shiftKey) editOps.delGap(); else editOps.del(); }
+      else if (!mod && k === 'm') addMarker(S.sel && !play ? S.sel[0] : at());
+      else if (!mod && k === 'r') addRegion();
+      else if (!mod && k === 'l') { S.loop = !S.loop; renderEdit(); }
+      else if (k === 'escape' && (S.sel || S.segSel.length)) { e.preventDefault(); e.stopPropagation(); S.sel = null; S.segSel = []; renderSelInfo(); draw(); }
       else if (k === '+' || k === '=') zoom(0.5);
       else if (k === '-') zoom(2);
       else if (k === 'home') { S.cursor = 0; draw(); }
+      else if (k === 'end') { S.cursor = N; draw(); }
+      else if (k === 'arrowleft' || k === 'arrowright') {
+        e.preventDefault();
+        const step = e.shiftKey ? b.sr : Math.max(1, Math.round((S.view[1] - S.view[0]) / 200));
+        const dir = k === 'arrowleft' ? -1 : 1;
+        if (S.sel && e.altKey) { S.sel = [S.sel[0], Math.max(S.sel[0] + 1, Math.min(N, S.sel[1] + dir * step))]; liveLoopUpdate(); renderSelInfo(); }
+        else S.cursor = Math.max(0, Math.min(N, S.cursor + dir * step));
+        focusOn(S.cursor, S.cursor); draw();
+      }
     };
   }
   let stopEditLoop = () => {};

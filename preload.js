@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('prisma', {
   // Responde ao processo principal que a página está viva (fechar a janela).
   onPing: (cb) => ipcRenderer.on('app:ping', (_e, id) => { ipcRenderer.send('app:pong', id); cb?.(id); }),
   fetchJSON: call('net:fetch-json'),
+  catalog: call('net:catalog'),
   fetchText: call('net:fetch-text'),
   webSearch: call('net:search-web'),
   fetchPage: call('net:fetch-page'),

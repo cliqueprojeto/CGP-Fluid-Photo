@@ -13,7 +13,7 @@ const extOf = (n) => String(n || '').split('.').pop().toLowerCase();
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 const DEFAULT_STATE = {
-  sub: 'tracks', view: 'list', gview: 'covers', sort: 'artist', dir: 1,
+  sub: 'tracks', view: 'list', gview: 'covers', gmode: 'covers', sort: 'artist', dir: 1,
   f: { text: '', year: '', genre: '', format: '', quality: '', rating: 0, flag: '', label: '' },
 };
 let S = null;
@@ -25,8 +25,8 @@ function st() {
 }
 function persist() {
   const db = M.musicDB();
-  const { sub, view, gview, sort, dir, f } = st();
-  db.musicPrefs = { ...(db.musicPrefs || {}), lib: { sub, view, gview, sort, dir, f: { ...f, text: '' } } };
+  const { sub, view, gview, gmode, sort, dir, f } = st();
+  db.musicPrefs = { ...(db.musicPrefs || {}), lib: { sub, view, gview, gmode, sort, dir, f: { ...f, text: '' } } };
   M.saveSoon();
 }
 const sel = new Set();
@@ -224,6 +224,9 @@ export function renderMusicLibrary(allItems, opts = {}) {
 
   // Barra de ferramentas: visualização, ordenação, filtros e busca
   const viewKey = mode === 'gallery' ? 'gview' : 'view';
+  // Nas abas de grupos (álbuns, artistas, gêneros, anos, pastas) os botões mudam a forma dos cartões.
+  const modeKey = s.sub === 'tracks' || (s.group && s.sub !== 'albums' && s.sub !== 'artists') ? viewKey : 'gmode';
+  if (!s.gmode) s.gmode = 'covers';
   const toolbar = () => {
     const years = [...new Set(tracksAll.map((x) => yearOf(M.trackMeta(x))).filter(Boolean))].sort().reverse();
     const decades = [...new Set(years.map((y) => `${y.slice(0, 3)}0s`))];
@@ -241,7 +244,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
           { value: 'table', icon: 'justified', title: t('mus_view_table') },
           { value: 'covers', icon: 'grid', title: t('mus_view_covers') },
           { value: 'compact', icon: 'menu', title: t('mus_view_compact') },
-        ], s[viewKey], (v) => { s[viewKey] = v; persist(); refresh(); }, 'icon-seg'),
+        ], s[modeKey], (v) => { s[modeKey] = v; persist(); refresh(); }, 'icon-seg'),
         select(s.sort, [['artist', t('mus_sort_artist')], ['album', t('mus_sort_album')], ['title', t('mus_sort_title')], ['year', t('mus_sort_year')], ['track', t('mus_sort_track')], ['folder', t('mus_sort_folder')], ['genre', t('mus_col_genre')], ['duration', t('mus_sort_duration')], ['added', t('mus_sort_added')], ['plays', t('mus_sort_plays')], ['rating', t('mus_sort_rating')], ['quality', t('mus_sort_quality')]], (v) => { s.sort = v; persist(); refresh(); }, t('sort_by')),
         iconBtn(s.dir > 0 ? 'arrowUp' : 'chevronDown', t('sort_dir'), () => { s.dir = -s.dir; persist(); refresh(); }, 'sm'),
         h('span', { class: 'grow' }),
@@ -613,7 +616,7 @@ export function renderMusicLibrary(allItems, opts = {}) {
     mode === 'gallery' ? h('div', { class: 'row gap-sm wrap mus-gal-head' }, segmented([{ value: 'tracks', label: t('mus_sub_tracks'), icon: 'music' }, { value: 'albums', label: t('mus_sub_albums'), icon: 'disc' }], s.sub, (v) => { s.sub = v; s.group = null; persist(); refresh(); }, 'sm'), headStats) : h('div', { class: 'col gap-sm' }, headStats, tabs),
     s.sub !== 'diagnose' && s.sub !== 'playlists' ? toolbar() : h('div', { class: 'row gap-sm wrap' }, h('span', { class: 'grow' }), actions),
     selBar(),
-    body);
+    h('div', { class: `mus-body gm-${s.gmode || 'covers'}` }, body));
   // Voltar (gesto/botão do celular): sai do álbum/artista/playlist ou sobe uma pasta.
   if (s.group) onBack(root, () => { s.group = null; refresh(); });
   else if (s.folder) onBack(root, () => {
