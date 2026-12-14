@@ -237,7 +237,7 @@ export function openConverterDialog(items = [], opts = {}) {
       inner = [
         whyBox('video', group),
         h('small', { class: 'muted upper' }, t('cv_where')),
-        chips('video', [['auto', 'sparkles', t('cv_p_auto')], ['universal', 'check', t('cv_p_universal')], ['whatsapp', 'send', 'WhatsApp'], ['social', 'phone', t('cv_p_social')], ['youtube', 'play', t('cv_p_youtube')], ['web', 'globe', t('cv_p_web')], ['tv', 'film', t('cv_p_tv')], ['email', 'mail', t('cv_p_email')], ['archive', 'folder', t('cv_p_archive')], ['edit', 'film', t('cv_p_edit')]]),
+        chips('video', [['auto', 'sparkles', t('cv_p_auto')], ['universal', 'check', t('cv_p_universal')], ['whatsapp', 'send', 'WhatsApp'], ['social', 'smartphone', t('cv_p_social')], ['youtube', 'play', t('cv_p_youtube')], ['web', 'globe', t('cv_p_web')], ['tv', 'tv', t('cv_p_tv')], ['email', 'mail', t('cv_p_email')], ['archive', 'archive', t('cv_p_archive')], ['edit', 'film', t('cv_p_edit')]]),
         h('div', { class: 'cv-grid' },
           field(t('format'), select(fo(VIDEO_FORMATS), g.format, (v) => { g.format = v; g.preset = 'custom'; render(); })),
           g.format.startsWith('remux') ? null : field(t('cv_quality'), select([{ value: 'high', label: t('cv_q_high') }, { value: 'balanced', label: t('cv_q_balanced') }, { value: 'small', label: t('cv_q_small') }], g.quality, (v) => { g.quality = v; g.preset = 'custom'; })),
@@ -282,7 +282,7 @@ export function openConverterDialog(items = [], opts = {}) {
       h('div', { class: 'row gap-sm' }, iconEl('music', 16), h('h4', { class: 'grow' }, `${t('media_type_audio')} (${group.length})`)),
       ff ? whyBox('audio', group) : h('div', { class: 'cv-why' }, iconEl('info', 14), h('span', {}, t('cv_no_engine_audio'))),
       ff ? h('small', { class: 'muted upper' }, t('cv_where')) : null,
-      ff ? chips('audio', [['auto', 'sparkles', t('cv_p_auto')], ['compat', 'phone', t('cv_p_compat')], ['apple', 'music', 'Apple / iPhone'], ['lossless', 'disc', t('cv_p_lossless')], ['applelossless', 'disc', 'Apple Lossless'], ['voice', 'mic', t('cv_p_voice')], ['web', 'globe', t('cv_p_web')], ['edit', 'sliders', t('cv_p_edit')]]) : null,
+      ff ? chips('audio', [['auto', 'sparkles', t('cv_p_auto')], ['compat', 'smartphone', t('cv_p_compat')], ['apple', 'music', 'Apple / iPhone'], ['lossless', 'disc', t('cv_p_lossless')], ['applelossless', 'disc', 'Apple Lossless'], ['voice', 'mic', t('cv_p_voice')], ['web', 'globe', t('cv_p_web')], ['edit', 'sliders', t('cv_p_edit')]]) : null,
       h('div', { class: 'cv-grid' },
         field(t('format'), select(ff ? fo(AUDIO_FORMATS) : [{ value: 'wav', label: 'WAV PCM 16-bit' }, { value: 'webm', label: 'WebM / Opus' }, { value: 'ogg', label: 'OGG / Opus' }], ff ? g.format : (['wav', 'webm', 'ogg'].includes(g.format) ? g.format : 'wav'), (v) => { g.format = v; g.preset = 'custom'; render(); })),
         ff ? field(t('cv_samplerate'), select([{ value: '0', label: t('cv_original') }, { value: '44100', label: '44,1 kHz' }, { value: '48000', label: '48 kHz' }, { value: '96000', label: '96 kHz' }], String(g.sampleRate || 0), (v) => { g.sampleRate = Number(v); })) : null),

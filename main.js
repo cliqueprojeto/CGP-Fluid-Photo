@@ -16,7 +16,7 @@ const VERSION = require('./package.json').version;
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.svg', '.ico', '.tif', '.tiff', '.jfif', '.pjpeg', '.apng', '.heic', '.heif',
   // Arquivos crus de câmera (negativo digital): revelados pelo LibRaw no app.
   '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf', '.kdc', '.mef', '.mos', '.mrw', '.rwl']);
-const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.ogv', '.3gp', '.wmv', '.flv', '.mts', '.m2ts', '.ts']);
+const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.ogv', '.3gp', '.wmv', '.flv', '.mts', '.m2ts', '.ts', '.mpg', '.mpeg', '.vob']);
 const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.m4b', '.aac', '.wma', '.aiff', '.aif', '.alac', '.amr', '.mp2', '.ape', '.wv', '.mpc', '.caf', '.ac3', '.mka', '.spx']);
 const MEDIA_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT, ...AUDIO_EXT]);
 
@@ -508,6 +508,101 @@ handle('app:info', () => {
     home: HOME, pictures: safePath('pictures'), videos: safePath('videos'), music: safePath('music'),
     downloads: safePath('downloads'), desktop: safePath('desktop'), screenshot: !!SCREENSHOT,
   };
+});
+// ---------- Tornar o GCP-Fluid o programa padrão para fotos, vídeos e músicas ----------
+const DEFAULT_MIMES = [
+  'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/apng', 'image/webp', 'image/gif', 'image/bmp', 'image/avif', 'image/tiff', 'image/heic', 'image/heif', 'image/svg+xml', 'image/x-icon',
+  'image/x-adobe-dng', 'image/x-canon-cr2', 'image/x-canon-cr3', 'image/x-canon-crw', 'image/x-nikon-nef', 'image/x-nikon-nrw', 'image/x-sony-arw', 'image/x-sony-srf', 'image/x-sony-sr2', 'image/x-fuji-raf', 'image/x-olympus-orf', 'image/x-panasonic-rw2', 'image/x-panasonic-raw', 'image/x-pentax-pef', 'image/x-samsung-srw', 'image/x-sigma-x3f',
+  'video/mp4', 'video/x-m4v', 'video/quicktime', 'video/webm', 'video/x-matroska', 'video/x-msvideo', 'video/ogg', 'video/3gpp', 'video/3gpp2', 'video/x-ms-wmv', 'video/x-flv', 'video/mpeg', 'video/x-ms-asf',
+  'audio/mpeg', 'audio/mp3', 'audio/x-mp3', 'audio/flac', 'audio/x-flac', 'audio/wav', 'audio/x-wav', 'audio/vnd.wave', 'audio/ogg', 'audio/x-vorbis+ogg', 'audio/opus', 'audio/x-opus+ogg', 'audio/mp4', 'audio/x-m4a', 'audio/x-m4b', 'audio/aac', 'audio/x-aac',
+  'audio/x-ms-wma', 'audio/aiff', 'audio/x-aiff', 'audio/amr', 'audio/x-ape', 'audio/x-wavpack', 'audio/x-musepack', 'audio/x-caf', 'audio/ac3', 'audio/x-matroska', 'audio/x-speex',
+];
+// Extensões associadas (sem .ts/.mts, que também são arquivos de programação).
+const DEFAULT_EXTS = [...MEDIA_EXT].filter((e) => !['.ts', '.mts'].includes(e));
+const MAC_UTIS = [
+  'public.jpeg', 'public.png', 'org.webmproject.webp', 'com.compuserve.gif', 'com.microsoft.bmp', 'public.avif', 'public.tiff', 'public.heic', 'public.heif', 'public.svg-image', 'public.camera-raw-image', 'com.adobe.raw-image',
+  'com.canon.cr2-raw-image', 'com.canon.cr3-raw-image', 'com.nikon.raw-image', 'com.sony.arw-raw-image', 'com.fuji.raw-image', 'com.olympus.raw-image', 'com.panasonic.rw2-raw-image',
+  'public.mpeg-4', 'com.apple.m4v-video', 'com.apple.quicktime-movie', 'org.webmproject.webm', 'org.matroska.mkv', 'public.avi', 'public.3gpp', 'com.microsoft.windows-media-wmv', 'public.mpeg',
+  'public.mp3', 'org.xiph.flac', 'com.microsoft.waveform-audio', 'org.xiph.ogg', 'org.xiph.opus', 'com.apple.m4a-audio', 'public.aac-audio', 'com.microsoft.windows-media-wma', 'public.aiff-audio', 'public.aifc-audio', 'org.3gpp.adaptive-multi-rate-audio', 'com.apple.coreaudio-format',
+];
+function runCmd(cmd, args, opts = {}) {
+  return new Promise((resolve) => execFile(cmd, args, { timeout: 30000, windowsHide: true, ...opts }, (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || err?.message || '') })));
+}
+async function linuxDesktopFile() {
+  const name = `${APP_ID}.desktop`;
+  const dirs = [path.join(HOME, '.local/share/applications'), '/usr/share/applications', '/usr/local/share/applications', '/var/lib/flatpak/exports/share/applications'];
+  for (const d of dirs) if (fs.existsSync(path.join(d, name))) return name;
+  // AppImage ou pacote .tar.gz: cria o atalho do usuário apontando para este executável.
+  const exec = process.env.APPIMAGE || process.execPath;
+  const dir = dirs[0];
+  await fs.promises.mkdir(dir, { recursive: true });
+  const icon = [path.join(process.resourcesPath || '', 'icon.png'), path.join(__dirname, 'build/icon.png')].find((f) => f && fs.existsSync(f)) || APP_ID;
+  const entry = ['[Desktop Entry]', 'Type=Application', 'Name=GCP-Fluid Mídia', 'GenericName=Central e editor de mídias', `Exec="${exec}" %U`, `Icon=${icon}`, 'Terminal=false',
+    'Categories=AudioVideo;Graphics;', `MimeType=${DEFAULT_MIMES.join(';')};`, `StartupWMClass=${APP_ID}`, ''].join('\n');
+  await fs.promises.writeFile(path.join(dir, name), entry);
+  await runCmd('update-desktop-database', [dir]);
+  return name;
+}
+handle('app:set-default', async () => {
+  try {
+    if (process.platform === 'linux') {
+      const desktop = await linuxDesktopFile();
+      const r = await runCmd('xdg-mime', ['default', desktop, ...DEFAULT_MIMES]);
+      if (r.ok) return { ok: true, method: 'xdg-mime', count: DEFAULT_MIMES.length };
+      // Sem xdg-mime: grava direto no mimeapps.list do usuário (padrão freedesktop).
+      const file = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), 'mimeapps.list');
+      let text = '';
+      try { text = await fs.promises.readFile(file, 'utf8'); } catch { /* novo */ }
+      const lines = text ? text.split(/\r?\n/) : [];
+      let start = lines.findIndex((l) => l.trim() === '[Default Applications]');
+      if (start < 0) { if (lines.length && lines[lines.length - 1] !== '') lines.push(''); lines.push('[Default Applications]'); start = lines.length - 1; }
+      let end = lines.findIndex((l, i) => i > start && /^\[.+\]$/.test(l.trim()));
+      if (end < 0) end = lines.length;
+      const keep = lines.slice(start + 1, end).filter((l) => !DEFAULT_MIMES.includes(l.split('=')[0].trim()));
+      const sect = [...keep.filter((l) => l.trim()), ...DEFAULT_MIMES.map((m) => `${m}=${desktop}`), ''];
+      lines.splice(start + 1, end - start - 1, ...sect);
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, lines.join('\n'));
+      return { ok: true, method: 'mimeapps', count: DEFAULT_MIMES.length };
+    }
+    if (process.platform === 'win32') {
+      // Registra o programa nas "Aplicações padrão" do Windows (por usuário) e abre a página dele.
+      const exe = process.execPath.replace(/\\/g, '\\\\');
+      const prog = 'GCPFluid.Media';
+      const capKey = 'HKEY_CURRENT_USER\\Software\\GestaoCulturalPro\\GCP-Fluid Midia\\Capabilities';
+      const lines = ['Windows Registry Editor Version 5.00', '',
+        `[HKEY_CURRENT_USER\\Software\\Classes\\${prog}]`, '@="GCP-Fluid Mídia"', '',
+        `[HKEY_CURRENT_USER\\Software\\Classes\\${prog}\\DefaultIcon]`, `@="\\"${exe}\\",0"`, '',
+        `[HKEY_CURRENT_USER\\Software\\Classes\\${prog}\\shell\\open\\command]`, `@="\\"${exe}\\" \\"%1\\""`, '',
+        `[${capKey}]`, '"ApplicationName"="GCP-Fluid Mídia"', '"ApplicationDescription"="Central e editor de fotos, vídeos e músicas"', '',
+        `[${capKey}\\FileAssociations]`, ...DEFAULT_EXTS.map((e) => `"${e}"="${prog}"`), '',
+        '[HKEY_CURRENT_USER\\Software\\RegisteredApplications]', '"GCP-Fluid Mídia"="Software\\\\GestaoCulturalPro\\\\GCP-Fluid Midia\\\\Capabilities"', '',
+        ...DEFAULT_EXTS.flatMap((e) => [`[HKEY_CURRENT_USER\\Software\\Classes\\${e}\\OpenWithProgids]`, `"${prog}"=""`, '']),
+      ];
+      const regFile = path.join(os.tmpdir(), `gcp-fluid-default-${Date.now()}.reg`);
+      await fs.promises.writeFile(regFile, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(lines.join('\r\n'), 'utf16le')]));
+      const r = await runCmd('reg', ['import', regFile]);
+      fs.promises.rm(regFile, { force: true }).catch(() => {});
+      // O Windows 10/11 exige que a própria pessoa confirme o padrão: abre direto a página do app.
+      await shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent('GCP-Fluid Mídia')}`).catch(() => shell.openExternal('ms-settings:defaultapps'));
+      return { ok: r.ok, method: 'windows-settings', count: DEFAULT_EXTS.length, error: r.ok ? '' : r.err };
+    }
+    if (process.platform === 'darwin') {
+      const bundle = 'br.com.gestaoculturalpro.gcpfluidphoto';
+      const js = `ObjC.import('CoreServices'); var ids = ${JSON.stringify(MAC_UTIS)}; var ok = 0;
+        for (var i = 0; i < ids.length; i++) { try { if ($.LSSetDefaultRoleHandlerForContentType($(ids[i]), 0xFFFFFFFF, $('${bundle}')) === 0) ok++; } catch (e) {} }
+        ok;`;
+      const r = await runCmd('osascript', ['-l', 'JavaScript', '-e', js]);
+      const n = Number(r.out.trim()) || 0;
+      return { ok: n > 0, method: 'launch-services', count: n, error: n ? '' : (r.err || 'sem permissão') };
+    }
+    return { ok: false, method: 'none' };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+handle('app:open-default-settings', async () => {
+  if (process.platform === 'win32') await shell.openExternal('ms-settings:defaultapps');
+  else if (process.platform === 'darwin') await shell.openExternal('x-apple.systempreferences:com.apple.preference.general');
+  return true;
 });
 handle('app:pending-files', () => { const f = pendingFiles; pendingFiles = []; return f; });
 handle('settings:get', () => readJSON(settingsFile(), {}));

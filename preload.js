@@ -12,6 +12,8 @@ const on = (name) => (cb) => {
 contextBridge.exposeInMainWorld('prisma', {
   info: call('app:info'),
   pendingFiles: call('app:pending-files'),
+  setDefault: call('app:set-default'),
+  openDefaultSettings: call('app:open-default-settings'),
   onOpenFiles: on('open-files'),
   settings: { get: call('settings:get'), set: call('settings:set') },
   keys: { status: call('keys:status'), set: call('keys:set') },

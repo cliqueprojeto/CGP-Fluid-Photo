@@ -2,7 +2,7 @@
 import { errorLine, scrub } from './errors.js';
 import { app, emit, saveSettings } from './state.js';
 import { t, LANGS } from './i18n.js';
-import { h, modal, btn, iconBtn, iconEl, segmented, select, toggle, field, toast, confirmDialog } from './ui.js';
+import { h, modal, btn, iconBtn, iconEl, segmented, select, toggle, field, toast, confirmDialog, busy } from './ui.js';
 import * as KM from './keymap.js';
 import { THEMES, previewColors } from './themes.js';
 import { PROVIDERS, autoSetup, segModels } from './ai.js';
@@ -68,6 +68,11 @@ export function openSettings() {
     h('section', {}, h('h4', {}, t('updates')),
       toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint')),
       btn(t('update_check_now'), 'refresh', () => app.hooks.checkUpdates?.(true), 'ghost')),
+    h('section', {}, h('h4', {}, t('def_title')),
+      h('p', { class: 'hint' }, t('def_hint')),
+      h('div', { class: 'row gap-sm wrap' },
+        window.prisma?.setDefault ? btn(t('def_make'), 'check', () => makeDefaultApp(), 'primary sm') : null,
+        btn(t('def_how'), 'info', () => openDefaultAppsGuide(), 'ghost sm'))),
     app.info.platform === 'darwin' ? h('section', {}, h('h4', {}, t('mac_perm_title')),
       h('p', { class: 'hint' }, t('mac_perm_hint')),
       btn(t('mac_perm_open'), 'shield', () => openMacPermissions(), 'ghost')) : null,
@@ -407,4 +412,35 @@ export function openShortcuts() {
       grid),
     footer: [count, h('span', { class: 'grow' }), resetAllBtn],
   });
+}
+
+// ---------- Programa padrão para fotos, vídeos e músicas ----------
+export async function makeDefaultApp() {
+  const P = window.prisma;
+  if (!P?.setDefault) { openDefaultAppsGuide(); return; }
+  const b = busy(t('def_working'));
+  let r;
+  try { r = await P.setDefault(); } catch (e) { r = { ok: false, error: String(e?.message || e) }; } finally { b.done(); }
+  const plat = app.info?.platform;
+  if (r?.ok && plat === 'win32') openDefaultAppsGuide(t('def_win_confirm'));
+  else if (r?.ok) toast(t('def_done', r.count || ''), 'ok', 6000);
+  else openDefaultAppsGuide(t('def_failed'));
+}
+
+export function openDefaultAppsGuide(note = '') {
+  const plat = app.info?.platform || (window.prisma?.android ? 'android' : '');
+  const isAndroid = !!window.GCPAndroid || /Android/i.test(navigator.userAgent);
+  const key = isAndroid ? 'android' : plat === 'win32' ? 'win' : plat === 'darwin' ? 'mac' : 'linux';
+  const steps = (k) => t(`def_steps_${k}`).split('|');
+  const block = (k, title, icon) => h('div', { class: `sto-card def-os ${k === key ? 'on' : ''}` },
+    h('div', { class: 'row gap-sm' }, iconEl(icon, 16), h('b', {}, title), k === key ? h('span', { class: 'badge ok' }, t('def_this_device')) : null),
+    h('ol', { class: 'def-steps' }, steps(k).map((x) => h('li', {}, x))));
+  const order = [['win', 'Windows', 'monitor'], ['mac', 'macOS', 'monitor'], ['linux', 'Linux', 'monitor'], ['android', 'Android', 'smartphone']]
+    .sort((a, b) => (a[0] === key ? -1 : b[0] === key ? 1 : 0));
+  const body = h('div', { class: 'col gap' },
+    note ? h('div', { class: 'cv-why' }, iconEl('info', 14), h('span', {}, note)) : null,
+    h('p', { class: 'muted' }, t('def_intro')),
+    ...order.map(([k, title, icon]) => block(k, title, icon)),
+    key === 'win' || key === 'mac' ? btn(t('def_open_settings'), 'settings', () => window.prisma?.openDefaultSettings?.(), 'ghost sm') : null);
+  modal({ title: t('def_title'), kicker: 'GCP-Fluid Mídia', body });
 }

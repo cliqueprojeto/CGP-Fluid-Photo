@@ -61,7 +61,10 @@
         "ext": [
           "jpg",
           "jpeg",
+          "jfif",
+          "pjpeg",
           "png",
+          "apng",
           "webp",
           "gif",
           "bmp",
@@ -70,27 +73,44 @@
           "tiff",
           "heic",
           "heif",
-          "svg"
+          "svg",
+          "ico"
         ],
         "name": "Image",
-        "role": "Editor"
+        "description": "Imagem",
+        "role": "Editor",
+        "rank": "Default"
       },
       {
         "ext": [
           "dng",
           "cr2",
           "cr3",
+          "crw",
           "nef",
           "nrw",
           "arw",
+          "srf",
+          "sr2",
           "raf",
           "orf",
           "rw2",
           "pef",
-          "srw"
+          "srw",
+          "x3f",
+          "3fr",
+          "iiq",
+          "erf",
+          "kdc",
+          "mef",
+          "mos",
+          "mrw",
+          "rwl"
         ],
         "name": "Camera RAW",
-        "role": "Editor"
+        "description": "Foto RAW",
+        "role": "Editor",
+        "rank": "Default"
       },
       {
         "ext": [
@@ -103,10 +123,16 @@
           "ogv",
           "3gp",
           "wmv",
-          "flv"
+          "flv",
+          "m2ts",
+          "mpg",
+          "mpeg",
+          "vob"
         ],
         "name": "Video",
-        "role": "Editor"
+        "description": "Vídeo",
+        "role": "Editor",
+        "rank": "Default"
       },
       {
         "ext": [
@@ -114,17 +140,29 @@
           "flac",
           "wav",
           "ogg",
+          "oga",
           "opus",
           "m4a",
+          "m4b",
           "aac",
           "wma",
           "aiff",
           "aif",
           "alac",
-          "amr"
+          "amr",
+          "mp2",
+          "ape",
+          "wv",
+          "mpc",
+          "caf",
+          "ac3",
+          "mka",
+          "spx"
         ],
         "name": "Audio",
-        "role": "Viewer"
+        "description": "Áudio",
+        "role": "Viewer",
+        "rank": "Default"
       }
     ],
     "afterSign": "packaging/mac-after-sign.js",
@@ -183,7 +221,49 @@
         "audio/mp4",
         "audio/aac",
         "audio/x-ms-wma",
-        "audio/aiff"
+        "audio/aiff",
+        "image/jpg",
+        "image/pjpeg",
+        "image/apng",
+        "image/heif",
+        "image/x-icon",
+        "image/vnd.microsoft.icon",
+        "image/x-canon-crw",
+        "image/x-nikon-nrw",
+        "image/x-sony-srf",
+        "image/x-sony-sr2",
+        "image/x-pentax-pef",
+        "image/x-samsung-srw",
+        "image/x-sigma-x3f",
+        "image/x-panasonic-raw",
+        "video/x-m4v",
+        "video/x-ms-wmv",
+        "video/x-flv",
+        "video/mp2t",
+        "video/mpeg",
+        "video/x-ogm+ogg",
+        "video/3gpp2",
+        "video/x-ms-asf",
+        "audio/x-flac",
+        "audio/x-wav",
+        "audio/vnd.wave",
+        "audio/x-vorbis+ogg",
+        "audio/x-opus+ogg",
+        "audio/x-m4a",
+        "audio/x-m4b",
+        "audio/x-aac",
+        "audio/x-aiff",
+        "audio/amr",
+        "audio/x-ape",
+        "audio/x-wavpack",
+        "audio/x-musepack",
+        "audio/x-caf",
+        "audio/ac3",
+        "audio/x-matroska",
+        "audio/x-speex",
+        "audio/mp3",
+        "audio/x-mp3",
+        "audio/x-mpeg"
       ],
       "syncDesktopName": true
     },
