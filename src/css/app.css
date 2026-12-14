@@ -2374,3 +2374,7 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .mv.tool-text .mv-canvas { cursor: text; }
 .mv-aclip .mv-wave { position: absolute; left: 0; top: 50%; transform: translateY(-50%); height: 80%; width: 100%; pointer-events: none; opacity: .75; }
 .mv-clip .mv-wave { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; width: 100%; pointer-events: none; background: rgba(0,0,0,.45); opacity: .9; }
+.mv-prog { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 80vw); }
+.mv-prog-bar { height: 8px; border-radius: 8px; background: rgba(127,127,127,.25); overflow: hidden; }
+.mv-prog-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.mv-magic-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; }

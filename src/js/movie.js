@@ -169,6 +169,17 @@ function lookFilter(c) {
   return `${pre} ${adj}`.trim() || 'none';
 }
 
+function trackAt(tr, st) {
+  if (tr.length === 1 || st <= tr[0][0]) return [tr[0][1], tr[0][2]];
+  for (let i = 1; i < tr.length; i++) {
+    if (st <= tr[i][0]) {
+      const a = tr[i - 1], b = tr[i], k = (st - a[0]) / Math.max(1e-3, b[0] - a[0]);
+      return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    }
+  }
+  const l = tr[tr.length - 1];
+  return [l[1], l[2]];
+}
 function drawSource(x, src, sw, sh, W, H, c, local, len) {
   if (!sw || !sh) return;
   // Girar 90°/270° troca largura e altura da fonte.
@@ -203,6 +214,13 @@ function drawSource(x, src, sw, sh, W, H, c, local, len) {
   dx += (c.panX || 0) * W; dy += (c.panY || 0) * H;
   const k = (fitMode === 'contain' ? Math.min(W / sw, H / sh) : Math.max(W / sw, H / sh)) * zoom;
   const dw = sw * k, dh = sh * k;
+  // Reenquadramento automático: mantém o assunto no centro, sem mostrar bordas.
+  if (c.follow && c.track?.length && fitMode === 'cover') {
+    const [sx, sy] = trackAt(c.track, c.kind === 'video' ? M.sourceTime(c, local) : 0);
+    const mx = Math.max(0, (dw - W) / 2), my = Math.max(0, (dh - H) / 2);
+    dx += M.clamp((0.5 - sx) * dw, -mx, mx);
+    dy += M.clamp((0.5 - sy) * dh, -my, my);
+  }
   x.save();
   x.filter = lookFilter(c);
   x.imageSmoothingQuality = 'high';
@@ -909,7 +927,7 @@ function buildUI() {
   S.ui.playBtn = h('button', { class: 'mv-play', type: 'button', title: `${t('mv_play')} (Espaço)`, onclick: togglePlay }, iconEl('play', 22));
   S.ui.clock = h('span', { class: 'mv-clock' }, '00:00.0 / 00:00.0');
   S.ui.name = h('input', { class: 'text mv-name', value: S.p.name, placeholder: t('mv_untitled'), oninput: (e) => { S.p.name = e.target.value; changed(true); } });
-  S.ui.aspect = segmented(Object.keys(M.ASPECTS).map((k) => ({ value: k, label: k, title: t(`mv_aspect_${k.replace(':', '_')}`) })), S.p.aspect, (v) => { commit((p) => { p.aspect = v; }); resizeStage(); }, 'mv-aspect');
+  S.ui.aspect = segmented(Object.keys(M.ASPECTS).map((k) => ({ value: k, label: k, title: t(`mv_aspect_${k.replace(':', '_')}`) })), S.p.aspect, (v) => { commit((p) => { p.aspect = v; }); resizeStage(); offerReframe(); }, 'mv-aspect');
   const top = h('header', { class: 'mv-top' },
     iconBtn('x', `${t('close')} (Esc)`, () => closeMovie(), 'mv-close'),
     h('div', { class: 'mv-brand' }, iconEl('film', 18), h('span', {}, t('mv_title'))),
@@ -1554,6 +1572,9 @@ function renderTimeline() {
     iconBtn('sticker', t('mv_tab_elements'), () => { S.libTab = 'elements'; renderLib(); if (S.narrow) setSide('lib'); }),
     iconBtn('flag', `${t('mv_marker_add')} (M)`, () => addMarker()),
     S.hooks.openStudio ? iconBtn('mic', t('mv_narrate'), narrate) : null,
+    h('span', { class: 'mv-tl-sep' }),
+    iconBtn('wand', t('mv_auto_edit'), () => magicDialog(null, { auto: true })),
+    iconBtn('target', t('mv_reframe'), (e) => reframeMenu(e)),
     h('span', { class: 'grow' }),
     h('span', { class: 'mv-tl-info muted small' }, t('mv_clips_n', S.p.clips.length)),
     iconBtn('zoomOut', t('mv_zoom_out'), () => zoomTl(0.8)),
@@ -1818,14 +1839,78 @@ function audioBlock(a) {
   return el;
 }
 
-// ---------- Filme mágico ----------
-function magicDialog(items) {
-  const media = (items && items.length ? items : S.pool().filter((x) => x.kind === 'video' || x.kind === 'photo')).map((x) => ({ ...x, kind: kindOf(x) }));
-  if (!media.length) { toast(t('mv_magic_need'), 'info', 4000); return; }
-  const dates = media.map((x) => x.mtime || x.date).filter(Boolean).sort((a, b) => a - b);
+// ---------- Progresso de tarefas longas (análises) ----------
+function progressModal(title) {
+  const bar = h('i', {});
+  const label = h('small', { class: 'muted' }, '');
+  const st = { cancelled: false };
+  const m = modal({ title, body: h('div', { class: 'mv-prog' }, h('div', { class: 'mv-prog-bar' }, bar), label), footer: [btn(t('cancel'), '', () => { st.cancelled = true; m.close(); }, 'ghost')] });
+  st.set = (k, txt) => { bar.style.width = `${Math.round(M.clamp(k, 0, 1) * 100)}%`; if (txt != null) label.textContent = txt; };
+  st.close = () => m.close();
+  return st;
+}
+
+// ---------- Reenquadrar seguindo o assunto (formatos de redes sociais) ----------
+function offerReframe() {
+  if (!S.p.clips.some((c) => c.kind === 'video' || c.kind === 'photo')) return;
+  if (S.p.clips.every((c) => c.follow || c.kind === 'title')) { reframeAll(); return; }
+  toast(t('mv_reframe_offer'), 'info', 9000, [{ label: t('mv_reframe_go'), onClick: () => reframeAll() }]);
+}
+function reframeMenu(e) {
+  const r = e.currentTarget?.getBoundingClientRect?.();
+  const fmts = [['9:16', 'mv_rf_vertical'], ['1:1', 'mv_rf_square'], ['4:5', 'mv_rf_feed'], ['16:9', 'mv_rf_wide']];
+  contextMenu(r ? r.left : e.clientX, r ? r.top - 4 : e.clientY, [
+    ...fmts.map(([a, k]) => ({ label: `${S.p.aspect === a ? '✓ ' : ''}${a} · ${t(k)}`, icon: 'target', action: () => reframeAll(a) })),
+    '-',
+    { label: t('mv_reframe_off'), icon: 'x', action: () => commit((p) => p.clips.forEach((c) => { c.follow = false; })) },
+  ]);
+}
+async function reframeAll(aspect) {
+  if (aspect && aspect !== S.p.aspect) { commit((p) => { p.aspect = aspect; }); resizeStage(); }
+  const clips = S.p.clips.filter((c) => (c.kind === 'video' || c.kind === 'photo'));
+  if (!clips.length) return;
+  const prog = progressModal(t('mv_reframing'));
+  const tracks = new Map();
+  for (let i = 0; i < clips.length && !prog.cancelled; i++) {
+    const c = clips[i];
+    prog.set(i / clips.length, `${t('mv_analyzing')} ${i + 1}/${clips.length} · ${c.name}`);
+    try {
+      if (c.kind === 'video') {
+        const end = c.out || c.srcDur || 0;
+        const step = Math.max(0.25, (end - (c.in || 0)) / 80);
+        const sc = await AN.scanVideo(c.path, c.in || 0, end, { step, onProgress: (k) => prog.set((i + k) / clips.length) });
+        tracks.set(c.id, AN.smoothPath(sc.samples, 0.18).map((q) => [Math.round(q.t * 100) / 100, Math.round(q.x * 1000) / 1000, Math.round(q.y * 1000) / 1000]));
+      } else {
+        const bm = await loadBitmap(c.path);
+        if (bm) { const r = AN.subjectOfImage(bm, bm.width, bm.height); tracks.set(c.id, [[0, Math.round(r.x * 1000) / 1000, Math.round(r.y * 1000) / 1000]]); }
+      }
+    } catch (err) { console.warn('reframe', err); }
+  }
+  prog.close();
+  if (!tracks.size || !S) return;
+  commit((p) => { for (const c of p.clips) if (tracks.has(c.id)) Object.assign(c, { track: tracks.get(c.id), follow: true, fit: 'cover', panX: 0, panY: 0 }); });
+  toast(t('mv_reframed', tracks.size, S.p.aspect), 'ok', 6000, [{ label: t('undo'), onClick: undo }]);
+}
+
+// ---------- Filme mágico e Edição automática ----------
+// Escolhe os melhores momentos dos vídeos, encaixa as fotos, aplica tema com transições
+// variadas, música (da biblioteca ou trilha criada no aparelho), cortes no ritmo,
+// abaixamento sob a fala e, se o formato mudar, reenquadra seguindo o assunto.
+function magicDialog(items, opts = {}) {
+  const fromTl = S.p.clips.filter((c) => c.kind === 'video' || c.kind === 'photo').map((c) => ({ path: c.path, name: c.name, kind: c.kind, duration: c.srcDur, in: c.in, out: c.out }));
+  const pool = (items && items.length ? items : S.pool().filter((x) => x.kind === 'video' || x.kind === 'photo')).map((x) => ({ ...x, kind: kindOf(x) }));
+  const st = {
+    src: !items?.length && (opts.auto || fromTl.length) && fromTl.length ? 'timeline' : 'pool',
+    title: S.p.name || '', subtitle: '', ending: t('mv_the_end'), theme: S.p.theme === 'simple' ? 'cinema' : S.p.theme, pace: 'medium', aspect: S.p.aspect,
+    music: 'auto', length: 0, best: true, beat: true, silence: false, titles: !opts.auto, follow: true,
+  };
+  const media = () => (st.src === 'timeline' ? fromTl : pool);
+  if (!fromTl.length && !pool.length) { toast(t('mv_magic_need'), 'info', 4000); return; }
+  const dates = pool.map((x) => x.mtime || x.date).filter(Boolean).sort((a, b) => a - b);
   const fmtD = (d) => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const folder = baseName(String(media[0]?.path || '').replace(/[\\/][^\\/]*$/, ''));
-  const st = { title: S.p.name || folder || t('mv_untitled'), subtitle: dates.length ? (fmtD(dates[0]) === fmtD(dates.at(-1)) ? fmtD(dates[0]) : `${fmtD(dates[0])} – ${fmtD(dates.at(-1))}`) : '', ending: t('mv_the_end'), theme: S.p.theme === 'simple' ? 'cinema' : S.p.theme, pace: 'medium', aspect: S.p.aspect, music: '' };
+  const folder = baseName(String(media()[0]?.path || '').replace(/[\\/][^\\/]*$/, ''));
+  if (!st.title) st.title = folder || t('mv_untitled');
+  st.subtitle = dates.length ? (fmtD(dates[0]) === fmtD(dates.at(-1)) ? fmtD(dates[0]) : `${fmtD(dates[0])} – ${fmtD(dates.at(-1))}`) : '';
   const songs = S.pool().filter((x) => x.kind === 'audio');
   const themeGrid = h('div', { class: 'mv-theme-grid compact' });
   const drawThemes = () => themeGrid.replaceChildren(...Object.keys(M.THEMES).map((id) => {
@@ -1834,43 +1919,132 @@ function magicDialog(items) {
       h('b', { style: { fontFamily: FONTS[th.font] } }, t(`mv_th_${id}`)), h('small', {}, t(`mv_th_${id}_d`)));
   }));
   drawThemes();
+  const count = h('small', { class: 'muted' });
+  const upd = () => { count.textContent = t('mv_magic_count', media().length); };
+  upd();
+  const chk = (key, label, hint) => toggle(label, st[key], (v) => { st[key] = v; }, hint);
   const m = modal({
-    title: t('mv_magic'), kicker: t('mv_magic_kicker', media.length), wide: true, cls: 'mv-magic',
+    title: opts.auto ? t('mv_auto_edit') : t('mv_magic'), kicker: opts.auto ? t('mv_auto_kicker') : t('mv_magic_kicker', media().length), wide: true, cls: 'mv-magic',
     body: h('div', { class: 'mv-magic-body' },
+      fromTl.length && pool.length ? field(t('mv_magic_src'), h('div', { class: 'row gap' }, segmented([{ value: 'timeline', label: t('mv_magic_src_tl', fromTl.length) }, { value: 'pool', label: t('mv_magic_src_pool', pool.length) }], st.src, (v) => { st.src = v; upd(); }), count)) : count,
       h('div', { class: 'grid2' },
         field(t('mv_movie_title'), h('input', { class: 'text', value: st.title, placeholder: t('mv_untitled'), oninput: (e) => { st.title = e.target.value; } })),
         field(t('mv_movie_sub'), h('input', { class: 'text', value: st.subtitle, oninput: (e) => { st.subtitle = e.target.value; } }))),
       field(t('mv_theme'), themeGrid),
       h('div', { class: 'grid2' },
-        field(t('mv_pace'), segmented(['fast', 'medium', 'slow'].map((v) => ({ value: v, label: t(`mv_pace_${v}`) })), st.pace, (v) => { st.pace = v; })),
-        field(t('mv_format'), segmented(Object.keys(M.ASPECTS).slice(0, 4).map((k) => ({ value: k, label: k })), st.aspect, (v) => { st.aspect = v; }))),
+        field(t('mv_magic_len'), segmented([0, 30, 60, 180, 300, 600].map((v) => ({ value: v, label: v ? (v < 60 ? `${v} s` : `${v / 60} min`) : t('mv_len_auto') })), st.length, (v) => { st.length = v; })),
+        field(t('mv_pace'), segmented(['fast', 'medium', 'slow'].map((v) => ({ value: v, label: t(`mv_pace_${v}`) })), st.pace, (v) => { st.pace = v; }))),
       h('div', { class: 'grid2' },
-        field(t('mv_ending'), h('input', { class: 'text', value: st.ending, oninput: (e) => { st.ending = e.target.value; } })),
+        field(t('mv_format'), segmented(Object.keys(M.ASPECTS).slice(0, 4).map((k) => ({ value: k, label: k })), st.aspect, (v) => { st.aspect = v; })),
         field(t('mv_music'), h('select', { class: 'sel', onchange: (e) => { st.music = e.target.value; } },
-          h('option', { value: '' }, songs.length ? t('mv_no_music') : t('mv_no_music_lib')),
-          songs.slice(0, 200).map((s2) => h('option', { value: s2.path }, s2.title || s2.name)))))),
+          h('option', { value: 'auto' }, t('mv_music_auto')),
+          h('option', { value: '' }, t('mv_no_music')),
+          songs.slice(0, 300).map((s2) => h('option', { value: s2.path }, s2.title || s2.name))))),
+      h('div', { class: 'mv-magic-opts' },
+        chk('best', t('mv_magic_best'), t('mv_magic_best_hint')),
+        chk('beat', t('mv_beat_cut'), t('mv_magic_beat_hint')),
+        chk('silence', t('mv_remove_silence'), t('mv_magic_silence_hint')),
+        chk('follow', t('mv_reframe'), t('mv_magic_follow_hint')),
+        chk('titles', t('mv_magic_titles'), '')),
+      h('div', { class: 'grid2' },
+        field(t('mv_ending'), h('input', { class: 'text', value: st.ending, oninput: (e) => { st.ending = e.target.value; } })), h('span'))),
     footer: [
       btn(t('cancel'), '', () => m.close(), 'ghost'),
-      btn(t('mv_magic_go'), 'sparkles', async () => {
-        m.close();
-        const its = [];
-        for (const it of media) {
-          if (it.kind === 'video') { const md = await probe(it.path); its.push({ ...it, duration: md.duration, date: it.mtime || it.date || 0 }); } else its.push({ ...it, date: it.mtime || it.date || 0 });
-        }
-        const proj = M.magicMovie(its, { title: st.title || '', subtitle: st.subtitle, ending: st.ending, theme: st.theme, pace: st.pace, aspect: st.aspect });
-        if (st.music) { const a = await makeAudioFrom({ path: st.music, name: baseName(st.music) }, 'music', 0); proj.audio.push(a); M.fitAudio(proj, a); }
-        commit((p) => { Object.assign(p, proj); });
-        S.ui.name.value = S.p.name;
-        S.t = 0;
-        S.sel = null;
-        resizeStage();
-        renderLib();
-        renderInspector();
-        toast(t('mv_magic_done'), 'ok');
-        setTimeout(() => play(), 250);
-      }, 'primary'),
+      btn(opts.auto ? t('mv_auto_go') : t('mv_magic_go'), 'sparkles', () => { m.close(); runMagic(st, media()); }, 'primary'),
     ],
   });
+}
+
+async function runMagic(st, media) {
+  const prog = progressModal(t('mv_magic_working'));
+  try {
+    const pace = st.pace;
+    const segLen = pace === 'fast' ? 2.5 : pace === 'slow' ? 6.5 : 4;
+    const photoDur = pace === 'fast' ? 2.2 : pace === 'slow' ? 4.5 : 3.2;
+    const its = [];
+    for (const it of media) {
+      if (it.kind === 'video' && !it.duration) { const md = await probe(it.path); its.push({ ...it, duration: md.duration }); } else its.push({ ...it });
+      its.at(-1).date = it.mtime || it.date || 0;
+    }
+    const vids = its.filter((x) => x.kind === 'video'), photos = its.filter((x) => x.kind === 'photo');
+    // quanto tempo cada vídeo ganha
+    const target = st.length || 0;
+    const photoTotal = photos.length * photoDur;
+    const vidBudget = target ? Math.max(segLen * vids.length, target - photoTotal) : 0;
+    const totalSrc = vids.reduce((a, v) => a + Math.max(0.5, (v.out || v.duration || 0) - (v.in || 0)), 0) || 1;
+    let pDur = photoDur;
+    if (target && !vids.length && photos.length) pDur = M.clamp(target / photos.length, 1.2, 12);
+    for (let i = 0; i < vids.length && !prog.cancelled; i++) {
+      const v = vids[i];
+      const from = v.in || 0, to = v.out || v.duration || 0;
+      const srcLen = Math.max(0.5, to - from);
+      const share = target ? (vidBudget * srcLen) / totalSrc : Math.min(srcLen, segLen * (pace === 'slow' ? 3 : 2));
+      const n = Math.max(1, Math.round(share / segLen));
+      prog.set(i / Math.max(1, vids.length) * 0.8, `${t('mv_analyzing')} ${i + 1}/${vids.length} · ${v.name}`);
+      let segs = null;
+      if (st.silence) {
+        try { const an = await AN.analyze(v.path); segs = AN.soundRanges(an, from, to); } catch { /* segue */ }
+      }
+      if (st.best && srcLen > segLen * 1.3) {
+        try {
+          const hl = await AN.highlights(v.path, from, to, { segLen, count: n, onProgress: (k) => prog.set((i + k) / Math.max(1, vids.length) * 0.8) });
+          // com pausas removidas: mantém só a parte com som de cada destaque
+          segs = segs ? hl.flatMap(([a, b]) => segs.filter(([c, d]) => d > a && c < b).map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => b - a > 0.6) : hl;
+        } catch (err) { console.warn('highlights', err); }
+      }
+      if (!segs || !segs.length) segs = [[from, Math.min(to, from + (target ? Math.max(segLen, share) : Math.min(srcLen, segLen * 2)))]];
+      v.segments = segs;
+    }
+    if (prog.cancelled) return;
+    prog.set(0.85, t('mv_magic_building'));
+    const sorted = st.src === 'timeline' ? its.map((x, i) => ({ ...x, date: i })) : its;
+    const proj = M.magicMovie(sorted, { title: st.titles ? st.title : '', subtitle: st.subtitle, ending: st.titles ? st.ending : '', theme: st.theme, pace, aspect: st.aspect, photoDur: pDur });
+    proj.name = st.title || S.p.name;
+    proj.duck = true;
+    // música: escolhida, automática (biblioteca ou trilha do tema) ou nenhuma
+    let music = st.music;
+    if (music === 'auto') {
+      const th = M.THEMES[st.theme] || M.THEMES.simple;
+      try {
+        const dir = await soundDir();
+        const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+        const id = th.sound || 'pop';
+        const dur = Math.min(600, Math.max(10, Math.ceil(M.totalLength(proj) + 2)));
+        let file = `${dir}${sep}trilha-${id}-${dur}s.wav`;
+        if (!(await P().fs.exists?.(file).catch(() => false))) {
+          prog.set(0.9, t('mv_snd_making'));
+          const buf = await SND.render('bed', id, dur);
+          const dest = await P().fs.write(file, SND.toWav(buf));
+          if (typeof dest === 'string' && dest) file = dest;
+        }
+        music = file;
+      } catch (err) { console.warn('auto music', err); music = ''; }
+    }
+    if (music) { const a = await makeAudioFrom({ path: music, name: st.music === 'auto' ? t(`mv_bed_${(M.THEMES[st.theme] || {}).sound || 'pop'}`) : baseName(music) }, 'music', 0); proj.audio.push(a); M.fitAudio(proj, a); }
+    const keepAudio = st.src === 'timeline' ? S.p.audio.filter((a) => a.kind !== 'music') : [];
+    proj.audio.push(...keepAudio);
+    proj.overlays = st.src === 'timeline' ? (S.p.overlays || []) : [];
+    proj.markers = st.src === 'timeline' ? (S.p.markers || []) : [];
+    commit((p) => { Object.assign(p, proj); });
+    S.ui.name.value = S.p.name;
+    S.t = 0; S.sel = null;
+    resizeStage(); renderLib(); renderInspector();
+    prog.close();
+    const mus = S.p.audio.find((a) => a.kind === 'music');
+    if (st.beat && mus) { S.undo.pop(); await cutToBeat(mus); }
+    // formato diferente da maioria das mídias: acompanha o assunto
+    if (st.follow) {
+      const landscape = (M.ASPECTS[st.aspect] || [16, 9])[0] >= (M.ASPECTS[st.aspect] || [16, 9])[1];
+      const metas = await Promise.all(S.p.clips.filter((c) => c.kind === 'video').slice(0, 6).map((c) => probe(c.path).catch(() => ({}))));
+      const mism = metas.some((md) => md.w && md.h && (md.w >= md.h) !== landscape);
+      if (mism) { S.undo.pop(); await reframeAll(); }
+    }
+    toast(t('mv_magic_done_n', S.p.clips.length, fmtT(M.totalLength(S.p))), 'ok', 7000, [{ label: t('undo'), onClick: undo }]);
+    setTimeout(() => play(), 250);
+  } catch (err) {
+    console.error(err);
+    toast(t('mv_magic_fail'), 'warn', 6000);
+  } finally { prog.close(); }
 }
 
 // ---------- Exportar ----------
@@ -2018,7 +2192,7 @@ async function snapshotFrame() {
 
 // Para testes automatizados e o Assistente
 export const movieState = () => S;
-export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo, applyLayout, setTool, removeSilences, autoSync, cutToBeat, addAudio: async (it, kind, start) => { const a = await makeAudioFrom(it, kind, start); commit((p) => { p.audio.push(a); }); return a; } };
+export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo, applyLayout, setTool, removeSilences, autoSync, cutToBeat, reframeAll, runMagic, addAudio: async (it, kind, start) => { const a = await makeAudioFrom(it, kind, start); commit((p) => { p.audio.push(a); }); return a; } };
 
 // =====================================================================
 // Elementos sobre o vídeo, modelos prontos, desenho, captura de teclas e marcadores

@@ -294,31 +294,76 @@ export async function scanVideo(path, from, to, { step = 0.5, onProgress } = {})
   for (let tt = from; tt <= to + 1e-3; tt += step) {
     await seekTo(v, Math.min(tt, (v.duration || to) - 0.05));
     x.drawImage(v, 0, 0, W, H);
-    const d = x.getImageData(0, 0, W, H).data;
-    const lum = new Float32Array(W * H);
-    for (let i = 0; i < W * H; i++) lum[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
-    // saliência: borda + diferença do quadro anterior + tom de pele, pesado ao centro
-    let sx = 0, sy = 0, sw = 0, motion = 0, sharp = 0;
-    for (let y = 1; y < H - 1; y++) {
-      for (let xx = 1; xx < W - 1; xx++) {
-        const i = y * W + xx;
-        const gx = lum[i + 1] - lum[i - 1], gy = lum[i + W] - lum[i - W];
-        const edge = Math.hypot(gx, gy);
-        sharp += edge;
-        const diff = prev ? Math.abs(lum[i] - prev[i]) : 0;
-        motion += diff;
-        const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
-        const skin = r > 95 && g > 40 && b > 20 && r > g && r > b && r - Math.min(g, b) > 15 && Math.abs(r - g) > 15 ? 60 : 0;
-        const wgt = (edge * 0.6 + diff * 2.2 + skin) * (1 - 0.35 * Math.hypot((xx / W - 0.5) * 2, (y / H - 0.5) * 2) / 1.42);
-        sx += xx * wgt; sy += y * wgt; sw += wgt;
-      }
-    }
-    prev = lum;
-    out.push({ t: tt, x: sw ? sx / sw / W : 0.5, y: sw ? sy / sw / H : 0.5, motion: motion / (W * H), sharp: sharp / (W * H) });
+    const r = saliency(x, W, H, prev);
+    prev = r.lum;
+    out.push({ t: tt, x: r.x, y: r.y, motion: r.motion, sharp: r.sharp, bright: r.bright });
     onProgress?.((tt - from) / total);
   }
   v.removeAttribute('src'); try { v.load(); } catch { /* ok */ }
   return { w: v.videoWidth, h: v.videoHeight, samples: out };
+}
+
+// Centro de interesse de um quadro: bordas, movimento e tons de pele, pesados ao centro.
+function saliency(x, W, H, prev) {
+  const d = x.getImageData(0, 0, W, H).data;
+  const lum = new Float32Array(W * H);
+  let bright = 0;
+  for (let i = 0; i < W * H; i++) { lum[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114; bright += lum[i]; }
+  let sx = 0, sy = 0, sw = 0, motion = 0, sharp = 0;
+  for (let y = 1; y < H - 1; y++) {
+    for (let xx = 1; xx < W - 1; xx++) {
+      const i = y * W + xx;
+      const gx = lum[i + 1] - lum[i - 1], gy = lum[i + W] - lum[i - W];
+      const edge = Math.hypot(gx, gy);
+      sharp += edge;
+      const diff = prev ? Math.abs(lum[i] - prev[i]) : 0;
+      motion += diff;
+      const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+      const skin = r > 95 && g > 40 && b > 20 && r > g && r > b && r - Math.min(g, b) > 15 && Math.abs(r - g) > 15 ? 60 : 0;
+      const wgt = (edge * 0.6 + diff * 2.2 + skin) * (1 - 0.35 * Math.hypot((xx / W - 0.5) * 2, (y / H - 0.5) * 2) / 1.42);
+      sx += xx * wgt; sy += y * wgt; sw += wgt;
+    }
+  }
+  return { lum, x: sw ? sx / sw / W : 0.5, y: sw ? sy / sw / H : 0.5, motion: motion / (W * H), sharp: sharp / (W * H), bright: bright / (W * H) };
+}
+/** Centro do assunto numa foto (ou qualquer imagem desenhável). */
+export function subjectOfImage(img, iw, ih) {
+  const W = 96, H = Math.max(24, Math.round((96 * (ih || 9)) / (iw || 16)));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d', { willReadFrequently: true });
+  x.drawImage(img, 0, 0, W, H);
+  const r = saliency(x, W, H, null);
+  return { x: r.x, y: r.y };
+}
+/**
+ * Melhores momentos de um vídeo: movimento, nitidez, luz e som.
+ * Devolve trechos [início, fim] (segundos da fonte) em ordem cronológica.
+ */
+export async function highlights(path, from, to, { segLen = 4, count = 1, onProgress } = {}) {
+  const len = to - from;
+  if (len <= segLen * 1.15 || count <= 0) return [[from, Math.min(to, from + Math.max(segLen, len))]];
+  const step = Math.max(0.5, len / 60);
+  const scan = await scanVideo(path, from, to, { step, onProgress });
+  let an = null;
+  try { an = await analyze(path); } catch { /* sem som */ }
+  const S = scan.samples;
+  const z = (k) => { const v = S.map((q) => q[k]); const m = v.reduce((a, b) => a + b, 0) / v.length; const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length) || 1; return v.map((q) => (q - m) / sd); };
+  const zm = z('motion'), zs = z('sharp');
+  const score = S.map((q, i) => zm[i] * 0.45 + zs[i] * 0.35 + (an ? activityAt(an, q.t) * 0.6 : 0) - (q.bright < 28 ? 2 : 0) - (q.bright > 245 ? 1 : 0));
+  const win = Math.max(1, Math.round(segLen / step));
+  const cand = [];
+  for (let i = 0; i + win <= S.length; i++) {
+    let m = 0; for (let k = i; k < i + win; k++) m += score[k];
+    cand.push({ s: S[i].t, e: Math.min(to, S[i].t + segLen), v: m / win });
+  }
+  cand.sort((a, b) => b.v - a.v);
+  const picked = [];
+  for (const c of cand) {
+    if (picked.length >= count) break;
+    if (picked.some((p) => c.s < p.e + segLen * 0.3 && c.e > p.s - segLen * 0.3)) continue;
+    picked.push(c);
+  }
+  return picked.sort((a, b) => a.s - b.s).map((c) => [c.s, c.e]);
 }
 
 /** Suaviza a trajetória do assunto (câmera calma, sem tremer). */

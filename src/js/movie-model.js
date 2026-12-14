@@ -17,13 +17,23 @@ export const TITLE_BGS = ['night', 'sunset', 'ocean', 'forest', 'berry', 'gold',
 
 // Temas: aparência + transições + títulos + acabamento, num toque.
 export const THEMES = {
-  simple: { look: 'none', trans: 'cross', tdur: 0.7, title: 'clean', bg: 'night', letterbox: false, vignette: 0, grain: 0, font: 'sans' },
-  cinema: { look: 'cinema', trans: 'cross', tdur: 1.1, title: 'cinema', bg: 'black', letterbox: true, vignette: 0.35, grain: 0.12, font: 'serif' },
-  memories: { look: 'retro', trans: 'cross', tdur: 1.2, title: 'typewriter', bg: 'gold', letterbox: false, vignette: 0.45, grain: 0.22, font: 'mono' },
-  travel: { look: 'vivid', trans: 'push', tdur: 0.6, title: 'bold', bg: 'ocean', letterbox: false, vignette: 0.15, grain: 0, font: 'sans' },
-  party: { look: 'neon', trans: 'zoom', tdur: 0.4, title: 'neon', bg: 'berry', letterbox: false, vignette: 0.2, grain: 0, font: 'sans' },
-  classic: { look: 'bw', trans: 'black', tdur: 0.9, title: 'cinema', bg: 'black', letterbox: true, vignette: 0.5, grain: 0.3, font: 'serif' },
-  minimal: { look: 'cool', trans: 'wipe', tdur: 0.5, title: 'minimal', bg: 'white', letterbox: false, vignette: 0, grain: 0, font: 'sans' },
+  simple: { look: 'none', trans: 'cross', tdur: 0.7, title: 'clean', bg: 'night', letterbox: false, vignette: 0, grain: 0, font: 'sans', sound: 'pop' },
+  cinema: { look: 'cinema', trans: 'cross', tdur: 1.1, title: 'cinema', bg: 'black', letterbox: true, vignette: 0.35, grain: 0.12, font: 'serif', sound: 'epic' },
+  memories: { look: 'retro', trans: 'cross', tdur: 1.2, title: 'typewriter', bg: 'gold', letterbox: false, vignette: 0.45, grain: 0.22, font: 'mono', sound: 'lofi' },
+  travel: { look: 'vivid', trans: 'push', tdur: 0.6, title: 'bold', bg: 'ocean', letterbox: false, vignette: 0.15, grain: 0, font: 'sans', sound: 'travel', mix: ['push', 'whip', 'slide', 'zoom'] },
+  party: { look: 'neon', trans: 'zoom', tdur: 0.4, title: 'neon', bg: 'berry', letterbox: false, vignette: 0.2, grain: 0, font: 'sans', sound: 'pop', mix: ['zoom', 'flash', 'glitch', 'spin'] },
+  classic: { look: 'bw', trans: 'black', tdur: 0.9, title: 'cinema', bg: 'black', letterbox: true, vignette: 0.5, grain: 0.3, font: 'serif', sound: 'documentary' },
+  minimal: { look: 'cool', trans: 'wipe', tdur: 0.5, title: 'minimal', bg: 'white', letterbox: false, vignette: 0, grain: 0, font: 'sans', sound: 'ambient' },
+  wedding: { look: 'dream', trans: 'cross', tdur: 1.3, title: 'cinema', bg: 'sunset', letterbox: false, vignette: 0.3, grain: 0.05, font: 'serif', sound: 'romantic', mix: ['cross', 'leak', 'heart', 'cross'] },
+  sports: { look: 'vivid', trans: 'whip', tdur: 0.35, title: 'bold', bg: 'berry', letterbox: false, vignette: 0.1, grain: 0, font: 'sans', sound: 'sports', mix: ['whip', 'zoomBlur', 'flash', 'shake'] },
+  documentary: { look: 'teal', trans: 'cross', tdur: 1, title: 'lower', bg: 'black', letterbox: true, vignette: 0.25, grain: 0.08, font: 'serif', sound: 'documentary' },
+  nature: { look: 'warm', trans: 'cross', tdur: 1.4, title: 'minimal', bg: 'forest', letterbox: false, vignette: 0.2, grain: 0.04, font: 'sans', sound: 'ambient', mix: ['cross', 'blur', 'dissolve'] },
+  kids: { look: 'vivid', trans: 'heart', tdur: 0.6, title: 'bold', bg: 'sunset', letterbox: false, vignette: 0, grain: 0, font: 'round', sound: 'cartoon', mix: ['heart', 'star', 'circle', 'slideUp'] },
+  vintage: { look: 'sepia', trans: 'burn', tdur: 0.9, title: 'typewriter', bg: 'gold', letterbox: false, vignette: 0.5, grain: 0.35, font: 'mono', sound: 'lofi' },
+  social: { look: 'vivid', trans: 'zoom', tdur: 0.3, title: 'neon', bg: 'berry', letterbox: false, vignette: 0.1, grain: 0, font: 'sans', sound: 'pop', mix: ['zoom', 'whip', 'glitch', 'slideUp', 'pushUp'] },
+  epic: { look: 'drama', trans: 'black', tdur: 1, title: 'cinema', bg: 'black', letterbox: true, vignette: 0.4, grain: 0.15, font: 'serif', sound: 'epic', mix: ['black', 'flash', 'zoomBlur'] },
+  horror: { look: 'drama', trans: 'glitch', tdur: 0.6, title: 'typewriter', bg: 'black', letterbox: true, vignette: 0.6, grain: 0.3, font: 'mono', sound: 'horror', mix: ['glitch', 'black', 'flash', 'shake'] },
+  corporate: { look: 'cool', trans: 'slide', tdur: 0.6, title: 'lower', bg: 'ocean', letterbox: false, vignette: 0, grain: 0, font: 'sans', sound: 'corporate', mix: ['slide', 'push', 'wipe'] },
 };
 
 let seq = 1;
@@ -210,11 +220,11 @@ export function applyTheme(p, id) {
   p.vignette = th.vignette;
   p.grain = th.grain;
   p.font = th.font;
-  for (const c of p.clips) {
-    c.trans = { type: th.trans, dur: th.tdur };
+  p.clips.forEach((c, i) => {
+    c.trans = { type: th.mix ? th.mix[i % th.mix.length] : th.trans, dur: th.tdur };
     if (c.kind === 'title') { c.bg = th.bg; if (c.text) c.text.style = c.text.style === 'credits' ? 'credits' : th.title; }
     else if (c.text) c.text.style = th.title;
-  }
+  });
 }
 
 // ---------- Trilhas de áudio (música e narração) ----------
@@ -284,7 +294,16 @@ export function magicMovie(items, opts = {}) {
     p.clips.push(makeClip({ kind: 'title', title: opts.title, sub: opts.subtitle || '' }, { style: th.title, bg: th.bg, dur: 3.5, trans: th.trans, tdur: th.tdur }));
   }
   for (const it of sorted) {
-    const c = makeClip(it, { dur: photoDur, maxLen: vidMax, trans: th.trans, tdur: th.tdur });
+    // vídeos com melhores momentos já escolhidos viram um clipe por trecho
+    if (it.kind === 'video' && Array.isArray(it.segments) && it.segments.length) {
+      for (const [a, b] of it.segments) {
+        const c = makeClip(it, { trans: th.trans, tdur: th.tdur });
+        c.in = a; c.out = b;
+        p.clips.push(c);
+      }
+      continue;
+    }
+    const c = makeClip(it, { dur: it.kind === 'photo' ? (opts.photoDur || photoDur) : photoDur, maxLen: vidMax, trans: th.trans, tdur: th.tdur });
     p.clips.push(c);
   }
   if (opts.ending) {
