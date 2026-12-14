@@ -836,6 +836,40 @@ ipcMain.on('drag:start', (e, { files, icon }) => {
 
 handle('shell:open', (url) => { if (/^(https?:|mailto:)/.test(url)) shell.openExternal(url); });
 
+// Ida e volta com o programa de áudio do usuário (onde ficam os plugins VST/AU/LV2 dele):
+// o trecho vai num WAV temporário, o programa abre, e a página recarrega quando ele é salvo.
+const EXT_DIR = path.join(os.tmpdir(), 'gcp-fluid-externo');
+handle('ext:temp', (name) => {
+  fs.mkdirSync(EXT_DIR, { recursive: true });
+  const safe = String(name || 'audio').replace(/[^\w\-. ]+/g, '_').slice(0, 80) || 'audio';
+  return path.join(EXT_DIR, `${safe}-${Date.now().toString(36)}.wav`);
+});
+handle('ext:pick-app', async () => {
+  const mac = process.platform === 'darwin', winOS = process.platform === 'win32';
+  const r = await dialog.showOpenDialog(win, {
+    defaultPath: mac ? '/Applications' : winOS ? (process.env.ProgramFiles || 'C:\\Program Files') : '/usr/bin',
+    properties: ['openFile'],
+    filters: winOS ? [{ name: 'Programas', extensions: ['exe', 'lnk', 'bat', 'cmd'] }] : [],
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+handle('ext:open-with', async (file, appPath) => {
+  const f = path.resolve(String(file || ''));
+  if (!f.startsWith(EXT_DIR + path.sep) || !fs.existsSync(f)) return { ok: false, error: 'file' };
+  if (!appPath) { const err = await shell.openPath(f); return { ok: !err, error: err || undefined }; }
+  const { spawn } = require('node:child_process');
+  try {
+    const child = process.platform === 'darwin' && /\.app\/?$/.test(appPath)
+      ? spawn('open', ['-a', appPath, f], { detached: true, stdio: 'ignore' })
+      : process.platform === 'win32' && /\.(bat|cmd|lnk)$/i.test(appPath)
+        ? spawn(`"${appPath}"`, [`"${f}"`], { detached: true, stdio: 'ignore', shell: true, windowsVerbatimArguments: true })
+        : spawn(appPath, [f], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return { ok: true };
+  } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+});
+
 // Impressão e PDF: uma janela oculta recebe a página pronta e imprime ou gera o PDF.
 async function withPrintWindow(html, fn) {
   const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });

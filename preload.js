@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('prisma', {
   testShot: call('test:shot'),
   print: { print: call('print:print'), pdf: call('print:pdf') },
   open: call('shell:open'),
+  ext: { temp: call('ext:temp'), pickApp: call('ext:pick-app'), openWith: call('ext:open-with') },
   setDefaultViewer: call('system:set-default-viewer'),
   pathFor: (file) => { try { return webUtils.getPathForFile(file) || null; } catch { return null; } },
 });

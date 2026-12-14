@@ -869,6 +869,7 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
         btn(t('save_as'), 'download', () => doSave(true), 'sm'),
         btn(t('as_tab_transcribe'), 'type', () => setTab('transcribe'), 'sm ghost'),
         S.markers.length || S.splits.length ? btn(t('as_split_files'), 'columns', () => splitToFiles(), 'sm ghost', t('as_split_files_hint')) : null,
+        P().ext ? btn(S.sel ? t('as_ext_sel') : t('as_ext'), 'plug', () => externalEdit(), 'sm ghost', t('as_ext_hint')) : null,
         S.path ? btn(t('wa_share'), 'whatsapp', () => import('./whatsapp.js').then((W) => W.shareFiles([S.path])), 'sm ghost') : null)));
 
     // --- desenho (cores fixas de alto contraste, independentes do tema) ---
@@ -1189,6 +1190,66 @@ export function openAudioStudio({ file = null, files = null, tab = null, onSaved
         ins[2].value = S.sel ? AM.fmtPrecise(S.sel[1] - S.sel[0], b.sr) : '';
       }
     }
+    // Plugins externos (VST, AU, LV2…): o trecho vai para o programa de áudio do usuário
+    // e volta sozinho quando ele salva o arquivo, substituindo o trecho (com Desfazer).
+    async function externalEdit() {
+      const KEY = 'gcp-ext-audio-app';
+      let appPath = localStorage.getItem(KEY);
+      if (appPath == null) {
+        const choice = await new Promise((resolve) => {
+          const md = modal({
+            title: t('as_ext_title'),
+            body: h('div', { class: 'col gap' }, h('p', {}, t('as_ext_intro')), h('p', { class: 'muted small' }, t('as_ext_how'))),
+            footer: [
+              btn(t('cancel'), '', () => { md.close(); resolve(null); }, 'ghost'),
+              btn(t('as_ext_default'), 'external', () => { md.close(); resolve(''); }, 'ghost'),
+              btn(t('as_ext_pick'), 'folder', async () => { const a = await P().ext.pickApp(); if (a) { md.close(); resolve(a); } }, 'primary'),
+            ],
+          });
+        });
+        if (choice == null) return;
+        appPath = choice;
+        localStorage.setItem(KEY, appPath);
+      }
+      stopPlayback();
+      const range0 = S.sel ? [...S.sel] : null;
+      const src = range0 ? F.slice(output(), range0[0], range0[1]) : output();
+      const tmp = await P().ext.temp(`${S.name || 'audio'}${range0 ? '-trecho' : ''}`);
+      await P().fs.write(tmp, F.encodeWav(src, 24));
+      const st0 = await P().fs.stat(tmp).catch(() => null);
+      const r = await P().ext.openWith(tmp, appPath || '');
+      if (!r?.ok) { toast(t('as_ext_fail'), 'error', 6000, [{ label: t('as_ext_change'), onClick: () => { localStorage.removeItem(KEY); externalEdit(); } }]); return; }
+      toast(t('as_ext_waiting'), 'info', 9000, [{ label: t('as_ext_change'), onClick: () => { localStorage.removeItem(KEY); toast(t('as_ext_changed'), 'info'); } }]);
+      // Acompanha o arquivo: quando o programa salvar (e o tamanho parar de mudar), recarrega.
+      let last = st0 ? `${st0.mtime}|${st0.size}` : '', stable = 0, stopped = false;
+      const started = Date.now();
+      const tick = async () => {
+        if (stopped || !S.buf) return;
+        if (Date.now() - started > 3 * 3600e3) return;
+        const st = await P().fs.stat(tmp).catch(() => null);
+        const sig = st ? `${st.mtime}|${st.size}` : '';
+        if (st && sig !== (st0 ? `${st0.mtime}|${st0.size}` : '')) {
+          if (sig === last) stable++; else { stable = 0; last = sig; }
+          if (stable >= 1) {
+            stopped = true;
+            try {
+              const back = await decodeFile(tmp);
+              const clip = back.sr === S.buf.sr ? back : F.resample(back, S.buf.sr);
+              apply((buf) => (range0 ? F.insert(F.cut(buf, range0[0], range0[1]), range0[0], clip) : F.matchChannels(clip, buf.ch.length)), {
+                keepSel: false,
+                after: () => { if (range0) S.sel = [range0[0], Math.min(range0[0] + F.length(clip), F.length(S.buf))]; },
+              });
+              toast(t('as_ext_back'), 'ok', 6000, [{ label: t('undo'), onClick: () => undo() }, { label: t('as_ext_again'), onClick: () => externalEdit() }]);
+            } catch (err) { toast(err.message || String(err), 'error'); }
+            return;
+          }
+        }
+        setTimeout(tick, 1500);
+      };
+      setTimeout(tick, 1500);
+      cleanups.push(() => { stopped = true; });
+    }
+
     // Salva cada trecho (entre divisões e marcadores) como um arquivo separado.
     async function splitToFiles() {
       const cuts = [...new Set([0, ...S.splits, ...S.markers.map((mk) => mk.t), N])].sort((x, y) => x - y);
