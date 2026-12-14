@@ -114,6 +114,7 @@ export function openChordEditorWindow({ title, text, onSave, renderPreview }) {
         h('small', { class: 'muted grow' }, t('mus_cifra_hint')),
         btn('−½', '', () => shift(-1), 'ghost xs', t('cse_tone_down')),
         btn('+½', '', () => shift(1), 'ghost xs', t('cse_tone_up')),
+        btn(t('tun_title'), 'activity', () => import('./tuner.js').then((T) => T.openTuner()), 'ghost xs', t('tun_hint_short')),
         btn(t('cse_clean'), 'zap', () => { ta.value = ta.value.replace(/\t/g, '    ').replace(/[  ]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(); upd(); }, 'ghost xs')),
       h('div', { class: 'cse-split' }, ta, prev)),
     footer: [btn(t('cancel'), '', () => md.close(), 'ghost'), btn(t('save'), 'check', doSave, 'primary')],

@@ -3,6 +3,14 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.4] - 2026-12-14
+
+### Cifras e acordes
+- **Afinador por cordas** nas cifras e no editor de cifras: ouve o microfone, mostra a nota, o ponteiro em cents e diz se é para **apertar ou afrouxar**; reconhece a corda sozinho (ou escolha a corda) e marca cada corda afinada.
+- Instrumentos e afinações: **violão/guitarra** (padrão, Drop D, meio tom e um tom abaixo, DADGAD, abertas em Sol e Mi), **contrabaixo** (4 e 5 cordas, Drop D), **ukulele**, **cavaquinho** e **violino**, com calibração do Lá (A4).
+- **Som de referência real** de cada corda: **violão**, **guitarra** ou **diapasão**, gerados no próprio app com afinação exata.
+- **Números das casas** em todos os diagramas de acordes (também no modo canhoto) e pestana mostrada só quando ela existe de verdade.
+
 ## [2.5.3] - 2026-12-14
 
 ### Editor de Filmes

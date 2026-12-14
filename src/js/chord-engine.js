@@ -157,14 +157,23 @@ export function chordDiagram(name, opts = {}) {
   const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
   let svg = `<svg viewBox="0 0 110 132" width="110" height="132" xmlns="http://www.w3.org/2000/svg" class="chord-svg">`;
   svg += `<text x="55" y="15" text-anchor="middle" fill="currentColor" font-size="13" font-weight="800">${esc(opts.label || name)}</text>`;
-  if (baseFret > 1) svg += `<text x="${lefty ? 100 : 4}" y="44" fill="currentColor" font-size="10" opacity="0.75" text-anchor="${lefty ? 'end' : 'start'}">${baseFret}ª</text>`;
-  else svg += `<line x1="20" y1="30" x2="95" y2="30" stroke="currentColor" stroke-width="3"/>`;
+  if (baseFret === 1) svg += `<line x1="20" y1="30" x2="95" y2="30" stroke="currentColor" stroke-width="3"/>`;
+  // Número de cada casa ao lado do braço (do lado oposto ao da mão que faz os acordes no canhoto).
+  if (opts.fretNumbers !== false) {
+    const lx = lefty ? 104 : 9;
+    for (let f = 0; f < 4; f++) {
+      const num = baseFret + f;
+      svg += `<text x="${lx}" y="${30 + (f + 0.5) * 20 + 3.5}" text-anchor="middle" fill="currentColor" font-size="${f === 0 ? 10 : 9}" font-weight="${f === 0 ? 800 : 500}" opacity="${f === 0 ? 0.9 : 0.55}">${num}</text>`;
+    }
+  }
   for (let f = 0; f <= 4; f++) svg += `<line x1="20" y1="${30 + f * 20}" x2="95" y2="${30 + f * 20}" stroke="currentColor" stroke-opacity="0.35" stroke-width="1"/>`;
   // Pestana
   const barre = opts.barre ?? (() => {
     const at = frets.filter((f) => f === minF && f > 0).length;
     const i0 = frets.indexOf(minF);
-    return at >= 2 && i0 >= 0 && frets.slice(i0).every((f) => f < 0 || f >= minF) ? minF : 0;
+    const firstPlayed = frets.findIndex((f) => f >= 0);
+    // Pestana: 3+ cordas na mesma casa, ou 2+ começando pela corda mais grave tocada (ex.: Fá, Si menor).
+    return (at >= 3 || (at >= 2 && i0 === firstPlayed)) && i0 >= 0 && frets.slice(i0).every((f) => f < 0 || f >= minF) ? minF : 0;
   })();
   if (barre) {
     const idx = frets.map((f, i) => (f === barre ? i : -1)).filter((i) => i >= 0);
