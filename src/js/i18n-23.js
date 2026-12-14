@@ -2,6 +2,7 @@
 // Player para audiófilos (fila, reprodução contínua sem intervalos, Hi-Fi), Editor de Tags,
 // Diagnóstico de metadados, importação de USB/HD externo e cifras importadas de verdade.
 const ROWS = {
+  vid_preparing: ["Preparando o vídeo…", "Preparing the video…", "Preparando el vídeo…"],
   mode_nothing: ["Nada para abrir nesta seção", "Nothing to open in this section", "Nada que abrir en esta sección"],
   dirs_videos: ["Vídeos baixados (filmes e séries)", "Downloaded videos (movies and series)", "Vídeos descargados (películas y series)"],
   dirs_default_vid: ["Padrão: Vídeos/GCP-Fluid P2P", "Default: Videos/GCP-Fluid P2P", "Predeterminado: Vídeos/GCP-Fluid P2P"],

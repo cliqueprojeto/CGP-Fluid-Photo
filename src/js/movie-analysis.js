@@ -273,7 +273,7 @@ function seekTo(v, tt) {
 async function openVideo(path) {
   const v = document.createElement('video');
   v.crossOrigin = 'anonymous'; v.muted = true; v.preload = 'auto'; v.playsInline = true;
-  v.src = P().mediaURL(path);
+  v.src = P().playURL ? await P().playURL(path).catch(() => P().mediaURL(path)) : P().mediaURL(path);
   await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video')); setTimeout(res, 8000); });
   return v;
 }

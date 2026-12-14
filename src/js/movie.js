@@ -2,6 +2,12 @@
 // transições, títulos animados, temas, música com abaixamento automático,
 // narração, formatos 16:9 / 9:16 / 1:1 e exportação direta em vídeo.
 import { h, iconEl, iconBtn, btn, modal, field, toast, contextMenu, segmented, slider, toggle, confirmDialog, onBack, labelIcons } from './ui.js';
+// No Android vídeos e áudios tocam a partir de um Blob do arquivo (ver android.js).
+function srcFor(el, path) {
+  const P0 = window.prisma;
+  if (!P0?.playURL) { el.src = P0.mediaURL(path); return; }
+  P0.playURL(path).then((u) => { el.src = u; }).catch(() => { el.src = P0.mediaURL(path); });
+}
 import { t } from './i18n.js';
 import { VIDEO_PRESETS, isVideo, isAudio, fmtTimecode } from './media.js';
 import * as M from './movie-model.js';
@@ -46,7 +52,7 @@ function probe(path, tag = 'video') {
     const tm = setTimeout(() => done({ duration: 0, w: 0, h: 0 }), 10000);
     el.onloadedmetadata = () => done({ duration: Number.isFinite(el.duration) ? el.duration : 0, w: el.videoWidth || 0, h: el.videoHeight || 0 });
     el.onerror = () => done({ duration: 0, w: 0, h: 0 });
-    el.src = P().mediaURL(path);
+    srcFor(el, path);
   });
   metaCache.set(path, pr);
   return pr;
@@ -81,7 +87,7 @@ function thumbURL(c) {
         v.onloadedmetadata = () => { try { v.currentTime = Math.min(1, (v.duration || 2) * 0.2); } catch { resolve(null); } };
         v.onseeked = () => { clearTimeout(tm); resolve(v); };
         v.onerror = () => { clearTimeout(tm); resolve(null); };
-        v.src = P().mediaURL(c.path);
+        srcFor(v, c.path);
       });
     } else src = await loadBitmap(c.path);
     if (!src) return '';
@@ -132,7 +138,7 @@ function videoEl(c) {
   el.preload = 'auto';
   el.playsInline = true;
   el._path = c.path;
-  el.src = P().mediaURL(c.path);
+  srcFor(el, c.path);
   el.addEventListener('seeked', requestRender);
   el.addEventListener('loadeddata', requestRender);
   routeEl(el);
@@ -146,7 +152,7 @@ function audioEl(a) {
   el.crossOrigin = 'anonymous';
   el.preload = 'auto';
   el._path = a.path;
-  el.src = P().mediaURL(a.path);
+  srcFor(el, a.path);
   routeEl(el);
   S.auds.set(a.id, el);
   return el;

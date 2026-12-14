@@ -3,6 +3,12 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.9] - 2026-12-14
+
+### Android: vídeos do celular voltam a tocar
+- O player de vídeo, o Editor de Filmes e a análise de vídeo passam a carregar o arquivo direto na página antes de tocar, o mesmo método do GCP-Video Editor. Some o aviso "Este formato de vídeo não é suportado nativamente neste aparelho" para os vídeos gravados no próprio celular.
+- Aviso "Preparando o vídeo…" enquanto o arquivo é carregado.
+
 ## [2.5.8] - 2026-12-14
 
 ### Galeria, Visualizar e Editar seguem o tipo de mídia em todas as seções

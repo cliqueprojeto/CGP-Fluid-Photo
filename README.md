@@ -285,6 +285,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **2.5.9** (14/12/2026) | 📱 Android | **Vídeos do celular voltam a tocar** no player e no Editor de Filmes (arquivo carregado na página antes de tocar). |
 | **2.5.8** (14/12/2026) | 💻 Desktop · 📱 Android | Modos **Galeria, Visualizar e Editar seguem o tipo de mídia** em todas as seções (vídeo → player e Editor de Filmes; música → player detalhado e editor da faixa; fotos → visualizador e editor); Editor de Filmes com **nomes visíveis** nas ferramentas e no botão Painéis e layout. |
 | **2.5.7** (14/12/2026) | 💻 Desktop | **Legendas e áudio nos vídeos:** legendas ao lado do vídeo e embutidas ligadas no idioma do app, **busca de legendas na internet** com as exatas em destaque, ajuste de sincronia e troca da faixa de áudio (dublado/original). |
 | **2.5.6** (14/12/2026) | 💻 Desktop · 📱 Android | **Pendrive e HD externo** nos dois sentidos: importar escolhendo pastas e arquivos e **enviar álbuns e músicas** organizados por Artista/Álbum; **segundo plano na bandeja** com a música tocando; pastas da biblioteca configuráveis (HD/SSD externo). |

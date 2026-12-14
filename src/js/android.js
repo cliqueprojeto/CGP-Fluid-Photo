@@ -11,6 +11,23 @@
   const listeners = new Map();
   const ORIGIN = location.origin;
 
+  const blobCache = new Map(); // caminho -> Promise<url>
+  function blobURL(p) {
+  const key = String(p || '');
+  if (blobCache.has(key)) { const v = blobCache.get(key); blobCache.delete(key); blobCache.set(key, v); return v; }
+  const pr = fetch(`${ORIGIN}/__fs/read?p=${encodeURIComponent(key)}`)
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); })
+    .then((b) => URL.createObjectURL(b))
+    .catch((e) => { blobCache.delete(key); throw e; });
+  blobCache.set(key, pr);
+  while (blobCache.size > 3) {
+    const [k, old] = blobCache.entries().next().value;
+    blobCache.delete(k);
+    old.then((u) => setTimeout(() => URL.revokeObjectURL(u), 60000)).catch(() => {});
+  }
+  return pr;
+}
+
   // Bytes que vêm do Java ficam num endereço local e são lidos uma vez.
   async function hydrate(v) {
     if (Array.isArray(v)) return Promise.all(v.map(hydrate));
@@ -137,6 +154,9 @@
       exists: call('fs.exists'),
     },
     mediaURL: (p) => `${ORIGIN}/__fs/read?p=${encodeURIComponent(String(p || ''))}`,
+    // Vídeos: o player do Android não toca o endereço interceptado; o arquivo vira um Blob
+    // na própria página (como no GCP-Video Editor) e toca daí. Guarda os 3 últimos.
+    playURL: (p) => blobURL(p),
     // Miniatura nativa (quadro de vídeo ou imagem reduzida, inclusive HEIC/DNG).
     thumbURL: (p, s = 360) => `${ORIGIN}/__fs/thumb?s=${s}&p=${encodeURIComponent(String(p || ''))}`,
     logError: call('log.error'),

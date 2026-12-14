@@ -14,6 +14,14 @@ export const AUDIO_EXT = ['mp3', 'flac', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4
 const VIDEO_SET = new Set(VIDEO_EXT);
 const AUDIO_SET = new Set(AUDIO_EXT);
 
+// Endereço que o <video> consegue tocar: no Android, um Blob do arquivo (ver android.js).
+export const needsBlobPlayback = () => !!window.prisma?.playURL;
+export async function playableURL(path) {
+  const P = window.prisma;
+  if (P?.playURL) { try { return await P.playURL(path); } catch { /* tenta o endereço direto */ } }
+  return P?.mediaURL?.(path) || '';
+}
+
 export function extOf(name) {
   const s = String(name || '').split('?')[0];
   const i = s.lastIndexOf('.');
@@ -460,8 +468,17 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
   const wasPlaying = reuse ? !activeVideo.video.paused : mode === 'viewer';
   if (activeVideo) closeVideoView();
 
-  const url = window.prisma?.mediaURL?.(item.path) || '';
-  const video = h('video', { class: 'vid-el', src: url, playsInline: true, preload: 'auto', crossOrigin: 'anonymous' });
+  const url = needsBlobPlayback() ? '' : (window.prisma?.mediaURL?.(item.path) || '');
+  const video = h('video', { class: 'vid-el', ...(url ? { src: url } : {}), playsInline: true, preload: 'auto', crossOrigin: 'anonymous' });
+  if (!url) {
+    const wait = busy(t('vid_preparing'));
+    playableURL(item.path).then((u) => {
+      wait.done();
+      if (!video.isConnected && activeVideo?.video !== video) return;
+      video.src = u;
+      if (wasPlaying) video.play().catch(() => {});
+    }).catch(() => wait.done());
+  }
   const textPreview = h('div', { class: 'vid-text-ov', hidden: true });
   const transOverlay = h('div', { class: 'vid-trans-ov' });
   const viewport = h('div', {
@@ -1144,7 +1161,7 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
   video.ontimeupdate = () => { if (mode !== 'edit') syncUI(); };
   video.onplay = () => { st.playing = true; syncUI(); rafId = requestAnimationFrame(tickPlay); };
   video.onpause = () => { syncUI(); };
-  video.onerror = () => toast(t('vid_unsupported'), 'warn', 6000);
+  video.onerror = () => { if (video.getAttribute('src')) toast(t('vid_unsupported'), 'warn', 6000); };
 
   wrap.replaceChildren(h('div', { class: `vid-shell ${mode}` }, viewport, controls, editorHost));
   wrap.hidden = false;
