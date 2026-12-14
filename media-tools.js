@@ -607,6 +607,24 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     return { ok: true, output: out };
   });
 
+  // Som mono em baixa taxa (PCM 16 bits) para análises do Editor de Filmes: fala, silêncio, ritmo e sincronia.
+  handle('audio:pcm', async (filePath, rate = 8000) => {
+    const ff = findFfmpeg();
+    if (!ff || typeof filePath !== 'string') return null;
+    const sr = Math.max(2000, Math.min(16000, Number(rate) || 8000));
+    return new Promise((resolve) => {
+      const chunks = [];
+      let size = 0;
+      const child = cp.spawn(ff, ['-v', 'error', '-i', filePath, '-vn', '-ac', '1', '-ar', String(sr), '-t', '10800', '-f', 's16le', 'pipe:1'], HIDDEN);
+      child.stdout.on('data', (d) => { size += d.length; if (size < 400 * 1024 * 1024) chunks.push(d); });
+      child.on('error', () => resolve(null));
+      child.on('close', () => {
+        const buf = Buffer.concat(chunks);
+        resolve(buf.length ? { rate: sr, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.length) } : null);
+      });
+    });
+  });
+
   // Informações técnicas pelo ffmpeg (formatos que o leitor em JS não cobre).
   handle('audio:probe', async (filePath) => {
     const ff = findFfmpeg();

@@ -7,6 +7,7 @@ import { VIDEO_PRESETS, isVideo, isAudio, fmtTimecode } from './media.js';
 import * as M from './movie-model.js';
 import * as FX from './movie-fx.js';
 import * as SND from './movie-sound.js';
+import * as AN from './movie-analysis.js';
 import { iconSVGDoc } from './icons.js';
 
 FX.setIconSource(iconSVGDoc);
@@ -437,6 +438,8 @@ function syncMedia(tt, playing) {
   const fr = M.frameAt(S.p, tt, S.L);
   const active = new Set();
   let clipAudio = false;
+  let speech = null;
+  const anOf = (path) => AN.want(path, onAnalysis);
   fr.layers.forEach((ly, i) => {
     const c = ly.clip;
     if (c.kind !== 'video') return;
@@ -445,7 +448,14 @@ function syncMedia(tt, playing) {
     const want = M.sourceTime(c, ly.local);
     const rate = M.clamp(c.speed || 1, 0.25, 4);
     if (el.playbackRate !== rate) el.playbackRate = rate;
-    const g = M.clipGainAt(c, ly, fr.trans, fr.layers.length === 2 ? (i === 0 ? 'from' : 'to') : '') * ((S.p.master ?? 100) / 100);
+    let g = M.clipGainAt(c, ly, fr.trans, fr.layers.length === 2 ? (i === 0 ? 'from' : 'to') : '') * ((S.p.master ?? 100) / 100);
+    if (g > 0.01 && (S.p.duck || c.gate)) {
+      const an = anOf(c.path);
+      if (an) {
+        if (c.gate) g *= M.clamp(AN.activityAt(an, want) * 1.2, 0, 1);
+        if (S.p.duck) speech = Math.max(speech ?? 0, AN.speechAt(an, want));
+      }
+    }
     if (g > 0.01) clipAudio = true;
     setGain(el, g);
     if (playing) {
@@ -469,11 +479,20 @@ function syncMedia(tt, playing) {
   }
   for (const [id, el] of S.vids) if (!active.has(id) && !el.paused) el.pause();
   const voice = S.p.audio.some((a) => a.kind === 'voice' && tt >= a.start && tt < a.start + a.len);
+  if (S.p.duck) {
+    for (const a of S.p.audio) {
+      if (a.kind !== 'voice' || tt < a.start || tt >= a.start + a.len) continue;
+      const an = anOf(a.path);
+      if (an) speech = Math.max(speech ?? 0, AN.speechAt(an, a.in + tt - a.start));
+      else speech = 1;
+    }
+  }
   for (const a of S.p.audio) {
     const el = audioEl(a);
     const local = tt - a.start;
     const inside = local >= 0 && local < a.len;
-    setGain(el, M.audioGainAt(S.p, a, tt, { voice, clipAudio }) * ((S.p.master ?? 100) / 100));
+    const an2 = a.gate && inside ? anOf(a.path) : null;
+    setGain(el, M.audioGainAt(S.p, a, tt, { voice, clipAudio, speech, activity: an2 ? AN.activityAt(an2, a.in + local) : null }) * ((S.p.master ?? 100) / 100));
     if (playing && inside) {
       const want = a.in + local;
       if (el.paused) { el.currentTime = want; el.play().catch(() => {}); } else if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want;
@@ -709,6 +728,115 @@ function splitHere() {
   commit((p) => { idx = M.splitAt(p, S.t); });
   if (idx < 0) { S.undo.pop(); toast(t('mv_split_edge'), 'info', 1800); return; }
   select('clip', S.p.clips[idx].id);
+}
+
+// ---------- Som: análise, forma de onda, silêncios, sincronia e ritmo ----------
+function onAnalysis() { if (!S) return; requestRender(); renderTimelineSoon(); }
+const autoWave = () => !!P()?.audio?.pcm; // no computador a análise é rápida; no celular, só sob pedido
+function waveEl(path, from, len, wpx, hpx, force = false) {
+  const an = AN.analyzed(path) || (force || autoWave() ? AN.want(path, onAnalysis) : null);
+  if (!an || !an.wave) return null;
+  const w = Math.max(4, Math.min(4000, Math.round(wpx))), hh = Math.max(8, hpx);
+  const cv = canvas2(w, hh);
+  cv.className = 'mv-wave';
+  const x = cv.getContext('2d');
+  const cols = an.wave.length, k = cols / an.dur;
+  x.fillStyle = 'rgba(255,255,255,.55)';
+  for (let px = 0; px < w; px++) {
+    const sec = from + (px / w) * len;
+    const v = an.wave[Math.min(cols - 1, Math.max(0, Math.floor(sec * k)))] || 0;
+    const bh = Math.max(1, v * (hh - 2));
+    x.fillRect(px, (hh - bh) / 2, 1, bh);
+  }
+  return cv;
+}
+async function busyAnalyze(path) {
+  const tm = setTimeout(() => toast(t('mv_analyzing'), 'info', 4000), 400);
+  try { return await AN.analyze(path); } catch { toast(t('mv_analyze_fail'), 'warn', 5000); return null; } finally { clearTimeout(tm); }
+}
+// Corta as pausas do clipe: vira vários clipes só com as partes com som (cortes secos).
+async function removeSilences(c) {
+  if (!c || c.kind !== 'video') return;
+  const an = await busyAnalyze(c.path);
+  if (!an || !S) return;
+  const rs = AN.soundRanges(an, c.in || 0, c.out || an.dur);
+  const kept = rs.reduce((s2, [a, b]) => s2 + b - a, 0);
+  const before = (c.out || an.dur) - (c.in || 0);
+  if (!rs.length || before - kept < 0.4) { toast(t('mv_no_silence'), 'info', 3500); return; }
+  commit((p) => {
+    const i = p.clips.findIndex((x) => x.id === c.id);
+    if (i < 0) return;
+    const orig = p.clips[i];
+    const parts = rs.map(([a, b], k) => ({ ...JSON.parse(JSON.stringify(orig)), id: M.newId('c'), in: a, out: b, trans: k < rs.length - 1 ? { type: 'none', dur: orig.trans?.dur ?? 0.8 } : { ...orig.trans } }));
+    p.clips.splice(i, 1, ...parts);
+  });
+  toast(t('mv_silence_removed', rs.length, fmtT(before - kept)), 'ok', 6000, [{ label: t('undo'), onClick: undo }]);
+}
+// Sincroniza um áudio gravado à parte (microfone, gravador) com o som do vídeo da câmera.
+async function autoSync(a) {
+  if (!a) return;
+  const s0 = S.L.find((x) => x.clip.kind === 'video' && a.start < x.end && a.start + a.len > x.start) || S.L.find((x) => x.clip.kind === 'video');
+  if (!s0) { toast(t('mv_sync_need_video'), 'info', 4000); return; }
+  const [anV, anA] = await Promise.all([busyAnalyze(s0.clip.path), busyAnalyze(a.path)]);
+  if (!anV || !anA || !S) return;
+  const r = AN.syncOffset(anV, anA, Math.max(anV.dur, anA.dur));
+  if (r.confidence < 0.08 || r.distinct < 1.15) { toast(t('mv_sync_fail'), 'warn', 6000); return; }
+  const c = s0.clip, sp = c.speed || 1;
+  // instante u do áudio = instante u + lag na fonte do vídeo
+  commit((p) => {
+    const live2 = p.audio.find((x) => x.id === a.id);
+    let start = s0.start + ((live2.in || 0) + r.lag - (c.in || 0)) / sp;
+    if (start < 0) { live2.in = (live2.in || 0) - start; live2.len = Math.max(0.5, live2.len + start); start = 0; }
+    live2.start = Math.round(start * 1000) / 1000;
+  });
+  toast(t('mv_synced', `${r.lag >= 0 ? '+' : ''}${r.lag.toFixed(2)} s`), 'ok', 9000, [
+    { label: t('mv_sync_mute_cam'), onClick: () => commit((p) => { const cc = p.clips.find((x) => x.id === c.id); if (cc) cc.muted = true; }) },
+    { label: t('undo'), onClick: undo },
+  ]);
+}
+// Cortes no ritmo: cada troca de clipe cai numa batida da música.
+async function cutToBeat(a) {
+  if (!a) return;
+  const an = await busyAnalyze(a.path);
+  if (!an || !S) return;
+  const { bpm, beats } = AN.beats(an);
+  if (!beats.length) { toast(t('mv_beat_fail'), 'warn', 5000); return; }
+  const bt = beats.map((b) => a.start + (b - (a.in || 0))).filter((b) => b > a.start + 0.2 && b < a.start + a.len);
+  if (!bt.length) { toast(t('mv_beat_fail'), 'warn', 5000); return; }
+  commit((p) => {
+    p.clips.forEach((c) => { if (c.trans && c.trans.type !== 'none') c.trans = { ...c.trans, dur: Math.min(c.trans.dur, 0.4) }; });
+    let L = M.layout(p);
+    for (let i = 0; i < p.clips.length - 1; i++) {
+      const s2 = L[i], c = p.clips[i];
+      const minLen = c.kind === 'video' ? 0.8 : 1;
+      const target = bt.find((b) => b >= s2.start + minLen && b >= s2.end - 0.6 * (60 / bpm) * 2) ?? bt.find((b) => b >= s2.start + minLen);
+      if (target == null) break;
+      const td = M.transDur(p, i);
+      const len = target - s2.start + td / 2;
+      if (c.kind === 'video') {
+        const maxOut = c.srcDur || c.out;
+        c.out = Math.min(maxOut, (c.in || 0) + len * (c.speed || 1));
+      } else c.dur = Math.max(0.5, len);
+      L = M.layout(p);
+    }
+  });
+  toast(t('mv_beat_done', bpm), 'ok', 6000, [{ label: t('undo'), onClick: undo }]);
+}
+async function beatMarkers(a) {
+  const an = await busyAnalyze(a.path);
+  if (!an || !S) return;
+  const { beats } = AN.beats(an);
+  const bt = beats.map((b) => a.start + (b - (a.in || 0))).filter((b) => b >= a.start && b < a.start + a.len);
+  if (!bt.length) { toast(t('mv_beat_fail'), 'warn', 5000); return; }
+  commit((p) => { p.markers = [...(p.markers || []).filter((m) => m.name !== '♪'), ...bt.filter((_, i) => i % 2 === 0).map((tt) => ({ t: Math.round(tt * 100) / 100, name: '♪', color: '#bf5af2' }))]; });
+}
+async function detachAudio(c) {
+  const s0 = S.L.find((x) => x.clip.id === c.id);
+  if (!s0) return;
+  const a = await makeAudioFrom({ path: c.path, name: c.name }, 'voice', s0.start);
+  a.in = c.in; a.len = s0.len;
+  commit(() => { const cc = S.p.clips.find((x) => x.id === c.id); if (cc) cc.muted = true; S.p.audio.push(a); });
+  select('audio', a.id);
 }
 
 // ---------- Interface ----------
@@ -1282,7 +1410,11 @@ function inspClip(I, c) {
       field(t('mv_speed'), segmented(SPEEDS.map((v) => ({ value: v, label: `${v}×` })), c.speed, (v) => commit(() => { c.speed = v; })))));
     parts.push(section(t('mv_sound'),
       sl({ label: t('mv_volume'), min: 0, max: 200, value: c.volume, reset: 100, format: (v) => `${v}%`, onInput: (v) => { c.volume = v; } }),
-      toggle(t('mv_mute'), c.muted, (v) => commit(() => { c.muted = v; }, { quiet: true }))));
+      toggle(t('mv_mute'), c.muted, (v) => commit(() => { c.muted = v; }, { quiet: true })),
+      toggle(t('mv_gate'), !!c.gate, (v) => { commit(() => { c.gate = v; }, { quiet: true }); if (v) AN.want(c.path, onAnalysis); }, t('mv_gate_hint')),
+      h('div', { class: 'mv-insp-actions' },
+        btn(t('mv_detach_audio'), 'music', () => detachAudio(c), 'ghost sm'),
+        btn(t('mv_remove_silence'), 'scissors', () => removeSilences(c), 'ghost sm'))));
   } else if (c.kind === 'photo') {
     parts.push(section(t('mv_duration'),
       sl({ label: t('mv_duration'), min: 0.5, max: 20, step: 0.1, value: c.dur, reset: 3.5, format: (v) => `${v.toFixed(1)} s`, onInput: (v) => { c.dur = v; } }),
@@ -1362,7 +1494,15 @@ function inspAudio(I, a) {
       sl({ label: t('mv_song_from'), min: 0, max: Math.max(1, a.srcDur || 1), step: 0.1, value: a.in, format: fmtT, onInput: (v) => { a.in = v; if (a.srcDur) a.len = Math.min(a.len, a.srcDur - v); } }),
       h('div', { class: 'mv-insp-actions' },
         btn(t('mv_fit_movie'), 'maximize', () => commit((p) => { M.fitAudio(p, a); }), 'ghost sm'),
-        btn(t('delete'), 'trash', deleteSel, 'ghost sm danger'))));
+        btn(t('mv_split'), 'columns', splitHere, 'ghost sm'),
+        btn(t('delete'), 'trash', deleteSel, 'ghost sm danger'))),
+    section(t('mv_smart_audio'),
+      toggle(t('mv_gate'), !!a.gate, (v) => { commit(() => { a.gate = v; }, { quiet: true }); if (v) AN.want(a.path, onAnalysis); }, t('mv_gate_hint')),
+      h('div', { class: 'mv-insp-actions' },
+        btn(t('mv_sync'), 'refresh', () => autoSync(a), 'ghost sm'),
+        a.kind === 'music' ? btn(t('mv_beat_cut'), 'zap', () => cutToBeat(a), 'ghost sm') : null,
+        a.kind === 'music' ? btn(t('mv_beat_marks'), 'flag', () => beatMarkers(a), 'ghost sm') : null),
+      h('small', { class: 'muted' }, t('mv_sync_hint'))));
 }
 
 function inspProject(I) {
@@ -1383,7 +1523,8 @@ function inspProject(I) {
       sl({ label: t('adj_grain'), min: 0, max: 0.6, step: 0.02, value: p.grain, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { p.grain = v; } })),
     section(t('mv_sound'),
       sl({ label: t('mv_master'), min: 0, max: 150, value: p.master ?? 100, reset: 100, format: (v) => `${v}%`, onInput: (v) => { p.master = v; } }),
-      toggle(t('mv_duck'), p.duck, (v) => commit(() => { p.duck = v; }, { quiet: true }), t('mv_duck_hint'))),
+      toggle(t('mv_duck'), p.duck, (v) => commit(() => { p.duck = v; }, { quiet: true }), t('mv_duck_hint')),
+      p.duck ? sl({ label: t('mv_duck_level'), min: 0.05, max: 0.8, step: 0.05, value: p.duckLevel ?? 0.25, reset: 0.25, format: (v) => `${Math.round(20 * Math.log10(v))} dB`, onInput: (v) => { p.duckLevel = v; } }) : null),
     section(t('mv_shortcuts'), h('div', { class: 'mv-keys' },
       ...[['Espaço', t('mv_play')], ['S', t('mv_split')], ['Del', t('delete')], ['← →', t('mv_frame_step')], ['↑ ↓', t('mv_clip_step')], ['+ −', t('mv_zoom')], ['Ctrl+D', t('duplicate')], ['Ctrl+E', t('mv_export')]]
         .map(([k, d]) => h('div', {}, h('kbd', {}, k), h('span', {}, d))))),
@@ -1505,6 +1646,7 @@ function clipBlock(s) {
     h('span', { class: 'mv-clip-dur' }, `${s.len.toFixed(1)}s${c.speed && c.speed !== 1 ? ` · ${c.speed}×` : ''}`),
     c.text && c.kind !== 'title' ? h('span', { class: 'mv-clip-txt' }, iconEl('type', 11)) : null,
     c.kind === 'video' && (c.muted || c.volume === 0) ? h('span', { class: 'mv-clip-mute' }, iconEl('volumeX', 11)) : null,
+    c.kind === 'video' && !c.muted ? waveEl(c.path, c.in || 0, (c.out || c.srcDur) - (c.in || 0), w, 14) : null,
     h('span', { class: 'mv-h l', 'data-edge': 'start' }), h('span', { class: 'mv-h r', 'data-edge': 'end' }));
   el.addEventListener('contextmenu', (e) => { e.preventDefault(); clipMenu(e, c); });
   el.addEventListener('dblclick', () => { seek(s.vStart + 0.01); select('clip', c.id); });
@@ -1608,7 +1750,8 @@ function clipMenu(e, c) {
     c.kind !== 'title' ? { label: c.text ? t('mv_edit_text') : t('mv_add_text'), icon: 'type', action: () => { if (!c.text) commit(() => { c.text = { text: t('mv_title_sample'), sub: '', style: M.THEMES[S.p.theme]?.title || 'clean', pos: 'bottom' }; }); setSide('insp'); } } : null,
     c.kind === 'video' ? { label: t('mv_speed'), icon: 'zap', sub: SPEEDS.map((v) => ({ label: `${c.speed === v ? '✓ ' : ''}${v}×`, action: () => commit(() => { c.speed = v; }) })) } : null,
     c.kind === 'video' ? { label: c.muted ? t('mv_unmute') : t('mv_mute'), icon: c.muted ? 'volume' : 'volumeX', action: () => commit(() => { c.muted = !c.muted; }) } : null,
-    c.kind === 'video' ? { label: t('mv_detach_audio'), icon: 'music', action: async () => { const a = await makeAudioFrom({ path: c.path, name: c.name }, 'voice', S.L[idx].start); a.in = c.in; a.len = S.L[idx].len; commit(() => { c.muted = true; S.p.audio.push(a); }); } } : null,
+    c.kind === 'video' ? { label: t('mv_detach_audio'), icon: 'music', action: () => detachAudio(c) } : null,
+    c.kind === 'video' ? { label: t('mv_remove_silence'), icon: 'scissors', action: () => removeSilences(c) } : null,
     c.kind !== 'title' ? { label: t('mv_look'), icon: 'palette', sub: VIDEO_PRESETS.map((pr) => ({ label: `${(c.look || '') === pr.id ? '✓ ' : ''}${t(`vid_preset_${pr.id}`)}`, action: () => commit(() => { c.look = pr.id; }) })) } : null,
     idx < S.p.clips.length - 1 ? { label: t('mv_transition'), icon: 'layers', sub: transSubmenus(c) } : null,
     '-',
@@ -1627,6 +1770,7 @@ function audioBlock(a) {
   },
   h('span', { class: 'mv-aclip-fade in', style: { width: `${(a.fadeIn || 0) * S.pps}px` } }),
   h('span', { class: 'mv-aclip-fade out', style: { width: `${(a.fadeOut || 0) * S.pps}px` } }),
+  waveEl(a.path, a.in || 0, a.len, Math.max(8, a.len * S.pps), 30, a.kind !== 'voice'),
   h('span', { class: 'mv-clip-lbl' }, iconEl(a.kind === 'voice' ? 'mic' : a.kind === 'sfx' ? 'zap' : 'music', 12), h('span', { class: 'ellipsis' }, a.name)),
   h('span', { class: 'mv-h l', 'data-edge': 'start' }), h('span', { class: 'mv-h r', 'data-edge': 'end' }));
   el.addEventListener('contextmenu', (e) => {
@@ -1635,9 +1779,13 @@ function audioBlock(a) {
     contextMenu(e.clientX, e.clientY, [
       { label: t('mv_fit_movie'), icon: 'maximize', action: () => commit((p) => M.fitAudio(p, p.audio.find((x) => x.id === a.id))) },
       { label: t('mv_start_playhead'), icon: 'clock', action: () => commit(() => { a.start = S.t; }) },
+      { label: t('mv_split'), icon: 'columns', action: () => { if (!splitAudioAt(a, S.t)) toast(t('mv_split_edge'), 'info', 1800); } },
+      { label: t('mv_sync'), icon: 'refresh', action: () => autoSync(a) },
+      a.kind === 'music' ? { label: t('mv_beat_cut'), icon: 'zap', action: () => cutToBeat(a) } : null,
+      a.kind === 'music' ? { label: t('mv_beat_marks'), icon: 'flag', action: () => beatMarkers(a) } : null,
       '-',
       { label: t('delete'), icon: 'trash', danger: true, action: deleteSel },
-    ]);
+    ].filter(Boolean));
   });
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -1870,7 +2018,7 @@ async function snapshotFrame() {
 
 // Para testes automatizados e o Assistente
 export const movieState = () => S;
-export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo, applyLayout, setTool };
+export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo, applyLayout, setTool, removeSilences, autoSync, cutToBeat, addAudio: async (it, kind, start) => { const a = await makeAudioFrom(it, kind, start); commit((p) => { p.audio.push(a); }); return a; } };
 
 // =====================================================================
 // Elementos sobre o vídeo, modelos prontos, desenho, captura de teclas e marcadores

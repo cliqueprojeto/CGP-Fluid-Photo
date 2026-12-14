@@ -2372,3 +2372,5 @@ button.cat-row:hover { background: var(--hover, rgba(127,127,127,.1)); }
 .mv.tool-hand .mv-canvas:active, .mv.tool-hand .mv-tl-inner:active { cursor: grabbing; }
 .mv.tool-blade .mv-clip, .mv.tool-blade .mv-aclip { cursor: crosshair; }
 .mv.tool-text .mv-canvas { cursor: text; }
+.mv-aclip .mv-wave { position: absolute; left: 0; top: 50%; transform: translateY(-50%); height: 80%; width: 100%; pointer-events: none; opacity: .75; }
+.mv-clip .mv-wave { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; width: 100%; pointer-events: none; background: rgba(0,0,0,.45); opacity: .9; }

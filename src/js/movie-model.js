@@ -29,6 +29,7 @@ export const THEMES = {
 let seq = 1;
 const uid = (p) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+export const newId = (p = 'c') => uid(p);
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const ease = (p) => (p < 0.5 ? 2 * p * p : 1 - ((-2 * p + 2) ** 2) / 2);
 
@@ -248,9 +249,13 @@ export function audioGainAt(p, a, t, ctx = {}) {
   if (a.fadeIn > 0 && local < a.fadeIn) g *= local / a.fadeIn;
   if (a.fadeOut > 0 && a.len - local < a.fadeOut) g *= (a.len - local) / a.fadeOut;
   if (a.kind === 'music' && p.duck) {
-    if (ctx.voice) g *= 0.25;
-    else if (ctx.clipAudio) g *= 0.4;
+    const lvl = clamp(p.duckLevel ?? 0.25, 0.05, 0.9);
+    // com análise: abaixa só enquanto alguém fala (0..1, já suavizado)
+    if (ctx.speech != null) g *= 1 - (1 - lvl) * clamp(ctx.speech, 0, 1);
+    else if (ctx.voice) g *= lvl;
+    else if (ctx.clipAudio) g *= Math.min(1, lvl * 1.6);
   }
+  if (a.gate && ctx.activity != null) g *= clamp(ctx.activity * 1.2, 0, 1);
   return clamp(g, 0, 1);
 }
 
