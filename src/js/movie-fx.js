@@ -450,7 +450,8 @@ export function drawOverlay(x, W, H, o, local, frameCanvas, onAsset) {
   if (!box) return null;
   // caixa aproximada no quadro (sem rotação)
   const w = box[2] * sc, hgt = box[3] * sc;
-  return { x: cx + box[0] * sc, y: cy + box[1] * sc, w, h: hgt };
+  // cx/cy/rot/lx/ly: caixa girada para as alças de seleção (redimensionar e girar)
+  return { x: cx + box[0] * sc, y: cy + box[1] * sc, w, h: hgt, cx, cy, rot: kv.rot + (st.r * 180) / Math.PI, lx: box[0] * sc, ly: box[1] * sc };
 }
 
 function drawTextOverlay(x, W, H, U, o, local, st) {

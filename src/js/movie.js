@@ -503,15 +503,52 @@ function drawNow() {
   updateClock();
 }
 // Contorno do elemento selecionado (só na prévia, nunca na exportação).
-function drawSelection(x) {
+function selBox() {
   const o = selOv();
   const b = o && S.boxes?.find((q) => q.id === o.id);
-  if (!b || b.full) return;
+  return b && !b.full ? b : null;
+}
+const handleR = () => Math.max(6, S.canvas.width / 110);
+// Pontos das alças no quadro: 4 cantos (escala) e um botão acima (girar).
+function selHandles(b) {
+  const r = handleR();
+  const has = b.cx != null;
+  const cx = has ? b.cx : b.x + b.w / 2, cy = has ? b.cy : b.y + b.h / 2;
+  const lx = has ? b.lx : -b.w / 2, ly = has ? b.ly : -b.h / 2;
+  const a = ((b.rot || 0) * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+  const P2 = (u, v) => ({ x: cx + u * co - v * si, y: cy + u * si + v * co });
+  return {
+    cx, cy, lx, ly, a,
+    corners: [P2(lx, ly), P2(lx + b.w, ly), P2(lx + b.w, ly + b.h), P2(lx, ly + b.h)],
+    rotate: P2(lx + b.w / 2, ly - r * 4),
+    top: P2(lx + b.w / 2, ly),
+  };
+}
+function hitHandle(pt) {
+  const b = selBox();
+  if (!b) return null;
+  const H = selHandles(b), r = handleR() * 1.9;
+  if (Math.hypot(pt.x - H.rotate.x, pt.y - H.rotate.y) <= r) return { kind: 'rotate', H };
+  const i = H.corners.findIndex((q) => Math.hypot(pt.x - q.x, pt.y - q.y) <= r);
+  return i >= 0 ? { kind: 'scale', i, H } : null;
+}
+// Contorno e alças do elemento selecionado (só na prévia, nunca na exportação).
+function drawSelection(x) {
+  const b = selBox();
+  if (!b) return;
+  const H = selHandles(b), r = handleR();
   x.save();
-  x.setLineDash([6, 4]);
   x.lineWidth = Math.max(1.5, x.canvas.width / 480);
-  x.strokeStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.8)'; x.shadowBlur = 4;
-  x.strokeRect(b.x, b.y, b.w, b.h);
+  x.shadowColor = 'rgba(0,0,0,.8)'; x.shadowBlur = 4;
+  x.strokeStyle = '#fff';
+  x.setLineDash([6, 4]);
+  x.beginPath(); H.corners.forEach((q, i) => (i ? x.lineTo(q.x, q.y) : x.moveTo(q.x, q.y))); x.closePath(); x.stroke();
+  x.setLineDash([]);
+  x.beginPath(); x.moveTo(H.top.x, H.top.y); x.lineTo(H.rotate.x, H.rotate.y); x.stroke();
+  x.fillStyle = '#fff';
+  const acc = getAccent();
+  for (const q of H.corners) { x.beginPath(); x.rect(q.x - r, q.y - r, r * 2, r * 2); x.fill(); x.strokeStyle = acc; x.stroke(); }
+  x.beginPath(); x.arc(H.rotate.x, H.rotate.y, r * 1.1, 0, Math.PI * 2); x.fill(); x.strokeStyle = acc; x.stroke();
   x.restore();
 }
 
@@ -654,7 +691,20 @@ function deleteSel() {
   else if (c) commit((p) => { p.clips = p.clips.filter((x) => x.id !== c.id); });
   else if (a) commit((p) => { p.audio = p.audio.filter((x) => x.id !== a.id); });
 }
+function splitAudioAt(a, tt) {
+  if (!a || tt <= a.start + 0.05 || tt >= a.start + a.len - 0.05) return false;
+  commit((p) => {
+    const live2 = p.audio.find((x) => x.id === a.id);
+    const b = M.makeAudio({ path: live2.path, name: live2.name, duration: live2.srcDur }, { kind: live2.kind, start: tt, len: live2.start + live2.len - tt });
+    Object.assign(b, { ...live2, id: b.id, start: tt, in: live2.in + (tt - live2.start), len: live2.start + live2.len - tt, fadeIn: 0 });
+    live2.len = tt - live2.start; live2.fadeOut = 0;
+    p.audio.splice(p.audio.indexOf(live2) + 1, 0, b);
+  });
+  return true;
+}
 function splitHere() {
+  const a = selAudio();
+  if (a) { if (!splitAudioAt(a, S.t)) toast(t('mv_split_edge'), 'info', 1800); return; }
   let idx = -1;
   commit((p) => { idx = M.splitAt(p, S.t); });
   if (idx < 0) { S.undo.pop(); toast(t('mv_split_edge'), 'info', 1800); return; }
@@ -683,6 +733,7 @@ export async function openMovieEditor(opts = {}) {
     t: 0, playing: false, sel: null, pps: 60,
     undo: [], redo: [], vids: new Map(), auds: new Map(), layers: [],
     ui: {}, side: opts.side || 'lib', libTab: 'media', narrow: window.innerWidth < 900,
+    lay: loadLayout(), tool: 'select',
   };
   let resumed = false;
   if (!items.length) {
@@ -737,6 +788,7 @@ function buildUI() {
     S.ui.name,
     h('div', { class: 'mv-top-mid' }, S.ui.aspect),
     h('div', { class: 'mv-top-right' },
+      iconBtn('layout', t('mv_layout'), (e) => layoutMenu(e)),
       iconBtn('undo', `${t('undo')} (Ctrl+Z)`, undo),
       iconBtn('redo', `${t('redo')} (Ctrl+Shift+Z)`, redo),
       btn(t('mv_magic'), 'sparkles', () => magicDialog(), 'ghost mv-magic-btn'),
@@ -762,8 +814,9 @@ function buildUI() {
   S.ui.lib = h('aside', { class: 'mv-lib' });
   S.ui.insp = h('aside', { class: 'mv-insp' });
   S.ui.sideTabs = segmented([{ value: 'lib', label: t('mv_side_media'), icon: 'image' }, { value: 'insp', label: t('mv_side_adjust'), icon: 'sliders' }, { value: 'tl', label: t('mv_side_timeline'), icon: 'film' }], S.side, (v) => setSide(v), 'mv-side-tabs');
-  const main = h('div', { class: 'mv-main' }, S.ui.lib, stage, S.ui.sideTabs, S.ui.insp);
+  const main = h('div', { class: 'mv-main' }, S.ui.lib, stage, S.ui.sideTabs, S.ui.insp, splitter('l'), splitter('r'));
   S.ui.tl = h('section', { class: 'mv-tl' });
+  S.ui.tlSplit = splitter('tl');
   root.append(top, main, S.ui.tl);
   document.body.append(root);
   onBack(root, () => { if (S?.export) return; closeMovie(); });
@@ -778,6 +831,7 @@ function buildUI() {
     let handled = true;
     if (k === ' ') togglePlay();
     else if (k === 'm' && !ctrl) addMarker();
+    else if (!ctrl && !e.altKey && TOOL_KEYS[k]) setTool(TOOL_KEYS[k]);
     else if (ctrl && k === 'z' && !e.shiftKey) undo();
     else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
     else if (ctrl && k === 'e') exportDialog();
@@ -792,12 +846,12 @@ function buildUI() {
     else if (k === 'end') seek(M.totalLength(S.p));
     else if (k === '+' || k === '=') zoomTl(1.25);
     else if (k === '-') zoomTl(0.8);
-    else if (k === 'escape') { if (S.drawMode) setDrawMode(false); else if (S.sel) select(null); else closeMovie(); }
+    else if (k === 'escape') { if (S.tool !== 'select') setTool('select'); else if (S.drawMode) setDrawMode(false); else if (S.sel) select(null); else closeMovie(); }
     else handled = false;
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   };
   window.addEventListener('keydown', S.onKey, true);
-  S.onResize = () => { const n = window.innerWidth < 900; if (n !== S.narrow) { S.narrow = n; setSide(S.side); } resizeStage(); };
+  S.onResize = () => { const n = window.innerWidth < 900; if (n !== S.narrow) { S.narrow = n; setSide(S.side); } applyLayout(); };
   window.addEventListener('resize', S.onResize);
   S.ro = new ResizeObserver(() => resizeStage());
   S.ro.observe(stage);
@@ -818,8 +872,103 @@ function buildUI() {
   renderInspector();
   renderTimeline();
   renderStageEmpty();
-  resizeStage();
+  applyLayout();
   root.focus();
+}
+
+// ---------- Painéis: tamanho, lado e posição salvos ----------
+const LAYOUT_KEY = 'gcp-movie-layout';
+const LAYOUT_DEF = { lib: 300, insp: 310, tl: 0, swap: false, tlTop: false, hideLib: false, hideInsp: false };
+function loadLayout() {
+  try { return { ...LAYOUT_DEF, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') }; } catch { return { ...LAYOUT_DEF }; }
+}
+function saveLayout() { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(S.lay)); } catch { /* ok */ } }
+function applyLayout() {
+  if (!S) return;
+  const L = S.lay, r = S.root;
+  const maxW = Math.max(260, window.innerWidth * 0.45);
+  L.lib = M.clamp(L.lib, 200, maxW); L.insp = M.clamp(L.insp, 220, maxW);
+  const libW = L.hideLib ? 0 : L.lib, inspW = L.hideInsp ? 0 : L.insp;
+  r.style.setProperty('--mv-lw', `${L.swap ? inspW : libW}px`);
+  r.style.setProperty('--mv-rw', `${L.swap ? libW : inspW}px`);
+  if (L.tl) r.style.setProperty('--mv-th', `${Math.round(M.clamp(L.tl, 110, window.innerHeight * 0.78))}px`); else r.style.removeProperty('--mv-th');
+  for (const [cls, on] of [['swap', L.swap], ['tl-top', L.tlTop], ['tl-sized', !!L.tl], ['hide-lib', L.hideLib], ['hide-insp', L.hideInsp]]) r.classList.toggle(cls, !!on);
+  requestAnimationFrame(() => resizeStage());
+}
+// Arrastar as divisórias muda o tamanho; arrastar até quase sumir recolhe; duplo clique recolhe/abre.
+function splitter(kind) {
+  const el = h('div', { class: `mv-split mv-split-${kind}`, title: t(kind === 'tl' ? 'mv_split_tl' : 'mv_split_side'), role: 'separator' });
+  const keyOf = () => (kind === 'tl' ? 'tl' : (kind === 'l') !== !!S.lay.swap ? 'lib' : 'insp');
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch { /* ok */ }
+    const L = S.lay, key = keyOf();
+    const hide = key === 'lib' ? 'hideLib' : key === 'insp' ? 'hideInsp' : null;
+    const x0 = e.clientX, y0 = e.clientY;
+    const v0 = key === 'tl' ? S.ui.tl.getBoundingClientRect().height : (L[hide] ? 0 : L[key]);
+    let raw = v0;
+    el.classList.add('on'); S.root.classList.add('resizing');
+    const mv = (ev) => {
+      if (key === 'tl') { L.tl = M.clamp(v0 + (L.tlTop ? 1 : -1) * (ev.clientY - y0), 110, window.innerHeight * 0.78); }
+      else {
+        raw = v0 + (kind === 'l' ? 1 : -1) * (ev.clientX - x0);
+        L[hide] = raw < 120;
+        if (!L[hide]) L[key] = raw;
+      }
+      applyLayout();
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+      el.classList.remove('on'); S.root.classList.remove('resizing');
+      if (hide && L[hide]) L[key] = Math.max(L[key], 260);
+      saveLayout(); applyLayout(); renderTimeline();
+    };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  });
+  el.addEventListener('dblclick', () => {
+    const key = keyOf();
+    if (key === 'tl') S.lay.tl = 0;
+    else { const hide = key === 'lib' ? 'hideLib' : 'hideInsp'; S.lay[hide] = !S.lay[hide]; }
+    saveLayout(); applyLayout();
+  });
+  return el;
+}
+function layoutMenu(e) {
+  const L = S.lay;
+  const set = (fn) => () => { fn(); saveLayout(); applyLayout(); renderTimeline(); };
+  const r = e.currentTarget?.getBoundingClientRect?.();
+  contextMenu(r ? r.left : e.clientX, r ? r.bottom + 4 : e.clientY, [
+    { label: `${L.hideLib ? '' : '✓ '}${t('mv_lay_lib')}`, icon: 'sidebar', action: set(() => { L.hideLib = !L.hideLib; }) },
+    { label: `${L.hideInsp ? '' : '✓ '}${t('mv_lay_insp')}`, icon: 'panelRight', action: set(() => { L.hideInsp = !L.hideInsp; }) },
+    { label: t('mv_lay_swap'), icon: 'columns', action: set(() => { L.swap = !L.swap; }) },
+    { label: L.tlTop ? t('mv_lay_tl_bottom') : t('mv_lay_tl_top'), icon: 'layers', action: set(() => { L.tlTop = !L.tlTop; }) },
+    { label: t('mv_lay_tl_big'), icon: 'maximize', action: set(() => { L.tl = Math.round(window.innerHeight * 0.5); }) },
+    '-',
+    { label: t('mv_lay_reset'), icon: 'refresh', action: set(() => { Object.assign(L, LAYOUT_DEF); }) },
+  ]);
+}
+
+// ---------- Ferramentas (V selecionar · H mover · C lâmina · P desenhar · T texto) ----------
+const TOOLS = [['select', 'pointer', 'V'], ['hand', 'hand', 'H'], ['blade', 'scissors', 'C'], ['draw', 'pen', 'P'], ['text', 'type', 'T']];
+const TOOL_KEYS = Object.fromEntries(TOOLS.map(([id, , k]) => [k.toLowerCase(), id]));
+function setTool(id) {
+  if (!S) return;
+  const prev = S.tool;
+  S.tool = id;
+  if (id === 'draw' && !S.drawMode) setDrawMode(true);
+  else if (id !== 'draw' && prev === 'draw' && S.drawMode) setDrawMode(false);
+  for (const [tid] of TOOLS) S.root.classList.toggle(`tool-${tid}`, tid === id);
+  S.root.querySelectorAll('.mv-toolbtn').forEach((b) => b.classList.toggle('on', b.dataset.tool === id));
+  S.hinted = S.hinted || {};
+  if (id !== prev && id !== 'select' && id !== 'draw' && !S.hinted[id]) { S.hinted[id] = 1; toast(t(`mv_tool_${id}_hint`), 'info', 2600); }
+}
+function toolButtons() {
+  return h('div', { class: 'mv-tools' }, TOOLS.map(([id, ic, k]) => {
+    const b = iconBtn(ic, `${t(`mv_tool_${id}`)} (${k})`, () => setTool(S.tool === id && id !== 'select' ? 'select' : id), `mv-toolbtn ${S.tool === id ? 'on' : ''}`);
+    b.dataset.tool = id;
+    return b;
+  }));
 }
 
 function setSide(v) {
@@ -1255,7 +1404,9 @@ function renderTimeline() {
   const keepScroll = S.ui.tlScroll?.scrollLeft || 0;
   const width = Math.max(total * S.pps + 240, (S.ui.tlScroll?.clientWidth || 600));
   const bar = h('div', { class: 'mv-tl-bar' },
-    iconBtn('scissors', `${t('mv_split')} (S)`, splitHere),
+    toolButtons(),
+    h('span', { class: 'mv-tl-sep' }),
+    iconBtn('columns', `${t('mv_split')} (S)`, splitHere),
     iconBtn('trash', `${t('delete')} (Del)`, deleteSel),
     iconBtn('type', t('mv_add_title_card'), () => addTitleCard(M.THEMES[S.p.theme]?.title || 'clean')),
     iconBtn('music', t('mv_add_music'), () => { S.libTab = 'audio'; renderLib(); if (S.narrow) setSide('lib'); }),
@@ -1298,6 +1449,14 @@ function renderTimeline() {
     seek((e.clientX - r.left) / S.pps);
   };
   inner.addEventListener('pointerdown', (e) => {
+    if (e.button === 1 || (e.button === 0 && S.tool === 'hand')) {
+      e.preventDefault();
+      const x0 = e.clientX, y0 = e.clientY, sl = scroll.scrollLeft, st = scroll.scrollTop;
+      const mv = (ev) => { scroll.scrollLeft = sl - (ev.clientX - x0); scroll.scrollTop = st - (ev.clientY - y0); };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      return;
+    }
     if (e.button !== 0 || e.target.closest('.mv-clip, .mv-aclip, .mv-oclip, .mv-marker, .mv-tbadge, button')) return;
     scrub(e);
     if (e.target.closest('.mv-track') && !e.target.closest('.mv-ruler')) select(null);
@@ -1325,7 +1484,7 @@ function renderTimeline() {
       (async () => { for (const it of items) { const a = await makeAudioFrom(it, 'music', Math.max(0, tt)); commit((p) => { p.audio.push(a); M.fitAudio(p, a); }); } })();
     } else addItems(items, idx < 0 ? S.p.clips.length : idx);
   });
-  T.replaceChildren(bar, scroll);
+  T.replaceChildren(S.ui.tlSplit, bar, scroll);
   scroll.scrollLeft = keepScroll;
   updateClock();
 }
@@ -1351,7 +1510,9 @@ function clipBlock(s) {
   el.addEventListener('dblclick', () => { seek(s.vStart + 0.01); select('clip', c.id); });
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (S.tool === 'hand') return;
     e.stopPropagation();
+    if (S.tool === 'blade') { const r = el.parentElement.getBoundingClientRect(); select('clip', c.id); seek((e.clientX - r.left) / S.pps); splitHere(); return; }
     const edge = e.target.dataset?.edge;
     const x0 = e.clientX;
     if (S.sel?.id !== c.id) select('clip', c.id);
@@ -1480,7 +1641,9 @@ function audioBlock(a) {
   });
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (S.tool === 'hand') return;
     e.stopPropagation();
+    if (S.tool === 'blade') { const r = el.parentElement.getBoundingClientRect(); select('audio', a.id); const tt = (e.clientX - r.left) / S.pps; seek(tt); splitAudioAt(a, tt); return; }
     if (S.sel?.id !== a.id) select('audio', a.id);
     const edge = e.target.dataset?.edge;
     const x0 = e.clientX;
@@ -1707,7 +1870,7 @@ async function snapshotFrame() {
 
 // Para testes automatizados e o Assistente
 export const movieState = () => S;
-export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo };
+export const movieApi = { addOverlay, applyTemplate, addMarker, setDrawMode, setKeyCap, exportTo: (dest, st = { res: 480, fps: 30, quality: 'normal' }, finish = false) => runExport(st, finish ? recorderMimes().find((m) => m.ext === 'webm') : (recorderMimes().find((m) => dest.endsWith(m.ext)) || recorderMimes()[0]), dest, finish), play, pause, seek, splitHere, addItems, addTitleCard, commit, magicDialog, exportDialog, select, undo, redo, applyLayout, setTool };
 
 // =====================================================================
 // Elementos sobre o vídeo, modelos prontos, desenho, captura de teclas e marcadores
@@ -2035,6 +2198,16 @@ function stageInteraction() {
     if (e.button !== 0 || S.export) return;
     const pt = stagePoint(e);
     if (S.drawMode) { startDraw(e, pt); return; }
+    if (S.tool === 'text') {
+      e.preventDefault();
+      addOverlay('text', { x: pt.x / pt.W, y: pt.y / pt.H });
+      setTool('select');
+      if (S.narrow) setSide('insp');
+      return;
+    }
+    if (S.tool === 'hand') { panClip(e, pt); return; }
+    const hh = hitHandle(pt);
+    if (hh) { transformOverlay(e, pt, hh); return; }
     const id = hitOverlay(pt);
     if (!id) { if (S.sel?.type === 'ov') select(null); return; }
     if (S.playing) pause();
@@ -2059,6 +2232,17 @@ function stageInteraction() {
     cv.addEventListener('pointercancel', up);
   });
   cv.addEventListener('wheel', (e) => {
+    if (S.tool === 'hand' && !S.export) {
+      const c = clipAtPlayhead();
+      if (!c) return;
+      e.preventDefault();
+      if (!S.wheelTm) once();
+      clearTimeout(S.wheelTm);
+      S.wheelTm = setTimeout(() => { S.wheelTm = 0; changed(); }, 400);
+      c.zoom = M.clamp((c.zoom || 1) * (e.deltaY > 0 ? 0.95 : 1.05), 1, 4);
+      drawNow();
+      return;
+    }
     const o = selOv();
     if (!o || S.export) return;
     e.preventDefault();
@@ -2070,14 +2254,78 @@ function stageInteraction() {
     else setOvProp(o, 'scale', M.clamp(kv.scale * (e.deltaY > 0 ? 0.93 : 1.07), 0.1, 6));
     drawNow();
   }, { passive: false });
+  // Cursor conforme o que está sob o mouse (alça, elemento ou vazio).
+  cv.addEventListener('pointermove', (e) => {
+    if (e.buttons || S.drawMode || S.tool !== 'select') return;
+    const pt = stagePoint(e);
+    const hh = hitHandle(pt);
+    cv.style.cursor = hh ? (hh.kind === 'rotate' ? 'grab' : ((hh.i % 2 === 0) !== ((hh.H.a % Math.PI + Math.PI) % Math.PI > Math.PI / 2) ? 'nwse-resize' : 'nesw-resize')) : hitOverlay(pt) ? 'move' : '';
+  });
   cv.addEventListener('dblclick', (e) => {
     const id = hitOverlay(stagePoint(e));
     if (id) { select('ov', id); if (S.narrow) setSide('insp'); }
   });
 }
 
+// Alças: cantos mudam o tamanho (a partir do centro), o botão de cima gira (Shift = passos de 15°).
+// Com "animar automaticamente", cada mudança vira quadro-chave no tempo atual.
+function transformOverlay(e, pt, hh) {
+  const o = selOv();
+  if (!o) return;
+  e.preventDefault();
+  if (S.playing) pause();
+  const cv = S.canvas;
+  try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
+  const v0 = FX.kfValues(o, ovLocal(o));
+  const { cx, cy } = hh.H;
+  const d0 = Math.max(4, Math.hypot(pt.x - cx, pt.y - cy));
+  const a0 = Math.atan2(pt.y - cy, pt.x - cx);
+  let moved = false;
+  const mv = (ev) => {
+    const p2 = stagePoint(ev);
+    if (!moved) { moved = true; once(); }
+    if (hh.kind === 'scale') setOvProp(o, 'scale', M.clamp(v0.scale * (Math.hypot(p2.x - cx, p2.y - cy) / d0), 0.05, 8));
+    else {
+      let r = v0.rot + ((Math.atan2(p2.y - cy, p2.x - cx) - a0) * 180) / Math.PI;
+      if (ev.shiftKey) r = Math.round(r / 15) * 15;
+      setOvProp(o, 'rot', Math.round(r * 10) / 10);
+    }
+    drawNow();
+  };
+  const up = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); if (moved) { changed(); renderInspector(); } };
+  cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+}
+
+// Ferramenta Mover (H): arrasta o enquadramento do clipe na agulha; a roda do mouse dá zoom.
+function clipAtPlayhead() {
+  const s = S.L.find((x) => S.t >= x.vStart && S.t < x.vEnd) || S.L.at(-1);
+  return s && s.clip.kind !== 'title' ? s.clip : null;
+}
+function panClip(e, pt) {
+  const c = clipAtPlayhead();
+  if (!c) return;
+  e.preventDefault();
+  if (S.playing) pause();
+  if (selClip()?.id !== c.id) select('clip', c.id);
+  const cv = S.canvas;
+  try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
+  const x0 = c.panX || 0, y0 = c.panY || 0;
+  let moved = false;
+  const mv = (ev) => {
+    const p2 = stagePoint(ev);
+    if (!moved) { moved = true; once(); if (!c.zoom || c.zoom < 1.05) c.zoom = 1.25; }
+    c.panX = M.clamp(x0 + (p2.x - pt.x) / pt.W, -1, 1);
+    c.panY = M.clamp(y0 + (p2.y - pt.y) / pt.H, -1, 1);
+    drawNow();
+  };
+  const up = () => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); if (moved) changed(); };
+  cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+}
+
 function setDrawMode(on) {
   S.drawMode = !!on;
+  if (!on && S.tool === 'draw') { S.tool = 'select'; S.root.classList.remove('tool-draw'); S.root.querySelectorAll('.mv-toolbtn').forEach((b) => b.classList.toggle('on', b.dataset.tool === 'select')); }
+  if (on && S.tool !== 'draw') { S.tool = 'draw'; S.root.querySelectorAll('.mv-toolbtn').forEach((b) => b.classList.toggle('on', b.dataset.tool === 'draw')); }
   S.root.classList.toggle('drawing', S.drawMode);
   S.ui.drawBtn?.classList.toggle('on', S.drawMode);
   if (S.drawMode) { pause(); if (S.keyCap) setKeyCap(false); toast(t('mv_draw_hint'), 'info', 3500); }
