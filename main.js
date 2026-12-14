@@ -33,6 +33,9 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-unsafe-webgpu');
 }
 
+// Troca de faixa de áudio (dublado/original) direto no player de vídeo.
+app.commandLine.appendSwitch('enable-blink-features', 'AudioVideoTracks');
+
 const HOME = os.homedir();
 const XDG_STATE = process.env.XDG_STATE_HOME || path.join(HOME, '.local', 'state');
 const XDG_CONFIG = process.env.XDG_CONFIG_HOME || path.join(HOME, '.config');
@@ -724,6 +727,108 @@ handle('net:fetch-json', async (url) => {
   catch (e) { return { ok: false, error: String(e) }; }
 });
 
+// ---------- Legendas: arquivos ao lado do vídeo e busca na maior base de legendas ----------
+const SUB_EXT = new Set(['.srt', '.vtt', '.ass', '.ssa', '.sub']);
+const LANG_GUESS = { pt: 'pt', por: 'pt', ptbr: 'pt-BR', 'pt-br': 'pt-BR', br: 'pt-BR', portuguese: 'pt', portugues: 'pt', en: 'en', eng: 'en', english: 'en', es: 'es', spa: 'es', spanish: 'es', espanol: 'es', fr: 'fr', fre: 'fr', it: 'it', ita: 'it', de: 'de', ger: 'de', ja: 'ja', jpn: 'ja' };
+function guessLang(name) {
+  const parts = String(name).toLowerCase().replace(/\.[^.]+$/, '').split(/[.\-_\s[\]()]+/).reverse();
+  for (const p of parts) if (LANG_GUESS[p]) return LANG_GUESS[p];
+  return '';
+}
+handle('subs:siblings', async (videoPath) => {
+  if (typeof videoPath !== 'string' || !path.isAbsolute(videoPath)) return [];
+  const dir = path.dirname(videoPath);
+  const stem = path.basename(videoPath, path.extname(videoPath)).toLowerCase();
+  let names = [];
+  try { names = await fsp.readdir(dir); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const ext = path.extname(n).toLowerCase();
+    if (!SUB_EXT.has(ext)) continue;
+    const base = n.slice(0, -ext.length).toLowerCase();
+    // mesmo nome do vídeo (com ou sem idioma no fim) ou pasta com um único vídeo
+    if (base === stem || base.startsWith(`${stem}.`) || base.startsWith(`${stem}_`) || base.startsWith(`${stem} `)) out.push({ path: path.join(dir, n), name: n, lang: guessLang(n) });
+  }
+  if (!out.length) for (const n of names) { const ext = path.extname(n).toLowerCase(); if (SUB_EXT.has(ext)) out.push({ path: path.join(dir, n), name: n, lang: guessLang(n), loose: true }); }
+  return out.slice(0, 40);
+});
+handle('subs:read', async (p) => {
+  if (typeof p !== 'string' || !SUB_EXT.has(path.extname(p).toLowerCase())) return null;
+  try {
+    const buf = await fsp.readFile(p);
+    if (buf.length > 8 * 1024 * 1024) return null;
+    let txt = buf.toString('utf8');
+    // legendas antigas em Latin-1/Windows-1252
+    if (txt.includes('�')) txt = buf.toString('latin1');
+    return txt.replace(/^﻿/, '');
+  } catch { return null; }
+});
+// Hash do arquivo (64 KB do início + 64 KB do fim + tamanho): acha a legenda exata deste vídeo.
+async function movieHash(p) {
+  const fh = await fsp.open(p, 'r');
+  try {
+    const { size } = await fh.stat();
+    if (size < 131072) return null;
+    const head = Buffer.alloc(65536), tail = Buffer.alloc(65536);
+    await fh.read(head, 0, 65536, 0);
+    await fh.read(tail, 0, 65536, size - 65536);
+    let h = BigInt(size);
+    const MASK = (1n << 64n) - 1n;
+    for (const b of [head, tail]) for (let i = 0; i < 65536; i += 8) h = (h + b.readBigUInt64LE(i)) & MASK;
+    return { hash: h.toString(16).padStart(16, '0'), size };
+  } finally { await fh.close(); }
+}
+const SUBS_UA = `GCPFluidMidia v${VERSION}`;
+handle('subs:search', async ({ videoPath = '', query = '', langs = 'pt-br,pt-pt,en', season, episode } = {}) => {
+  const key = loadKeys().opensubtitles;
+  if (!key) return { ok: false, error: 'no-key' };
+  const q = new URLSearchParams();
+  const L = String(langs).toLowerCase().split(',').map((x) => x.trim()).filter((x) => /^[a-z]{2}(-[a-z]{2})?$/.test(x)).sort();
+  if (L.length) q.set('languages', L.join(','));
+  if (videoPath && path.isAbsolute(videoPath)) { try { const mh = await movieHash(videoPath); if (mh) q.set('moviehash', mh.hash); } catch { /* sem hash */ } }
+  if (query) q.set('query', String(query).slice(0, 200).toLowerCase());
+  if (season) q.set('season_number', String(+season));
+  if (episode) q.set('episode_number', String(+episode));
+  if (!q.has('query') && !q.has('moviehash')) return { ok: false, error: 'no-query' };
+  try {
+    const r = await fetch(`https://api.opensubtitles.com/api/v1/subtitles?${q}`, { headers: { 'Api-Key': key, 'User-Agent': SUBS_UA, Accept: 'application/json' } });
+    if (r.status === 401 || r.status === 403) return { ok: false, error: 'bad-key' };
+    if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
+    const j = await r.json();
+    const items = (j.data || []).map((d) => {
+      const a = d.attributes || {};
+      const f = (a.files || [])[0] || {};
+      return {
+        id: f.file_id, name: f.file_name || a.release || '', release: a.release || '', lang: a.language || '',
+        downloads: a.download_count || 0, rating: a.ratings || 0, hearing: !!a.hearing_impaired, machine: !!a.machine_translated || !!a.ai_translated,
+        exact: !!a.moviehash_match, fps: a.fps || 0, title: a.feature_details?.title || '', year: a.feature_details?.year || '',
+        season: a.feature_details?.season_number || 0, episode: a.feature_details?.episode_number || 0,
+      };
+    }).filter((x) => x.id);
+    return { ok: true, items };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+// Baixa a legenda escolhida e salva ao lado do vídeo (nome do vídeo + idioma).
+handle('subs:download', async ({ id, videoPath, lang = '' } = {}) => {
+  const key = loadKeys().opensubtitles;
+  if (!key) return { ok: false, error: 'no-key' };
+  if (!id || typeof videoPath !== 'string' || !path.isAbsolute(videoPath)) return { ok: false, error: 'args' };
+  try {
+    const r = await fetch('https://api.opensubtitles.com/api/v1/download', { method: 'POST', headers: { 'Api-Key': key, 'User-Agent': SUBS_UA, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ file_id: Number(id), sub_format: 'srt' }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.link) return { ok: false, error: j.message || `HTTP ${r.status}`, remaining: j.remaining };
+    const f = await fetch(j.link, { headers: { 'User-Agent': SUBS_UA } });
+    if (!f.ok) return { ok: false, error: `HTTP ${f.status}` };
+    const buf = Buffer.from(await f.arrayBuffer());
+    const stem = videoPath.slice(0, -path.extname(videoPath).length || undefined);
+    const tag = String(lang || '').replace(/[^a-z-]/gi, '').toLowerCase();
+    let dest = `${stem}${tag ? `.${tag}` : ''}.srt`;
+    if (fs.existsSync(dest)) { let n = 2; while (fs.existsSync(`${stem}${tag ? `.${tag}` : ''}.${n}.srt`)) n++; dest = `${stem}${tag ? `.${tag}` : ''}.${n}.srt`; }
+    await fsp.writeFile(dest, buf);
+    return { ok: true, path: dest, remaining: j.remaining };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+
 // Acervo colaborativo de discos (API oficial; usa a chave pessoal opcional do usuário).
 handle('net:catalog', async (pathQ) => {
   const token = loadKeys().catalog;
@@ -782,13 +887,23 @@ handle('p2p:login', async (user, pass, opts = {}) => {
 });
 handle('p2p:logout', () => { getP2P().logout(); return true; });
 handle('p2p:forget', async () => { const k = loadKeys(); delete k.p2pUser; delete k.p2pPass; await saveKeys(k); getP2P().logout(); return true; });
-handle('p2p:search', (q) => getP2P().search(String(q || '').slice(0, 200)));
+handle('p2p:search', (q, kind) => getP2P().search(String(q || '').slice(0, 200), kind === 'video' ? 'video' : 'audio'));
 handle('p2p:browse', (user, fresh) => getP2P().browse(String(user || '').trim(), !!fresh));
 // sub: subpasta (ex.: "Artista - Álbum/CD1") dentro da pasta de downloads P2P.
-handle('p2p:download', (item, sub) => {
+// Vídeos (filmes, séries) vão para a pasta de vídeos escolhida (padrão: Vídeos/GCP-Fluid P2P).
+function p2pVideoDir() {
+  const custom = readJSON(settingsFile(), {})?.p2pVideoDir;
+  if (custom && path.isAbsolute(custom)) return custom;
+  let v = HOME;
+  try { v = app.getPath('videos'); } catch { /* sem pasta Vídeos */ }
+  return path.join(v, 'GCP-Fluid P2P');
+}
+handle('p2p:download', (item, sub, kind) => {
   const parts = String(sub || '').split(/[\\/]/).map((x) => x.replace(/[<>:"|?*\0]/g, '_').replace(/^\.+$/, '').trim()).filter(Boolean);
-  return getP2P().download(item, parts.length ? path.join(getP2P().downloadsDir, ...parts) : null);
+  const root = kind === 'video' ? p2pVideoDir() : getP2P().downloadsDir;
+  return getP2P().download(item, parts.length || kind === 'video' ? path.join(root, ...parts) : null);
 });
+handle('p2p:video-dir', () => p2pVideoDir());
 handle('p2p:cancel', (id) => getP2P().cancel(id));
 handle('p2p:set-dir', async (dir) => {
   let music = HOME;

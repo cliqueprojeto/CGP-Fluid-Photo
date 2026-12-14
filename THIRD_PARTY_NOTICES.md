@@ -52,3 +52,9 @@ internamente pelo app. Eles não são modificados e podem ser trocados por outra
   o código-fonte correspondente está em <https://ffmpeg.org/download.html> e no repositório do ffmpeg-static.
 - Separação em 4 partes (voz, bateria, baixo, outros), quando instalada pelo usuário: **Demucs / HTDemucs**
   — Copyright © Meta Platforms, Inc. — <https://github.com/facebookresearch/demucs> — Licença **MIT**.
+
+## Busca de legendas na internet
+
+A busca opcional de legendas no player de vídeo consulta a API pública do **OpenSubtitles.com**
+(<https://www.opensubtitles.com>) com a chave de API gratuita informada pelo próprio usuário. As legendas
+pertencem aos seus autores e seguem os termos de uso do serviço.

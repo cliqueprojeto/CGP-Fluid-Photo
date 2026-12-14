@@ -10,9 +10,11 @@ const on = (name) => (cb) => {
 };
 
 contextBridge.exposeInMainWorld('prisma', {
-  p2p: { status: call('p2p:status'), login: call('p2p:login'), logout: call('p2p:logout'), forget: call('p2p:forget'), search: call('p2p:search'), browse: call('p2p:browse'), setDir: call('p2p:set-dir'), download: call('p2p:download'), cancel: call('p2p:cancel'), retry: call('p2p:retry'), clear: call('p2p:clear'), onEvent: on('p2p-event') },
+  p2p: { status: call('p2p:status'), login: call('p2p:login'), logout: call('p2p:logout'), forget: call('p2p:forget'), search: call('p2p:search'), browse: call('p2p:browse'), setDir: call('p2p:set-dir'), videoDir: call('p2p:video-dir'), download: call('p2p:download'), cancel: call('p2p:cancel'), retry: call('p2p:retry'), clear: call('p2p:clear'), onEvent: on('p2p-event') },
   mini: { open: call('mini:open'), close: () => ipcRenderer.send('mini:close'), state: (st) => ipcRenderer.send('mini:state', st), cmd: (c) => ipcRenderer.send('mini:cmd', c), onState: on('mini-state'), onCmd: on('mini-cmd'), onClosed: on('mini-closed') },
   info: call('app:info'),
+  video: { streams: call('video:streams'), extractSub: call('video:extract-sub'), audioVariant: call('video:audio-variant') },
+  subs: { siblings: call('subs:siblings'), read: call('subs:read'), search: call('subs:search'), download: call('subs:download') },
   tray: call('app:tray'),
   pendingFiles: call('app:pending-files'),
   setDefault: call('app:set-default'),

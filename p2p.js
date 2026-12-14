@@ -69,6 +69,8 @@ const extOf = (f) => (/\.([^.\\/]+)$/.exec(f)?.[1] || '').toLowerCase();
 const baseName = (f) => String(f).split(/[\\/]/).pop();
 
 const IMG = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
+const VIDEO = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'webm', 'wmv', 'ts', 'm2ts', 'mpg', 'mpeg']);
+const SUBS = new Set(['srt', 'ass', 'ssa', 'vtt', 'sub', 'idx']);
 // Lista de compartilhamento: pastas com arquivos de áudio (e capas).
 function parseShares(raw) {
   const z = new Reader(raw);
@@ -83,9 +85,9 @@ function parseShares(raw) {
         const at = {};
         for (let k = 0; k < na; k++) { const ty = z.u32(); at[ty] = z.u32(); }
         const ext = extOf(name);
-        if (AUDIO.has(ext) || IMG.has(ext)) files.push({ name: baseName(name), size, ext, bitrate: at[0] || 0, duration: at[1] || 0, vbr: !!at[2], sampleRate: at[4] || 0, bitDepth: at[5] || 0 });
+        if (AUDIO.has(ext) || IMG.has(ext) || VIDEO.has(ext) || SUBS.has(ext)) files.push({ name: baseName(name), size, ext, bitrate: at[0] || 0, duration: at[1] || 0, vbr: !!at[2], sampleRate: at[4] || 0, bitDepth: at[5] || 0 });
       }
-      if (files.some((f) => AUDIO.has(f.ext))) dirs.push({ dir, files });
+      if (files.some((f) => AUDIO.has(f.ext) || VIDEO.has(f.ext))) dirs.push({ dir, files });
     }
   } catch { /* lista truncada: usa o que foi lido */ }
   return dirs;
@@ -277,7 +279,8 @@ class P2P extends EventEmitter {
       }
       let free = 1, speed = 0, queue = 0;
       try { free = z.u8(); speed = z.u32(); queue = z.u32(); } catch { /* campos antigos */ }
-      const hits = files.filter((x) => AUDIO.has(x.ext)).map((x) => ({ ...x, user: from || user, free: !!free, speed, queue }));
+      const want = s.kind === 'video' ? (x) => VIDEO.has(x.ext) || SUBS.has(x.ext) : (x) => AUDIO.has(x.ext);
+      const hits = files.filter(want).map((x) => ({ ...x, user: from || user, free: !!free, speed, queue }));
       if (!hits.length) return;
       s.results.push(...hits);
       this.emit('results', { token, hits });
@@ -365,10 +368,11 @@ class P2P extends EventEmitter {
   }
 
   // ---------- ações ----------
-  search(query) {
+  // kind: 'audio' (músicas) ou 'video' (filmes, séries e documentários, com as legendas da mesma pasta)
+  search(query, kind = 'audio') {
     if (this.state !== 'online') return { ok: false, error: 'offline' };
     const token = this.token();
-    this.searches.set(token, { query, results: [] });
+    this.searches.set(token, { query, kind: kind === 'video' ? 'video' : 'audio', results: [] });
     this.send(26, new Writer().u32(token).str(query).buf());
     return { ok: true, token };
   }
@@ -430,4 +434,4 @@ class P2P extends EventEmitter {
   clearDone() { for (const [id, t] of this.transfers) if (t.finished) this.transfers.delete(id); return true; }
 }
 
-module.exports = { parseShares, P2P, Writer, Reader, frame32, frame8, framer };
+module.exports = { parseShares, P2P, Writer, Reader, frame32, frame8, framer, VIDEO, SUBS };

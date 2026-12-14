@@ -79,7 +79,10 @@ export function openSettings() {
       window.prisma?.p2p?.setDir ? dirRow(t('dirs_downloads'), () => s.p2pDir || '', async (d) => {
         const r = await window.prisma.p2p.setDir(d || '');
         if (r?.ok) { s.p2pDir = d || ''; saveSettings(); toast(t('dirs_saved'), 'ok'); } else toast(t('dirs_fail'), 'error');
-      }, t('dirs_default_dl')) : null),
+      }, t('dirs_default_dl')) : null,
+      window.prisma?.p2p?.videoDir ? dirRow(t('dirs_videos'), () => s.p2pVideoDir || '', async (d) => {
+        s.p2pVideoDir = d || ''; saveSettings(); toast(t('dirs_saved'), 'ok');
+      }, t('dirs_default_vid')) : null),
     h('section', {}, h('h4', {}, t('updates')),
       toggle(t('check_updates'), s.updates, (v) => { s.updates = v; saveSettings(); }, t('updates_hint')),
       btn(t('update_check_now'), 'refresh', () => app.hooks.checkUpdates?.(true), 'ghost')),

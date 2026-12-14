@@ -3,6 +3,15 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.7] - 2026-12-14
+
+### Filmes, séries e documentários com legendas e áudio à escolha
+- **Botão Legendas no player de vídeo:** encontra sozinho as legendas ao lado do vídeo (.srt, .vtt, .ass) e as embutidas no próprio arquivo, e já liga a do idioma do app.
+- **Buscar legenda na internet:** pesquisa pelo título (e temporada/episódio) em vários idiomas, destaca as legendas **exatas** para aquele arquivo (sincronia perfeita), indica as feitas para surdos e as de tradução automática, e salva ao lado do vídeo.
+- **Ajuste de sincronia** da legenda em passos de 0,5 s e opção de abrir qualquer arquivo de legenda.
+- **Faixa de áudio (dublado ou original):** vídeos com mais de um áudio mostram o botão para trocar de idioma sem sair do player.
+- Configurações: escolha da pasta de filmes e séries, também em HD/SSD externo.
+
 ## [2.5.6] - 2026-12-14
 
 ### Pendrive, cartão e HD externo

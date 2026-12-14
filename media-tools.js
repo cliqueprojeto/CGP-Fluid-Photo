@@ -877,6 +877,59 @@ module.exports = function setupMediaTools({ handle, getWin, profileDir, listMedi
     return { ok: true, done, total, copied, skipped, failed, bytes, files: out, cancelled: importCancel };
   });
 
+  // ---------- Vídeo: faixas de áudio (dublado/original) e legendas embutidas ----------
+  const LANG_NAMES = { por: 'pt', pob: 'pt-BR', eng: 'en', spa: 'es', fre: 'fr', fra: 'fr', ita: 'it', ger: 'de', deu: 'de', jpn: 'ja', kor: 'ko', chi: 'zh', zho: 'zh', rus: 'ru' };
+  handle('video:streams', async (filePath) => {
+    const ff = findFfmpeg();
+    if (!ff || typeof filePath !== 'string' || !path.isAbsolute(filePath)) return { ok: false, audio: [], subs: [] };
+    const r = await execOut(ff, ['-hide_banner', '-i', filePath], 20000);
+    const audio = [], subs = [];
+    let ai = 0, si = 0;
+    for (const line of r.stderr.split('\n')) {
+      const m = /Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([a-z]{2,3})\))?:\s*(Audio|Subtitle):\s*([^,\n]+)(.*)$/.exec(line.trim());
+      if (!m) continue;
+      const lang3 = (m[2] || '').toLowerCase();
+      const st = { index: +m[1], lang: LANG_NAMES[lang3] || lang3, codec: m[4].trim().split(' ')[0], isDefault: /\(default\)/.test(m[5]), forced: /\(forced\)/.test(m[5]) };
+      if (m[3] === 'Audio') { st.n = ai++; st.channels = /(\d\.\d|stereo|mono)/.exec(m[5])?.[1] || ''; audio.push(st); }
+      else { st.n = si++; st.text = !/pgs|dvd_sub|dvb_sub|hdmv/i.test(st.codec); subs.push(st); }
+    }
+    // títulos das faixas (metadata: title) quando existem
+    const lines = r.stderr.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const m = /Stream #0:(\d+)/.exec(lines[i]);
+      if (!m) continue;
+      for (let k = i + 1; k < Math.min(lines.length, i + 6) && !/Stream #/.test(lines[k]); k++) {
+        const tm = /^\s*title\s*:\s*(.+)$/.exec(lines[k]);
+        if (tm) { const x = [...audio, ...subs].find((y) => y.index === +m[1]); if (x) x.title = tm[1].trim(); }
+      }
+    }
+    return { ok: true, audio, subs };
+  });
+  // Legenda embutida (texto) convertida para WebVTT, pronta para o player.
+  handle('video:extract-sub', async (filePath, streamIndex) => {
+    const ff = findFfmpeg();
+    if (!ff || typeof filePath !== 'string' || !path.isAbsolute(filePath)) return null;
+    const r = await execOut(ff, ['-hide_banner', '-loglevel', 'error', '-i', filePath, '-map', `0:${Number(streamIndex) | 0}`, '-f', 'webvtt', '-'], 120000);
+    return r.ok && r.stdout.startsWith('WEBVTT') ? r.stdout : null;
+  });
+  // Áudio escolhido (ex.: dublado ou original): cópia temporária só com essa faixa, sem recomprimir o vídeo.
+  const variants = new Map();
+  handle('video:audio-variant', async (filePath, audioN) => {
+    const ff = findFfmpeg();
+    if (!ff || typeof filePath !== 'string' || !path.isAbsolute(filePath)) return { ok: false, reason: 'no-ffmpeg' };
+    const key = `${filePath}::${audioN | 0}`;
+    if (variants.has(key) && fs.existsSync(variants.get(key))) return { ok: true, path: variants.get(key) };
+    const dir = path.join(os.tmpdir(), 'gcp-fluid-audio-tracks');
+    await fsp.mkdir(dir, { recursive: true });
+    const out = path.join(dir, `${crypto.createHash('sha1').update(key).digest('hex').slice(0, 16)}.mp4`);
+    let r = await execOut(ff, ['-hide_banner', '-loglevel', 'error', '-y', '-i', filePath, '-map', '0:v:0', '-map', `0:a:${audioN | 0}`, '-c', 'copy', '-movflags', '+faststart', out], 600000);
+    // áudio que o player não toca direto (AC3/DTS): converte só o áudio
+    if (!r.ok) r = await execOut(ff, ['-hide_banner', '-loglevel', 'error', '-y', '-i', filePath, '-map', '0:v:0', '-map', `0:a:${audioN | 0}`, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', out], 900000);
+    if (!r.ok) return { ok: false, error: r.stderr.trim().split('\n').pop() };
+    variants.set(key, out);
+    return { ok: true, path: out };
+  });
+
   handle('fs:list-volume', async (dir) => (typeof listMedia === 'function' ? listMedia(dir, true) : []));
 
   // ---------- Páginas de cifras com o motor de rede do Chromium ----------

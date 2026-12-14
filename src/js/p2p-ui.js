@@ -1,4 +1,4 @@
-// Rede P2P de músicas: busca entre usuários, filtros de qualidade e downloads com progresso.
+// Rede P2P: músicas e vídeos (filmes, séries, documentários) com legendas; filtros de qualidade e downloads com progresso.
 import { t } from './i18n.js';
 import { h, btn, iconBtn, iconEl, toast, segmented, select, fmtBytes } from './ui.js';
 
@@ -18,13 +18,55 @@ const st = {
   busyLogin: false,
   showAccount: false,
   sub: null,
+  kind: 'audio',   // audio | video
+  vres: 'all',     // all | 2160 | 1080 | 720 | sd
+  vaudio: 'all',   // all | dub | dual | orig
+  withSubs: false,
 };
 const LOSSLESS = new Set(['flac', 'wav', 'aiff', 'aif', 'alac', 'ape', 'wv', 'dsf', 'dff']);
 const base = (f) => String(f).split(/[\\/]/).pop();
 const folderOf = (f) => String(f).split(/[\\/]/).slice(-2, -1)[0] || '';
 const segs = (p) => String(p).split(/[\\/]/).filter(Boolean);
 const sepOf = (p) => (String(p).includes('\\') ? '\\' : '/');
-const isAudio = (r) => !/^(jpe?g|png|webp|gif|bmp)$/.test(r.ext);
+const VIDEO = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'webm', 'wmv', 'ts', 'm2ts', 'mpg', 'mpeg']);
+const SUBS = new Set(['srt', 'ass', 'ssa', 'vtt', 'sub', 'idx']);
+const isVideo = (r) => VIDEO.has(r.ext);
+const isSub = (r) => SUBS.has(r.ext);
+// conta só mídia (sem capas nem legendas)
+const isAudio = (r) => !/^(jpe?g|png|webp|gif|bmp)$/.test(r.ext) && !SUBS.has(r.ext);
+const dirOf = (f) => String(f).replace(/[\\/][^\\/]+$/, '');
+const stemOf = (f) => base(f).replace(/\.[^.]+$/, '');
+// Etiquetas lidas do nome do arquivo/pasta: resolução, codec, áudio (dublado/dual/original), temporada/episódio.
+export function videoTags(name) {
+  const s = ` ${String(name).replace(/[._\[\]()-]+/g, ' ')} `.toLowerCase();
+  const res = /\b(2160p|4k|uhd)\b/.test(s) ? '2160' : /\b1080[pi]?\b/.test(s) ? '1080' : /\b720p?\b/.test(s) ? '720' : /\b(480p|576p|dvdrip|xvid|sd)\b/.test(s) ? 'sd' : '';
+  const codec = /\b(x265|h265|hevc)\b/.test(s) ? 'HEVC' : /\b(x264|h264|avc)\b/.test(s) ? 'H.264' : /\bav1\b/.test(s) ? 'AV1' : '';
+  const hdr = /\b(hdr|hdr10|hdr10plus|dolby vision|dv)\b/.test(s) ? 'HDR' : '';
+  const dual = /\b(dual|dual audio|multi|dublado e legendado)\b/.test(s);
+  const dub = /\b(dublado|dub|dubbed|nacional|pt br dub|latino)\b/.test(s);
+  const leg = /\b(legendado|leg|subbed)\b/.test(s);
+  const audio = dual ? 'dual' : dub ? 'dub' : leg ? 'orig' : '';
+  const se = /\bs(\d{1,2}) ?e(\d{1,3})\b/.exec(s) || /\b(\d{1,2})x(\d{2})\b/.exec(s);
+  const season = !se && /\b(s(\d{1,2})|season (\d{1,2})|temporada (\d{1,2}))\b/.exec(s);
+  return {
+    res, codec, hdr, audio,
+    se: se ? `S${String(+se[1]).padStart(2, '0')}E${String(+se[2]).padStart(2, '0')}` : season ? `S${String(+(season[2] || season[3] || season[4])).padStart(2, '0')}` : '',
+  };
+}
+// Idioma de uma legenda pelo nome (ex.: filme.pt-BR.srt, filme.por.srt, Portuguese.srt).
+export function subLang(name) {
+  const s = ` ${base(name).toLowerCase().replace(/[._\[\]()-]+/g, ' ')} `;
+  if (/ (pt ?br|pob|brazil\w*|portugu[eê]s brasil\w*) /.test(s)) return 'pt-BR';
+  if (/ (pt|por|portugu\w*) /.test(s)) return 'pt';
+  if (/ (en|eng|english|ingl[eê]s) /.test(s)) return 'en';
+  if (/ (es|spa|esp|spanish|espa[nñ]ol|latino) /.test(s)) return 'es';
+  if (/ (fr|fre|fra|french) /.test(s)) return 'fr';
+  if (/ (it|ita|italian) /.test(s)) return 'it';
+  if (/ (de|ger|deu|german) /.test(s)) return 'de';
+  if (/ (ja|jpn|japanese) /.test(s)) return 'ja';
+  return '';
+}
+const RES_SCORE = { 2160: 4, 1080: 3, 720: 2, sd: 1, '': 0 };
 const fmtDur = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
 const qualityLabel = (r) => {
   const e = r.ext.toUpperCase();
@@ -46,7 +88,13 @@ function ensureEvents(P) {
     else if (type === 'transfer') {
       const prev = st.transfers.get(data.id);
       st.transfers.set(data.id, data);
-      if (data.state === 'done' && prev?.state !== 'done') { toast(t('p2p_done', data.name), 'ok', 5000); st.onDone?.(data.path); }
+      if (data.state === 'done' && prev?.state !== 'done') {
+        const ext = String(data.path || data.name || '').split('.').pop().toLowerCase();
+        if (!SUBS.has(ext)) toast(t('p2p_done', data.name), 'ok', 5000);
+        // vídeos ficam em subpastas da pasta de vídeos: a biblioteca recebe a pasta inteira
+        if (VIDEO.has(ext) && st.videoRoot) st.onDone?.(`${st.videoRoot}${sepOf(st.videoRoot)}_`);
+        else if (!SUBS.has(ext)) st.onDone?.(data.path);
+      }
       soon();
     } else if (type === 'error' && data === 'relogged') toast(t('p2p_relogged'), 'info', 6000);
   });
@@ -61,6 +109,7 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
   ensureEvents(P);
   const root = h('div', { class: 'col gap p2p' });
   rerender = () => { if (root.isConnected) root.replaceChildren(...build()); };
+  if (!st.videoRoot && P.p2p.videoDir) P.p2p.videoDir().then((d) => { st.videoRoot = d || ''; });
   if (!st.status) P.p2p.status().then((s) => { st.status = s; for (const tr of s.transfers || []) st.transfers.set(tr.id, tr); rerender(); });
 
   const login = async (auto, user, pass) => {
@@ -77,7 +126,7 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
     const q = st.query.trim();
     if (q.length < 3) { toast(t('p2p_short_query'), 'info'); return; }
     st.results = [];
-    const r = await P.p2p.search(q);
+    const r = await P.p2p.search(q, st.kind);
     if (!r?.ok) { toast(t('p2p_offline'), 'info'); return; }
     st.token = r.token;
     st.searchedAt = Date.now();
@@ -86,7 +135,7 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
   };
 
   const download = async (r, sub, quiet) => {
-    const tr = await P.p2p.download({ user: r.user, file: r.file, size: r.size }, sub || '');
+    const tr = await P.p2p.download({ user: r.user, file: r.file, size: r.size }, sub || '', st.kind);
     if (tr?.id) st.transfers.set(tr.id, tr);
     if (!quiet) toast(t('p2p_queued', base(r.file)), 'ok');
     rerender();
@@ -160,7 +209,81 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
   function searchCard() {
     const online = st.status?.state === 'online';
     const inp = h('input', { class: 'text grow', placeholder: t('p2p_search_ph'), value: st.query, oninput: (e) => { st.query = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') doSearch(); } });
-    return h('div', { class: 'row gap-sm' }, inp, btn(t('p2p_search'), 'search', doSearch, `primary ${online ? '' : 'disabled'}`));
+    const kinds = segmented([{ value: 'audio', label: t('p2p_kind_music'), icon: 'music' }, { value: 'video', label: t('p2p_kind_video'), icon: 'film' }], st.kind, (v) => {
+      if (v === st.kind) return;
+      st.kind = v; st.results = []; st.token = 0;
+      if (st.view !== 'browse') st.view = v === 'video' ? 'videos' : 'tracks';
+      rerender();
+    }, 'sm p2p-kind');
+    inp.placeholder = st.kind === 'video' ? t('p2p_search_video_ph') : t('p2p_search_ph');
+    return h('div', { class: 'col gap-sm' },
+      h('div', { class: 'row gap-sm wrap' }, kinds, st.kind === 'video' ? h('small', { class: 'muted grow' }, t('p2p_video_hint')) : null),
+      h('div', { class: 'row gap-sm' }, inp, btn(t('p2p_search'), 'search', doSearch, `primary ${online ? '' : 'disabled'}`)));
+  }
+
+  // ---------- vídeos: cada arquivo com as legendas da mesma pasta (mesmo usuário) ----------
+  function videoItems(all) {
+    const subsBy = new Map();
+    for (const r of all) if (isSub(r)) {
+      // legendas em "Subs/" ou "Legendas/" contam para a pasta de cima
+      let d = dirOf(r.file);
+      if (/[\\/](subs?|legendas?|subtitles?)$/i.test(d)) d = dirOf(d);
+      const k = `${r.user}\u0000${d}`;
+      if (!subsBy.has(k)) subsBy.set(k, []);
+      subsBy.get(k).push(r);
+    }
+    return all.filter(isVideo).map((r) => {
+      const d = dirOf(r.file);
+      const near = subsBy.get(`${r.user}\u0000${d}`) || [];
+      const stem = stemOf(r.file).toLowerCase();
+      const own = near.filter((x) => stemOf(x.file).toLowerCase().startsWith(stem));
+      // pasta com vários vídeos: só as legendas com o nome do episódio; pasta de um vídeo: todas
+      const vids = all.filter((x) => isVideo(x) && x.user === r.user && dirOf(x.file) === d).length;
+      const subs = vids > 1 ? own : near;
+      const tags = videoTags(`${folderOf(r.file)} ${base(r.file)}`);
+      const langs = [...new Set(subs.map((x) => subLang(x.file) || '?'))];
+      return { ...r, tags, subs, langs };
+    });
+  }
+  const downloadVideo = (v) => {
+    const sub = stemOf(v.file);
+    download(v, sub, true);
+    for (const x of v.subs) download(x, sub, true);
+    toast(v.subs.length ? t('p2p_video_queued_subs', stemOf(v.file), v.subs.length) : t('p2p_queued', base(v.file)), 'ok', 5000);
+  };
+  const LANG_NAMES = { 'pt-BR': 'PT-BR', pt: 'PT', en: 'EN', es: 'ES', fr: 'FR', it: 'IT', de: 'DE', ja: 'JA', '?': '?' };
+  const audioLabel = (a) => ({ dub: t('p2p_aud_dub'), dual: t('p2p_aud_dual'), orig: t('p2p_aud_orig') }[a] || '');
+  const videoRow = (v) => h('div', { class: 'p2p-row p2p-vrow' },
+    h('div', { class: 'p2p-name' }, h('b', { class: 'ellipsis' }, base(v.file)), h('small', { class: 'muted ellipsis' }, `${folderOf(v.file)} · ${v.user}`)),
+    h('div', { class: 'row gap-xs wrap p2p-vtags' },
+      v.tags.res ? h('span', { class: `q-badge ${v.tags.res === '2160' || v.tags.res === '1080' ? 'lossless' : ''}` }, v.tags.res === 'sd' ? 'SD' : v.tags.res === '2160' ? '4K' : `${v.tags.res}p`) : h('span', { class: 'q-badge' }, v.ext.toUpperCase()),
+      v.tags.codec ? h('span', { class: 'chip-tag' }, v.tags.codec) : null,
+      v.tags.hdr ? h('span', { class: 'chip-tag' }, v.tags.hdr) : null,
+      v.tags.se ? h('span', { class: 'chip-tag' }, v.tags.se) : null,
+      v.tags.audio ? h('span', { class: `chip-tag aud-${v.tags.audio}` }, audioLabel(v.tags.audio)) : null,
+      v.subs.length ? h('span', { class: 'chip-tag cc', title: t('p2p_subs_n', v.subs.length) }, `CC ${v.langs.map((l) => LANG_NAMES[l] || l.toUpperCase()).join(' ')}`) : null),
+    h('small', { class: 'muted' }, fmtBytes(v.size)),
+    h('small', { class: v.free ? 'ok-text' : 'muted', title: v.free ? t('p2p_free_slot') : t('p2p_queue_n', v.queue) }, v.free ? t('p2p_free') : t('p2p_queue_n', v.queue)),
+    h('small', { class: 'muted' }, v.speed ? `${fmtBytes(v.speed)}/s` : ''),
+    h('div', { class: 'row gap-xs' },
+      iconBtn('download', v.subs.length ? t('p2p_download_with_subs') : t('p2p_download'), () => downloadVideo(v), 'xs primary'),
+      iconBtn('folder', t('p2p_explore'), () => explore(v.user, v.file), 'xs')));
+
+  function videosResults() {
+    let list = videoItems(st.results).filter((v) =>
+      (st.vres === 'all' || v.tags.res === st.vres)
+      && (st.vaudio === 'all' || (st.vaudio === 'dub' ? v.tags.audio === 'dub' || v.tags.audio === 'dual' : st.vaudio === 'orig' ? v.tags.audio !== 'dub' : v.tags.audio === st.vaudio))
+      && (!st.withSubs || v.subs.length)
+      && (!st.freeOnly || v.free));
+    const vq = (v) => RES_SCORE[v.tags.res] * 10 + (v.subs.length ? 2 : 0) + (v.tags.audio === 'dual' ? 1 : 0);
+    const cmp = {
+      quality: (a, b) => vq(b) - vq(a) || (b.free - a.free) || b.speed - a.speed,
+      speed: (a, b) => (b.free - a.free) || b.speed - a.speed,
+      size: (a, b) => b.size - a.size,
+      name: (a, b) => base(a.file).localeCompare(base(b.file), undefined, { numeric: true }),
+    }[st.sort];
+    list = list.sort(cmp).slice(0, 300);
+    return list;
   }
 
   const trackRow = (r) => h('div', { class: 'p2p-row' },
@@ -268,6 +391,7 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
 
   function resultsCard() {
     if (!st.token && st.view !== 'browse') return null;
+    if (st.kind === 'video') return videoResultsCard();
     let list = st.results.filter((r) => (st.fmt === 'lossless' ? LOSSLESS.has(r.ext) : st.fmt === 'mp3' ? r.ext === 'mp3' : true) && (!st.freeOnly || r.free));
     const cmp = {
       quality: (a, b) => qualityScore(b) - qualityScore(a) || (b.free - a.free) || b.speed - a.speed,
@@ -293,6 +417,24 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
     return h('div', { class: 'col gap-sm' }, head, empty, list.length ? h('div', { class: 'p2p-list' }, list.map(trackRow)) : null);
   }
 
+  function videoResultsCard() {
+    const waiting = Date.now() - (st.searchedAt || 0) < 6000;
+    const vids = st.results.filter(isVideo);
+    const users = new Set(vids.map((r) => r.user)).size;
+    const views = segmented([{ value: 'videos', label: t('p2p_view_videos'), icon: 'film' }, { value: 'browse', label: t('p2p_view_browse'), icon: 'folder' }], st.view === 'browse' ? 'browse' : 'videos', (v) => { st.view = v; rerender(); }, 'sm');
+    const filters = st.view === 'browse' ? [] : [
+      segmented([{ value: 'all', label: t('p2p_fmt_all') }, { value: '2160', label: '4K' }, { value: '1080', label: '1080p' }, { value: '720', label: '720p' }, { value: 'sd', label: 'SD' }], st.vres, (v) => { st.vres = v; rerender(); }, 'sm'),
+      select([{ value: 'all', label: t('p2p_aud_any') }, { value: 'dub', label: t('p2p_aud_dub') }, { value: 'dual', label: t('p2p_aud_dual') }, { value: 'orig', label: t('p2p_aud_orig') }], st.vaudio, (v) => { st.vaudio = v; rerender(); }, 'xs'),
+      btn(t('p2p_with_subs'), 'check', () => { st.withSubs = !st.withSubs; rerender(); }, `${st.withSubs ? 'primary' : 'ghost'} xs`),
+      btn(t('p2p_free_only'), 'check', () => { st.freeOnly = !st.freeOnly; rerender(); }, `${st.freeOnly ? 'primary' : 'ghost'} xs`),
+      select([{ value: 'quality', label: t('p2p_sort_quality') }, { value: 'speed', label: t('p2p_sort_speed') }, { value: 'size', label: t('p2p_sort_size') }, { value: 'name', label: t('p2p_sort_name') }], st.sort, (v) => { st.sort = v; rerender(); }, 'xs')];
+    const head = h('div', { class: 'row gap-sm wrap' }, views, h('b', { class: 'grow' }, st.token ? t('p2p_videos_n', vids.length, users) : ''), ...filters);
+    if (st.view === 'browse') return h('div', { class: 'col gap-sm' }, head, browseView());
+    const list = videosResults();
+    const empty = !list.length ? h('div', { class: 'lib-empty' }, iconEl(waiting ? 'refresh' : 'search', 26), h('p', {}, waiting ? t('p2p_waiting') : t('p2p_no_results'))) : null;
+    return h('div', { class: 'col gap-sm' }, head, empty, list.length ? h('div', { class: 'p2p-list' }, list.map(videoRow)) : null);
+  }
+
   function transfersCard() {
     const list = [...st.transfers.values()].reverse();
     if (!list.length) return null;
@@ -307,7 +449,7 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
           h('div', { class: 'grow col' },
             h('div', { class: 'row gap-sm' }, h('b', { class: 'ellipsis grow' }, x.name), h('small', { class: 'muted' }, `${label[x.state] || x.state}${x.state === 'queued' && x.place ? ` · ${t('p2p_place', x.place)}` : ''}${x.state === 'downloading' && x.speed ? ` · ${fmtBytes(x.speed)}/s` : ''}${x.error ? ` · ${x.error}` : ''}`)),
             h('div', { class: 'p2p-bar' }, h('div', { style: { width: `${pct}%` } }))),
-          x.state === 'done' ? iconBtn('play', t('p2p_play'), () => onOpenMedia?.(x.path, 'audio'), 'xs') : null,
+          x.state === 'done' && !SUBS.has(String(x.path || x.name).split('.').pop().toLowerCase()) ? iconBtn('play', t('p2p_play'), () => onOpenMedia?.(x.path, VIDEO.has(String(x.path || x.name).split('.').pop().toLowerCase()) ? 'video' : 'audio'), 'xs') : null,
           x.state === 'error' ? iconBtn('refresh', t('p2p_retry'), async () => { const n = await P.p2p.retry(x.id); st.transfers.delete(x.id); if (n?.id) st.transfers.set(n.id, n); rerender(); }, 'xs') : null,
           !['done', 'error', 'cancelled'].includes(x.state) ? iconBtn('x', t('cancel'), () => P.p2p.cancel(x.id), 'xs') : null);
       }));
@@ -316,4 +458,11 @@ export function renderP2P({ onRefresh, onMediaAdded, onOpenMedia }) {
   const build = () => [accountCard(), searchCard(), transfersCard(), resultsCard(), h('small', { class: 'muted' }, t('p2p_legal'))].filter(Boolean);
   root.replaceChildren(...build());
   return root;
+}
+
+// Uso em testes automatizados: injeta resultados como se tivessem chegado da rede.
+export function _testInject(hits, kind = 'video') {
+  st.kind = kind; st.token = 1; st.searchedAt = 0; st.results = hits.slice();
+  st.view = kind === 'video' ? 'videos' : 'tracks';
+  rerender?.();
 }

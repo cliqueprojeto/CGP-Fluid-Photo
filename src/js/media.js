@@ -7,6 +7,7 @@ import { isRaw } from './exif.js';
 import { t } from './i18n.js';
 import { h, $, iconEl, iconBtn, btn, toast, busy, slider, segmented } from './ui.js';
 import { makeCanvas, ctx2d } from './doc.js';
+import { attachVideoExtras } from './subtitles.js';
 
 export const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', '3gp', 'wmv', 'flv', 'mts', 'm2ts', 'ts', 'mpg', 'mpeg', 'vob'];
 export const AUDIO_EXT = ['mp3', 'flac', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'aac', 'wma', 'aiff', 'aif', 'alac', 'amr', 'mp2', 'ape', 'wv', 'mpc', 'caf', 'ac3', 'mka', 'spx'];
@@ -531,6 +532,15 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
     hooks.onCaptureFrame?.(c, item);
   };
 
+  // Legendas (ao lado do arquivo, embutidas ou buscadas) e áudio dublado/original.
+  const extras = mode === 'viewer' ? attachVideoExtras(video, item, {
+    onSourceChange: (u) => {
+      const at = video.currentTime, playing = !video.paused;
+      video.src = u;
+      video.addEventListener('loadedmetadata', () => { try { video.currentTime = at; } catch { /* ok */ } if (playing) video.play().catch(() => {}); }, { once: true });
+    },
+  }) : null;
+
   const fsBtn = iconBtn('maximize', t('vid_fullscreen'), () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else viewport.requestFullscreen?.().catch(() => {});
@@ -544,6 +554,8 @@ export function openVideoView(item, mode = 'viewer', hooks = {}) {
     timeLbl,
     muteBtn,
     speedSel,
+    extras?.ccBtn || null,
+    extras?.audBtn || null,
     btn(t('vid_capture_frame'), 'camera', captureFrame, 'ghost sm'),
     mode === 'viewer' ? btn(t('vid_quick_edit'), 'film', () => hooks.onSwitchMode?.('edit'), 'primary sm') : null,
     fsBtn);
