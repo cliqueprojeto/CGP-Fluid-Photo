@@ -172,8 +172,80 @@ export const SOCIAL = [
   { id: 'handle', label: '@seuperfil', icon: 'user', bg: 'rgba(255,255,255,.92)', fg: '#111' },
   { id: 'hashtag', label: '#tendência', icon: 'tag', bg: 'rgba(0,0,0,.6)', fg: '#fff' },
 ];
+// Cursores de mouse/toque com ou sem efeito de clique.
+export const CURSORS = ['arrow', 'arrowDark', 'hand', 'touch'];
+export const CLICK_FX = ['none', 'ripple', 'ring', 'double', 'right', 'tap'];
+const kfPath = (a, b, t1) => [{ t: 0, x: a[0], y: a[1], scale: 1, rot: 0, opacity: 1 }, { t: t1, x: b[0], y: b[1], scale: 1, rot: 0, opacity: 1 }];
+export const CURSOR_PRESETS = [
+  { id: 'arrow', cursor: 'arrow', click: 'none', clicks: [] },
+  { id: 'arrowDark', cursor: 'arrowDark', click: 'none', clicks: [] },
+  { id: 'hand', cursor: 'hand', click: 'none', clicks: [] },
+  { id: 'click', cursor: 'arrow', click: 'ripple' },
+  { id: 'clickDark', cursor: 'arrowDark', click: 'ring' },
+  { id: 'handClick', cursor: 'hand', click: 'ring' },
+  { id: 'halo', cursor: 'arrow', click: 'ripple', halo: true },
+  { id: 'double', cursor: 'arrow', click: 'double' },
+  { id: 'right', cursor: 'arrow', click: 'right' },
+  { id: 'touch', cursor: 'touch', click: 'tap' },
+  { id: 'move', cursor: 'arrow', click: 'ripple', clicks: [1.4], kf: kfPath([0.28, 0.75], [0.58, 0.42], 1.1) },
+  { id: 'moveHand', cursor: 'hand', click: 'ring', halo: true, clicks: [1.4], kf: kfPath([0.72, 0.8], [0.45, 0.45], 1.1) },
+];
+const CUR_ARROW = 'M0 0L0 16L3.8 12.4L6.4 18.3L9 17.2L6.5 11.4L11.6 11.4Z';
+const CUR_HAND = 'M5 1.6C5 .7 5.7 0 6.5 0S8 .7 8 1.6V8.2c.3-.5.8-.8 1.4-.8.8 0 1.4.5 1.5 1.2.3-.4.8-.6 1.3-.6.8 0 1.5.6 1.5 1.4.3-.3.7-.4 1.1-.4.9 0 1.5.7 1.5 1.5V15c0 2.8-2.2 5-5 5H9.6c-1.6 0-3.1-.8-4-2.1L2.3 13.3c-.5-.7-.4-1.6.3-2.1.7-.5 1.6-.4 2.1.3L5 12V1.6z';
+let curPaths = null;
+function drawCursor(x, o, local, U) {
+  const s = o.size * U;
+  const acc = o.accent || '#ffd60a';
+  const base = (o.clicks || []).flatMap((c) => (o.click === 'double' ? [c, c + 0.22] : [c]));
+  const phases = base.map((c) => local - c).filter((d) => d >= 0 && d < 0.6);
+  const pressed = phases.some((d) => d < 0.14);
+  if (o.halo) { x.fillStyle = acc; x.globalAlpha *= 0.32; x.beginPath(); x.arc(0, 0, s * 0.62, 0, TAU); x.fill(); x.globalAlpha /= 0.32; }
+  if (o.click !== 'none') {
+    for (const d of phases) {
+      const k = d / 0.6;
+      const a0 = x.globalAlpha;
+      if (o.click === 'ring' || o.click === 'tap') {
+        x.globalAlpha = a0 * 0.55 * (1 - k); x.fillStyle = acc; x.beginPath(); x.arc(0, 0, s * (0.18 + k * 0.55), 0, TAU); x.fill();
+      } else {
+        x.strokeStyle = acc; x.lineWidth = s * 0.07;
+        for (const off of [0, 0.25]) { const kk = clamp(k - off, 0, 1); if (kk <= 0 || kk >= 1) continue; x.globalAlpha = a0 * (1 - kk); x.beginPath(); x.arc(0, 0, s * (0.15 + kk * 0.85), 0, TAU); x.stroke(); }
+      }
+      x.globalAlpha = a0;
+    }
+  }
+  x.save();
+  if (pressed) x.scale(0.86, 0.86);
+  x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = s * 0.18; x.shadowOffsetY = s * 0.05;
+  if (o.cursor === 'touch') {
+    x.fillStyle = 'rgba(255,255,255,.6)'; x.beginPath(); x.arc(0, 0, s * 0.3, 0, TAU); x.fill();
+    x.shadowColor = 'transparent'; x.strokeStyle = 'rgba(0,0,0,.35)'; x.lineWidth = s * 0.035; x.stroke();
+  } else {
+    if (!curPaths) curPaths = { arrow: new Path2D(CUR_ARROW), hand: new Path2D(CUR_HAND) };
+    const hand = o.cursor === 'hand';
+    const k = s / (hand ? 20 : 18.3);
+    x.scale(k, k);
+    if (hand) x.translate(-6.5, 0);
+    const dark = o.cursor === 'arrowDark';
+    x.fillStyle = dark ? '#111' : (o.color || '#ffffff'); x.fill(hand ? curPaths.hand : curPaths.arrow);
+    x.shadowColor = 'transparent';
+    x.strokeStyle = dark ? '#fff' : '#111'; x.lineWidth = 1.1; x.lineJoin = 'round'; x.stroke(hand ? curPaths.hand : curPaths.arrow);
+  }
+  x.restore();
+  if (o.click === 'right' && phases.length) {
+    // mouse com o botão direito aceso
+    const mw = s * 0.42, mh = s * 0.62, mx = s * 0.75, my = s * 0.55;
+    x.fillStyle = '#f8fafc'; roundRect(x, mx, my, mw, mh, mw / 2); x.fill();
+    x.fillStyle = acc; x.beginPath(); x.moveTo(mx + mw / 2, my); x.lineTo(mx + mw / 2, my + mh * 0.42); x.lineTo(mx + mw, my + mh * 0.42); x.arcTo(mx + mw, my, mx + mw / 2, my, mw / 2); x.closePath(); x.fill();
+    x.strokeStyle = '#111'; x.lineWidth = s * 0.03; roundRect(x, mx, my, mw, mh, mw / 2); x.stroke();
+    x.beginPath(); x.moveTo(mx, my + mh * 0.42); x.lineTo(mx + mw, my + mh * 0.42); x.moveTo(mx + mw / 2, my); x.lineTo(mx + mw / 2, my + mh * 0.42); x.stroke();
+  }
+  return [-s * 0.6, -s * 0.6, s * 1.9, s * 1.9];
+}
+
 export const SHAPES = ['rect', 'roundrect', 'ellipse', 'arrow', 'line', 'highlight', 'spotlight', 'blur', 'pixelate', 'star', 'heart', 'burst', 'speech', 'check', 'cross'];
-export const FRAMES = ['viewfinder', 'film', 'polaroid', 'border', 'tv', 'vhs', 'comic', 'cinema', 'phone', 'neonframe'];
+export const FRAMES = ['live', 'rec', 'breaking', 'cctv', 'call', 'story', 'binoculars', 'viewfinder', 'film', 'polaroid', 'border', 'tv', 'vhs', 'comic', 'cinema', 'phone', 'neonframe'];
+// Molduras com texto editável e seu texto padrão (chave de tradução).
+export const FRAME_TEXT = { live: 'mv_frt_live', rec: 'mv_frt_rec', breaking: 'mv_frt_breaking', cctv: 'mv_frt_cctv', call: 'mv_frt_call', story: 'mv_frt_story', polaroid: '', vhs: '' };
 export const ANIMS_IN = ['none', 'fade', 'pop', 'slideUp', 'slideLeft', 'slideRight', 'zoom', 'bounce', 'spin', 'drop', 'typewriter', 'drawon', 'blur'];
 export const ANIMS_OUT = ['none', 'fade', 'pop', 'slideDown', 'slideLeft', 'slideRight', 'zoom', 'spin'];
 export const ANIMS_LOOP = ['none', 'pulse', 'float', 'shake', 'wiggle', 'spin', 'blink', 'glow', 'heartbeat'];
@@ -218,11 +290,12 @@ export function makeOverlay(kind, props = {}, at = 0) {
     icon: { icon: 'heart', color: '#ffffff', bg: '#ff3b30', size: 0.14 },
     social: { social: 'subscribe', size: 0.07, y: 0.82, loop: 'pulse' },
     text: { ...TEXT_PRESETS[0] },
-    shape: { shape: 'rect', w: 0.3, h: 0.2, color: '#ffd60a', fill: false, stroke: 0.008, animIn: 'fade' },
+    shape: { shape: 'rect', w: 0.3, h: 0.2, color: '#ffd60a', fill: false, stroke: 0.012, animIn: 'fade' },
     keys: { keys: 'Ctrl + C', size: 0.06, y: 0.85, animIn: 'pop' },
-    draw: { pts: [], color: '#ff3b30', width: 0.008, animIn: 'drawon', len: 4 },
+    draw: { pts: [], color: '#ff3b30', width: 0.012, animIn: 'drawon', len: 4 },
     frame: { frame: 'viewfinder', animIn: 'fade', len: 6 },
-    progress: { color: '#ff3b30', y: 0.985, h: 0.012, animIn: 'none', animOut: 'none' },
+    progress: { color: '#ff3b30', y: 0.985, h: 0.015, w: 1, bg: '#ffffff', whole: true, animIn: 'none', animOut: 'none' },
+    cursor: { cursor: 'arrow', click: 'ripple', clicks: [1], halo: false, size: 0.06, color: '#ffffff', accent: '#ffd60a', animIn: 'fade', animOut: 'fade', len: 3 },
   }[kind] || {};
   const o = { ...base, ...dflt, ...props };
   if (kind === 'text' && props.preset) Object.assign(o, TEXT_PRESETS.find((p) => p.id === props.preset) || {}, props);
@@ -390,6 +463,8 @@ export function drawOverlay(x, W, H, o, local, frameCanvas, onAsset) {
       x.globalAlpha = alpha * (1 - k); x.strokeStyle = '#fff'; x.lineWidth = s * 0.06; roundRect(x, -w / 2 - k * s * 0.3, -hh / 2 - k * s * 0.3, w + k * s * 0.6, hh + k * s * 0.6, hh); x.stroke();
     }
     box = [-w / 2, -hh / 2, w, hh];
+  } else if (K === 'cursor') {
+    box = drawCursor(x, o, local, U);
   } else if (K === 'text') {
     box = drawTextOverlay(x, W, H, U, o, local, st);
   } else if (K === 'keys') {
@@ -440,11 +515,23 @@ export function drawOverlay(x, W, H, o, local, frameCanvas, onAsset) {
   } else if (K === 'progress') {
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.globalAlpha = alpha;
-    const hh = o.h * H, y = o.y * H - hh / 2;
-    x.fillStyle = 'rgba(255,255,255,.25)'; x.fillRect(0, y, W, hh);
-    x.fillStyle = o.color; x.fillRect(0, y, W * clamp(local / o.len, 0, 1), hh);
+    // Enche de 0 a 100% ao longo do elemento (no último quadro já mostra 100%).
+    const pr = clamp(local / Math.max(0.05, o.len - 1 / 30), 0, 1);
+    const hh = Math.max(2, o.h * H), bw = W * clamp(o.w ?? 1, 0.05, 1);
+    const bx = clamp((o.x ?? 0.5) * W - bw / 2, 0, W - bw), y = clamp(o.y * H - hh / 2, 0, H - hh);
+    const r = o.round ? hh / 2 : 0;
+    x.fillStyle = o.bg && o.bg !== '#ffffff' ? o.bg : 'rgba(255,255,255,.25)';
+    roundRect(x, bx, y, bw, hh, r); x.fill();
+    if (pr > 0) { x.fillStyle = o.color; roundRect(x, bx, y, Math.max(o.round ? hh : 1, bw * pr), hh, r); x.fill(); }
+    if (o.label) {
+      const fs = Math.max(10, Math.min(hh * 0.8, U * 0.05));
+      x.font = `800 ${Math.round(hh >= 14 ? fs : U * 0.03)}px ${FONTS.sans}`; x.textBaseline = 'middle';
+      const txt = `${Math.round(pr * 100)}%`;
+      if (hh >= 14) { x.fillStyle = '#fff'; x.textAlign = 'right'; x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 3; x.fillText(txt, bx + Math.max(x.measureText(txt).width + 8, bw * pr) - 6, y + hh / 2); }
+      else { x.fillStyle = '#fff'; x.textAlign = 'center'; x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 4; const ly = y > H / 2 ? y - U * 0.025 : y + hh + U * 0.025; x.fillText(txt, clamp(bx + bw * pr, U * 0.04, W - U * 0.04), ly); }
+    }
     x.restore();
-    return { x: 0, y: y - 6, w: W, h: hh + 12 };
+    return { x: bx, y: y - 6, w: bw, h: hh + 12 };
   }
   x.restore();
   if (!box) return null;
@@ -622,7 +709,7 @@ function drawTextOverlay(x, W, H, U, o, local, st) {
 
 function drawShape(x, W, H, U, o, local, st, frameCanvas, cx, cy, sc) {
   const w = o.w * W, hh = o.h * H;
-  const lw = Math.max(1, (o.stroke || 0.008) * U);
+  const lw = Math.max(1, (o.stroke || 0.012) * U);
   x.lineWidth = lw; x.strokeStyle = o.color; x.fillStyle = o.color; x.lineCap = 'round'; x.lineJoin = 'round';
   const sh = o.shape;
   const rv = o.animIn === 'drawon' ? st.reveal : 1;
@@ -701,6 +788,97 @@ function drawFrame(x, W, H, U, o, local) {
   } else if (f === 'border') {
     const b = U * 0.03;
     x.strokeStyle = col; x.lineWidth = b; roundRect(x, b / 2, b / 2, W - b, H - b, U * 0.04); x.stroke();
+  } else if (f === 'live') {
+    // Selo AO VIVO com ponto pulsando e contador de espectadores.
+    const m = U * 0.045, s = U * 0.05;
+    x.font = `800 ${Math.round(s * 0.62)}px ${FONTS.sans}`; x.textBaseline = 'middle'; x.textAlign = 'left';
+    const label = o.text || 'AO VIVO';
+    const tw = x.measureText(label).width;
+    const bw = tw + s * 1.3;
+    x.fillStyle = o.color && o.color !== '#ffffff' ? o.color : '#e11d48'; roundRect(x, m, m, bw, s, s * 0.18); x.fill();
+    x.fillStyle = '#fff'; x.globalAlpha *= 0.55 + 0.45 * Math.abs(Math.sin(local * 3)); x.beginPath(); x.arc(m + s * 0.42, m + s / 2, s * 0.16, 0, TAU); x.fill(); x.globalAlpha = 1;
+    x.fillText(label, m + s * 0.75, m + s / 2 + 1);
+    const views = `👁 ${(1.2 + Math.floor(local * 3) * 0.1).toFixed(1)}K`;
+    x.font = `700 ${Math.round(s * 0.55)}px ${FONTS.sans}`;
+    const vw = x.measureText(views).width + s * 0.6;
+    x.fillStyle = 'rgba(0,0,0,.55)'; roundRect(x, m + bw + s * 0.2, m, vw, s, s * 0.18); x.fill();
+    x.fillStyle = '#fff'; x.fillText(views, m + bw + s * 0.5, m + s / 2 + 1);
+  } else if (f === 'rec') {
+    // GRAVANDO: borda vermelha pulsando, ponto piscando, tempo e bateria.
+    const m = U * 0.04, s = U * 0.05;
+    x.strokeStyle = `rgba(239,68,68,${0.55 + 0.35 * Math.abs(Math.sin(local * 2.5))})`; x.lineWidth = U * 0.012; x.strokeRect(U * 0.006, U * 0.006, W - U * 0.012, H - U * 0.012);
+    x.font = `700 ${Math.round(s * 0.6)}px ${FONTS.mono}`; x.textBaseline = 'middle'; x.textAlign = 'left';
+    if (Math.floor(local * 2) % 2 === 0) { x.fillStyle = '#ef4444'; x.beginPath(); x.arc(m + s * 0.3, m + s / 2, s * 0.22, 0, TAU); x.fill(); }
+    x.fillStyle = '#fff'; x.shadowColor = '#000'; x.shadowBlur = 4;
+    x.fillText(o.text || 'GRAVANDO', m + s * 0.75, m + s / 2);
+    const z = (n) => String(Math.floor(n)).padStart(2, '0');
+    x.textAlign = 'right'; x.fillText(`${z(local / 3600)}:${z((local / 60) % 60)}:${z(local % 60)}`, W - m - s * 1.4, m + s / 2);
+    x.shadowBlur = 0; x.strokeStyle = '#fff'; x.lineWidth = s * 0.07; x.strokeRect(W - m - s * 1.1, m + s * 0.22, s, s * 0.56); x.fillStyle = '#fff'; x.fillRect(W - m - s * 1.05, m + s * 0.28, s * 0.7, s * 0.44); x.fillRect(W - m - s * 0.08, m + s * 0.38, s * 0.08, s * 0.24);
+  } else if (f === 'breaking') {
+    // Plantão / urgente: faixa inferior com selo e texto correndo.
+    const bh = U * 0.075, y = H - bh * 1.9;
+    const acc = o.color && o.color !== '#ffffff' ? o.color : '#dc2626';
+    x.font = `900 ${Math.round(bh * 0.5)}px ${FONTS.sans}`; x.textBaseline = 'middle'; x.textAlign = 'left';
+    const label = o.text || 'URGENTE';
+    const lw = x.measureText(label).width + bh * 0.8;
+    x.fillStyle = 'rgba(255,255,255,.96)'; x.fillRect(0, y, W, bh);
+    x.fillStyle = '#0f172a'; x.fillRect(0, y + bh, W, bh * 0.7);
+    x.fillStyle = acc; x.fillRect(0, y - bh * 0.15, lw, bh * 1.3);
+    x.fillStyle = '#fff'; x.fillText(label, bh * 0.4, y + bh / 2);
+    x.save(); x.beginPath(); x.rect(lw, y, W - lw, bh); x.clip();
+    x.fillStyle = '#0f172a'; x.font = `800 ${Math.round(bh * 0.42)}px ${FONTS.sans}`; x.fillText(o.text2 || 'Acompanhe as últimas informações', lw + bh * 0.4, y + bh / 2); x.restore();
+    x.save(); x.beginPath(); x.rect(0, y + bh, W, bh * 0.7); x.clip();
+    const tick = `${o.text3 || 'Mais detalhes a qualquer momento'}   •   `;
+    x.font = `600 ${Math.round(bh * 0.34)}px ${FONTS.sans}`; x.fillStyle = '#fff';
+    const tw = Math.max(1, x.measureText(tick).width);
+    for (let xx = -((local * U * 0.18) % tw); xx < W; xx += tw) x.fillText(tick, xx, y + bh * 1.35);
+    x.restore();
+  } else if (f === 'cctv') {
+    // Câmera de segurança: tom esverdeado, linhas, nome da câmera e data/hora.
+    x.fillStyle = 'rgba(20,60,30,.22)'; x.fillRect(0, 0, W, H);
+    x.fillStyle = 'rgba(0,0,0,.16)'; for (let y = 0; y < H; y += 3) x.fillRect(0, y, W, 1);
+    const g = x.createRadialGradient(W / 2, H / 2, U * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.6); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.7)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+    const m = U * 0.045; x.font = `700 ${Math.round(U * 0.04)}px ${FONTS.mono}`; x.fillStyle = '#e5e7eb'; x.shadowColor = '#000'; x.shadowBlur = 3; x.textBaseline = 'top'; x.textAlign = 'left';
+    x.fillText(o.text || 'CAM 01', m, m);
+    x.textAlign = 'right'; const d = new Date(Date.UTC(2026, 0, 1, 3, 12, 0) + local * 1000); const z = (n) => String(n).padStart(2, '0');
+    x.fillText(`${z(d.getUTCDate())}/${z(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}`, W - m, m);
+    x.textBaseline = 'bottom'; x.textAlign = 'left'; if (Math.floor(local * 1.5) % 2 === 0) x.fillText('● REC', m, H - m);
+  } else if (f === 'call') {
+    // Chamada de vídeo: cantos arredondados, nome, microfone e botões.
+    const m = U * 0.035, s = U * 0.055;
+    x.strokeStyle = '#22c55e'; x.lineWidth = U * 0.008; roundRect(x, m * 0.5, m * 0.5, W - m, H - m, U * 0.04); x.stroke();
+    x.font = `700 ${Math.round(s * 0.5)}px ${FONTS.sans}`; x.textBaseline = 'middle'; x.textAlign = 'left';
+    const name = o.text || 'Você'; const nw = x.measureText(name).width + s * 1.2;
+    x.fillStyle = 'rgba(0,0,0,.6)'; roundRect(x, m * 1.5, H - m * 1.5 - s, nw, s, s * 0.25); x.fill();
+    x.fillStyle = '#fff'; x.fillText(name, m * 1.5 + s * 0.85, H - m * 1.5 - s / 2);
+    x.fillStyle = '#22c55e'; x.beginPath(); x.arc(m * 1.5 + s * 0.45, H - m * 1.5 - s / 2, s * 0.14 + s * 0.06 * Math.abs(Math.sin(local * 7)), 0, TAU); x.fill();
+    const bx = W / 2, by = H - m * 1.5 - s * 0.6;
+    [['#374151', -1.4], ['#374151', 0], ['#ef4444', 1.4]].forEach(([c, k]) => { x.fillStyle = c; x.beginPath(); x.arc(bx + k * s, by, s * 0.5, 0, TAU); x.fill(); });
+    x.strokeStyle = '#fff'; x.lineWidth = s * 0.08; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(bx - 1.4 * s, by - s * 0.2); x.lineTo(bx - 1.4 * s, by + s * 0.05); x.stroke(); x.beginPath(); x.arc(bx - 1.4 * s, by, s * 0.18, 0.1 * Math.PI, 0.9 * Math.PI); x.stroke();
+    x.strokeRect(bx - s * 0.22, by - s * 0.14, s * 0.32, s * 0.28); x.beginPath(); x.moveTo(bx + s * 0.1, by); x.lineTo(bx + s * 0.25, by - s * 0.1); x.lineTo(bx + s * 0.25, by + s * 0.1); x.closePath(); x.stroke();
+    x.beginPath(); x.moveTo(bx + 1.4 * s - s * 0.22, by + s * 0.05); x.quadraticCurveTo(bx + 1.4 * s, by - s * 0.15, bx + 1.4 * s + s * 0.22, by + s * 0.05); x.stroke();
+  } else if (f === 'story') {
+    // Story: barras de progresso no topo, perfil e campo de mensagem.
+    const m = U * 0.03, n = 3, gap = U * 0.008, bw = (W - m * 2 - gap * (n - 1)) / n, dur = Math.max(1, o.len || 6);
+    const p = clamp(local / dur, 0, 1) * n;
+    for (let i = 0; i < n; i++) { const bx = m + i * (bw + gap); x.fillStyle = 'rgba(255,255,255,.35)'; roundRect(x, bx, m, bw, U * 0.006, U * 0.003); x.fill(); x.fillStyle = '#fff'; roundRect(x, bx, m, bw * clamp(p - i, 0, 1), U * 0.006, U * 0.003); x.fill(); }
+    const av = U * 0.05, ay = m * 2 + av / 2;
+    const g = x.createLinearGradient(m, ay - av, m + av, ay + av); g.addColorStop(0, '#f59e0b'); g.addColorStop(1, '#db2777');
+    x.fillStyle = g; x.beginPath(); x.arc(m + av / 2, ay, av / 2, 0, TAU); x.fill();
+    x.fillStyle = '#fff'; x.font = `700 ${Math.round(U * 0.032)}px ${FONTS.sans}`; x.textBaseline = 'middle'; x.textAlign = 'left'; x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 4;
+    x.fillText(o.text || '@seuperfil', m + av * 1.25, ay);
+    x.shadowBlur = 0; x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = U * 0.003; roundRect(x, m, H - m - U * 0.07, W - m * 2 - U * 0.1, U * 0.07, U * 0.035); x.stroke();
+    heart(x, W - m - U * 0.045, H - m - U * 0.04, U * 0.028); x.stroke();
+  } else if (f === 'binoculars') {
+    // Binóculo: dois círculos de visão com o resto escuro.
+    const r = Math.min(W * 0.27, H * 0.42);
+    // Fora dos dois círculos = fora do A ∩ fora do B (recorte + preenchimento par-ímpar).
+    const cA = W / 2 - r * 0.78, cB = W / 2 + r * 0.78;
+    x.save();
+    x.beginPath(); x.rect(0, 0, W, H); x.moveTo(cA + r, H / 2); x.arc(cA, H / 2, r, 0, TAU); x.clip('evenodd');
+    x.fillStyle = 'rgba(0,0,0,.92)'; x.beginPath(); x.rect(0, 0, W, H); x.moveTo(cB + r, H / 2); x.arc(cB, H / 2, r, 0, TAU); x.fill('evenodd');
+    x.restore();
   } else if (f === 'neonframe') {
     const b = U * 0.035;
     x.shadowColor = col === '#ffffff' ? '#00e5ff' : col; x.shadowBlur = U * 0.04 * (0.7 + 0.3 * Math.sin(local * 5));

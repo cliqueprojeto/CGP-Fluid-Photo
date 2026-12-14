@@ -3,6 +3,14 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.2] - 2026-12-14
+
+### Editor de Filmes
+- **Mouse e cliques** em Elementos: seta clara ou escura, mãozinha e toque de celular, **com ou sem efeito de clique** (ondas, círculo, clique duplo, clique direito, toque), destaque em volta do cursor, **mover e clicar** já animado, cliques em qualquer momento (**Clicar aqui**) e **som de clique** sincronizado.
+- **Novas molduras**: **Ao vivo** (selo pulsando e espectadores), **Gravando** (borda piscando, tempo e bateria), **Urgente/plantão** com manchete e texto correndo, **Câmera de segurança**, **Chamada de vídeo**, **Story** e **Binóculo**, com textos editáveis.
+- **Grossura das bordas** ajustável nas formas (retângulo, elipse, seta, linha, estrela) e **pincel do desenho** com cor, grossura e marca-texto antes de desenhar; bordas e traços mais grossos por padrão.
+- **Barra de progresso** que acompanha o filme inteiro (0% no início, 100% no fim, ajustando sozinha quando o filme muda), com **grossura e largura** ajustáveis, posição (topo, base, centro), pontas arredondadas, cor de fundo e porcentagem na tela.
+
 ## [2.5.1] - 2026-12-14
 
 ### Rede P2P

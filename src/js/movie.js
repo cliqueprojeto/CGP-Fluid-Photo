@@ -441,6 +441,9 @@ function renderFrame(x, W, H, tt) {
   x.restore();
   // Elementos (textos, figurinhas, formas, desenhos, molduras) por cima de tudo.
   const boxes = [];
+  // Barra de progresso "filme inteiro": sempre do início ao fim do filme, mesmo após mudanças.
+  const totalLen = M.totalLength(p);
+  for (const o of p.overlays || []) if (o.kind === 'progress' && o.whole === true && totalLen > 0) { o.start = 0; o.len = totalLen; }
   for (const o of FX.overlaysAt(p.overlays, tt)) {
     try {
       const b = FX.drawOverlay(x, W, H, o, tt - o.start, x.canvas, requestRender);
@@ -2244,11 +2247,30 @@ function libElements(body) {
   body.append(h('div', { class: 'mv-lib-actions' },
     btn(t('mv_draw'), 'pen', () => setDrawMode(true), `ghost sm ${S.drawMode ? 'on' : ''}`),
     btn(t('mv_keycap'), 'keyboard', () => setKeyCap(true), `ghost sm ${S.keyCap ? 'on' : ''}`),
-    btn(t('mv_el_progress'), 'activity', () => addOverlay('progress', { len: Math.max(2, M.totalLength(S.p) - S.t) }), 'ghost sm')));
+    btn(t('mv_el_progress'), 'activity', () => addOverlay('progress', { whole: true, len: Math.max(2, M.totalLength(S.p)) }, { at: 0 }), 'ghost sm')));
+  if (S.drawMode) {
+    // Pincel do desenho livre: cor e grossura do traço.
+    const prevDot = h('span', { class: 'mv-brush-dot' });
+    const upd = () => { const d = Math.max(3, Math.round((S.drawWidth || 0.012) * 600)); Object.assign(prevDot.style, { width: `${d}px`, height: `${d}px`, background: S.drawColor || '#ff3b30', opacity: S.drawMarker ? 0.45 : 1 }); };
+    upd();
+    body.append(h('div', { class: 'mv-brush mv-pad col gap-sm' },
+      h('div', { class: 'row gap-sm' }, h('b', { class: 'grow small' }, t('mv_brush')), prevDot),
+      field(t('mv_color'), h('input', { type: 'color', class: 'mv-color', value: S.drawColor || '#ff3b30', oninput: (e) => { S.drawColor = e.target.value; upd(); } })),
+      slider({ label: t('mv_stroke'), min: 0.002, max: 0.08, step: 0.001, value: S.drawWidth || 0.012, format: (v) => `${Math.round(v * 1000)}`, onInput: (v) => { S.drawWidth = v; upd(); } }),
+      toggle(t('mv_marker_pen'), !!S.drawMarker, (v) => { S.drawMarker = v; upd(); })));
+  }
   sec(t('mv_el_emojis'));
   body.append(h('div', { class: 'mv-emoji-grid' }, FX.EMOJIS.map((em) => h('button', { class: 'mv-emoji', type: 'button', title: em, onclick: () => addOverlay('emoji', { emoji: em }) }, em))));
   sec(t('mv_el_icons'));
   body.append(h('div', { class: 'mv-icon-grid' }, FX.ICON_STICKERS.map((ic) => h('button', { class: 'mv-iconst', type: 'button', title: ic, onclick: () => addOverlay('icon', { icon: ic }) }, iconEl(ic, 20)))));
+  sec(t('mv_el_cursors'));
+  const cg = h('div', { class: 'mv-el-grid' });
+  for (const pr of FX.CURSOR_PRESETS) {
+    const { id, ...props } = pr;
+    const demo = { ...props, x: props.kf ? undefined : 0.42, y: props.kf ? undefined : 0.42, size: 0.2, animIn: 'none', animOut: 'none', ...(props.kf ? { kf: props.kf.map((k) => ({ ...k })) } : {}) };
+    cg.append(previewCard(FX.makeOverlay('cursor', Object.fromEntries(Object.entries(demo).filter(([, v]) => v !== undefined))), t(`mv_cur_${id}`), () => addOverlay('cursor', { ...props, kf: props.kf ? props.kf.map((k) => ({ ...k })) : [], clicks: props.clicks ? [...props.clicks] : [1] })));
+  }
+  body.append(cg);
   sec(t('mv_el_social'));
   const sg = h('div', { class: 'mv-el-grid' });
   for (const so of FX.SOCIAL) sg.append(previewCard(FX.makeOverlay('social', { social: so.id, y: 0.5, size: 0.16, loop: 'none', animIn: 'none' }), t(`mv_so_${so.id}`), () => addOverlay('social', { social: so.id, text: t(`mv_sox_${so.id}`) })));
@@ -2259,7 +2281,8 @@ function libElements(body) {
   body.append(shg);
   sec(t('mv_el_frames'));
   const fg = h('div', { class: 'mv-el-grid' });
-  for (const f of FX.FRAMES) fg.append(previewCard(FX.makeOverlay('frame', { frame: f, animIn: 'none' }), t(`mv_fr_${f}`), () => addOverlay('frame', { frame: f, len: Math.max(3, Math.min(8, M.totalLength(S.p) - S.t || 6)) })));
+  const frText = (f) => (FX.FRAME_TEXT[f] ? { text: t(FX.FRAME_TEXT[f]), ...(f === 'breaking' ? { text2: t('mv_frt_breaking2'), text3: t('mv_frt_breaking3') } : {}) } : {});
+  for (const f of FX.FRAMES) fg.append(previewCard(FX.makeOverlay('frame', { frame: f, animIn: 'none', ...frText(f) }), t(`mv_fr_${f}`), () => addOverlay('frame', { frame: f, len: Math.max(3, Math.min(8, M.totalLength(S.p) - S.t || 6)), ...frText(f) })));
   body.append(fg);
   sec(t('mv_el_keys'));
   body.append(h('div', { class: 'mv-chips' }, ['Ctrl + C', 'Ctrl + V', 'Ctrl + Z', 'Ctrl + S', 'Alt + Tab', '⌘ + Space', 'Ctrl + Shift + P', 'Enter', 'Esc'].map((k) => h('button', { class: 'chip', type: 'button', onclick: () => addOverlay('keys', { keys: k, len: 2 }) }, k))));
@@ -2337,18 +2360,43 @@ function inspOverlay(I, o) {
   } else if (o.kind === 'shape') {
     content.push(pick('shape', t('mv_ok_shape'), FX.SHAPES, 'mv_sh_'), color('color', t('mv_color')),
       toggle(t('mv_fill'), !!o.fill, (v) => commit(() => { o.fill = v; }, { quiet: true })),
+      ['rect', 'roundrect', 'ellipse', 'arrow', 'line', 'star'].includes(o.shape) ? sl({ label: t('mv_border_w'), min: 0.002, max: 0.06, step: 0.001, value: o.stroke ?? 0.012, format: (v) => `${Math.round(v * 1000)}`, onInput: (v) => { o.stroke = v; } }) : null,
       sl({ label: t('mv_width'), min: 0.02, max: 1, step: 0.01, value: o.w, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { o.w = v; } }),
       sl({ label: t('mv_height'), min: 0.02, max: 1, step: 0.01, value: o.h, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { o.h = v; } }));
   } else if (o.kind === 'keys') {
     content.push(txt('keys', t('mv_ok_keys')), sl({ label: t('mv_size'), min: 0.03, max: 0.2, step: 0.005, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }));
   } else if (o.kind === 'frame') {
     content.push(pick('frame', t('mv_ok_frame'), FX.FRAMES, 'mv_fr_'), color('color', t('mv_color')));
-    if (['polaroid', 'vhs'].includes(o.frame)) content.push(txt('text', t('mv_text')));
+    if (o.frame in FX.FRAME_TEXT) content.push(txt('text', t('mv_text')));
+    if (o.frame === 'breaking') content.push(txt('text2', t('mv_headline')), txt('text3', t('mv_ticker')));
   } else if (o.kind === 'draw') {
-    content.push(color('color', t('mv_color')), sl({ label: t('mv_stroke'), min: 0.002, max: 0.04, step: 0.001, value: o.width, format: (v) => `${Math.round(v * 1000)}`, onInput: (v) => { o.width = v; } }),
+    content.push(color('color', t('mv_color')), sl({ label: t('mv_stroke'), min: 0.002, max: 0.08, step: 0.001, value: o.width, format: (v) => `${Math.round(v * 1000)}`, onInput: (v) => { o.width = v; } }),
       toggle(t('mv_marker_pen'), !!o.marker, (v) => commit(() => { o.marker = v; }, { quiet: true })));
   } else if (o.kind === 'progress') {
-    content.push(color('color', t('mv_color')));
+    content.push(
+      toggle(t('mv_pg_whole'), o.whole === true, (v) => commit(() => { o.whole = v; if (!v) { o.start = S.t; o.len = Math.max(1, M.totalLength(S.p) - S.t); } }, { quiet: true }), t('mv_pg_whole_hint')),
+      color('color', t('mv_color')), color('bg', t('mv_background')),
+      sl({ label: t('mv_pg_thick'), min: 0.003, max: 0.1, step: 0.001, value: o.h, format: (v) => `${Math.round(v * 1000) / 10}%`, onInput: (v) => { o.h = v; } }),
+      sl({ label: t('mv_pg_len'), min: 0.1, max: 1, step: 0.01, value: o.w ?? 1, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { o.w = v; } }),
+      field(t('mv_pg_pos'), segmented([{ value: 'top', label: t('mv_pg_top') }, { value: 'bottom', label: t('mv_pg_bottom') }, { value: 'center', label: t('mv_pg_center') }],
+        o.y < 0.2 ? 'top' : o.y > 0.8 ? 'bottom' : 'center', (v) => commit(() => { const m = (o.h || 0.012) / 2 + (o.w < 1 ? 0.03 : 0.002); o.y = v === 'top' ? m : v === 'bottom' ? 1 - m : 0.5; }), 'sm')),
+      sl({ label: 'Y', min: 0, max: 1, step: 0.005, value: o.y, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => { o.y = v; } }),
+      toggle(t('mv_pg_round'), !!o.round, (v) => commit(() => { o.round = v; }, { quiet: true })),
+      toggle(t('mv_pg_label'), !!o.label, (v) => commit(() => { o.label = v; }, { quiet: true })));
+  } else if (o.kind === 'cursor') {
+    const clicks = o.clicks || (o.clicks = []);
+    content.push(pick('cursor', t('mv_ok_cursor'), FX.CURSORS, 'mv_curk_'),
+      pick('click', t('mv_click_fx'), FX.CLICK_FX, 'mv_ck_'),
+      toggle(t('mv_cur_halo_t'), !!o.halo, (v) => commit(() => { o.halo = v; }, { quiet: true })),
+      color('accent', t('mv_click_color')),
+      o.cursor !== 'arrowDark' && o.cursor !== 'touch' ? color('color', t('mv_color')) : null,
+      sl({ label: t('mv_size'), min: 0.02, max: 0.2, step: 0.005, value: o.size, format: (v) => `${Math.round(v * 100)}`, onInput: (v) => { o.size = v; } }),
+      field(t('mv_clicks_at'), h('input', { class: 'text', value: clicks.map((c) => c.toFixed(2)).join(', '), placeholder: '1.0, 2.5', onfocus: once,
+        onchange: (e) => commit(() => { o.clicks = e.target.value.split(/[;,\s]+/).map(Number).filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b); }) })),
+      h('div', { class: 'mv-insp-actions' },
+        btn(t('mv_click_here'), 'pointer', () => commit(() => { o.clicks = [...clicks.filter((c) => Math.abs(c - ovLocal(o)) > 0.1), Math.round(ovLocal(o) * 100) / 100].sort((a, b) => a - b); if (o.click === 'none') o.click = 'ripple'; }), 'ghost sm'),
+        clicks.length ? btn(t('mv_click_sound'), 'volume', async () => { for (const c of clicks) { await addSound('sfx', 'click', { at: o.start + c, quiet: true }); if (o.click === 'double') await addSound('sfx', 'click', { at: o.start + c + 0.22, quiet: true }); } toast(t('mv_click_sound_ok', clicks.length), 'ok'); select('ov', o.id); }, 'ghost sm') : null,
+        clicks.length ? iconBtn('trash', t('mv_clicks_clear'), () => commit(() => { o.clicks = []; })) : null));
   }
   if (content.length) parts.push(section(t(`mv_ok_${o.kind}`), ...content));
 
@@ -2386,7 +2434,7 @@ function inspOverlay(I, o) {
     btn(t('delete'), 'trash', deleteSel, 'ghost sm danger')));
   I.replaceChildren(...parts.filter(Boolean));
 }
-const OV_ICON = { text: 'type', icon: 'star', social: 'share', shape: 'square', keys: 'keyboard', draw: 'pen', frame: 'image', progress: 'activity' };
+const OV_ICON = { cursor: 'pointer', text: 'type', icon: 'star', social: 'share', shape: 'square', keys: 'keyboard', draw: 'pen', frame: 'image', progress: 'activity' };
 function ovLabel(o) {
   if (o.kind === 'text') return String(o.text || (o.preset ? t(`mv_tp_${o.preset}`) : t('mv_ok_text'))).split('\n')[0].slice(0, 40);
   if (o.kind === 'emoji') return o.emoji;
@@ -2666,7 +2714,7 @@ function startDraw(e, pt) {
     const last = pts[pts.length - 1];
     const q = [p2.x / p2.W, p2.y / p2.H];
     if (Math.hypot((q[0] - last[0]) * p2.W, (q[1] - last[1]) * p2.H) < 2) return;
-    x.save(); x.strokeStyle = col; x.lineWidth = 0.008 * U; x.lineCap = 'round';
+    x.save(); x.strokeStyle = col; x.lineWidth = (S.drawWidth || 0.012) * U; x.lineCap = 'round';
     x.beginPath(); x.moveTo(last[0] * p2.W, last[1] * p2.H); x.lineTo(p2.x, p2.y); x.stroke(); x.restore();
     pts.push(q);
   };
@@ -2674,7 +2722,7 @@ function startDraw(e, pt) {
     cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up);
     if (pts.length < 2) { requestRender(); return; }
     const r4 = (v) => Math.round(v * 10000) / 10000;
-    addOverlay('draw', { pts: pts.map(([a, b]) => [r4(a), r4(b)]), color: col, len: 4 });
+    addOverlay('draw', { pts: pts.map(([a, b]) => [r4(a), r4(b)]), color: col, width: S.drawWidth || 0.012, marker: !!S.drawMarker, len: 4 });
   };
   cv.addEventListener('pointermove', mv);
   cv.addEventListener('pointerup', up);
@@ -2714,9 +2762,9 @@ async function soundDir() {
   const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
   return `${base.replace(/[\\/]+$/, '')}${sep}GCP-Fluid Sons`;
 }
-async function addSound(kind, id) {
+async function addSound(kind, id, opts = {}) {
   if (!S) return;
-  const at = S.t;
+  const at = opts.at ?? S.t;
   const secs = kind === 'bed' ? Math.max(10, Math.min(600, Math.ceil(M.totalLength(S.p) || 30))) : 0;
   let busyT = toast(t('mv_snd_making'), 'info', 30000);
   try {
@@ -2733,8 +2781,9 @@ async function addSound(kind, id) {
     const a = await makeAudioFrom({ path, name }, kind === 'sfx' ? 'sfx' : 'music', kind === 'sfx' ? at : 0);
     if (kind === 'sfx') { a.volume = 100; a.fadeIn = 0; a.fadeOut = 0; a.len = SND.durationOf('sfx', id); }
     commit((p) => { p.audio.push(a); if (kind !== 'sfx') M.fitAudio(p, a); });
-    select('audio', a.id);
     busyT?.remove?.();
+    if (opts.quiet) return a;
+    select('audio', a.id);
     toast(t('mv_snd_added', name), 'ok', 2500, [{ label: t('undo'), onClick: undo }]);
   } catch (err) {
     busyT?.remove?.();
