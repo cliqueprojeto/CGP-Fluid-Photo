@@ -334,7 +334,6 @@
       "category": "public.app-category.photography",
       "icon": "build/icon.png",
       "minimumSystemVersion": "15.0",
-      "executableName": "GCP-Fluid Mídia",
       "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,

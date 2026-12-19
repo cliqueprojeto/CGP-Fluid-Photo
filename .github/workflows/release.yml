@@ -143,7 +143,7 @@ jobs:
           hdiutil attach dist/*.dmg -readonly -nobrowse -mountpoint "$volume"
           trap 'hdiutil detach "$volume"' EXIT
           phase=copia
-          app="$RUNNER_TEMP/GCP-Fluid Mídia.app"
+          app="$RUNNER_TEMP/gcp-fluid-photo.app"
           ditto "$volume/"*.app "$app"
           plist="$app/Contents/Info.plist"
           phase=assinatura
@@ -155,9 +155,12 @@ jobs:
           exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
           lipo "$exe" -verify_arch "$(uname -m)"
           phase=galeria
-          ELECTRON_ENABLE_LOGGING=1 "$exe" --enable-logging=stderr --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
+          "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
             status=$?
-            sleep 3
+            lldb -b -o run -k "thread backtrace -c 15" -k "register read" -- "$exe" --screenshot "$RUNNER_TEMP/debug.png" > "$RUNNER_TEMP/debug.log" 2>&1 || true
+            echo "::error::$(tail -c 3500 "$RUNNER_TEMP/debug.log" |tr '\n' ' ')"
+            /usr/bin/log show --last 2m --predicate 'process == "gcp-fluid-photo"' --style compact > "$RUNNER_TEMP/system.log" || true
+            echo "::error::$(tail -c 1800 "$RUNNER_TEMP/system.log" |tr '\n' ' ')"
             for report in "$HOME/Library/Logs/DiagnosticReports/"*.ips; do
               test -f "$report" || continue
               echo "::error::$(grep -E 'termination|exception|asi|faultingThread|usedImages' "$report" |head -c 1000 |tr '\n' ' ')"
