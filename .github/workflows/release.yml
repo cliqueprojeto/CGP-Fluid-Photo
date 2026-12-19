@@ -102,7 +102,7 @@ jobs:
   macos:
     needs: [check, test]
     strategy:
-      max-parallel: 1
+      fail-fast: false
       matrix:
         arch: [arm64, x64]
     runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
@@ -125,16 +125,26 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
+          trap 'echo "::error::Falha na linha $LINENO durante $phase"' ERR
+          phase=montagem
           volume=$(mktemp -d)
           hdiutil attach dist/*.dmg -readonly -nobrowse -mountpoint "$volume"
           trap 'hdiutil detach "$volume"' EXIT
-          app="$RUNNER_TEMP/Fluid.app"
+          phase=copia
+          app="$RUNNER_TEMP/gcp-fluid-photo.app"
           ditto "$volume/"*.app "$app"
           plist="$app/Contents/Info.plist"
-          test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 15.0
+          phase=versao
+          min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
+          test "$min" = 15.0 || { echo "::error::Versão mínima encontrada $min"; exit 1; }
+          phase=arquitetura
           exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
-          lipo -verify_arch "$(uname -m)" "$exe"
-          "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js"
+          lipo "$exe" -verify_arch "$(uname -m)"
+          phase=galeria
+          "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
+            echo "::error::Falha na abertura $(tail -c 900 "$RUNNER_TEMP/galeria.log" | tr '\n' ' ')"
+            exit 1
+          }
           test -s "$RUNNER_TEMP/gallery.png"
       - uses: actions/upload-artifact@v4
         with:
