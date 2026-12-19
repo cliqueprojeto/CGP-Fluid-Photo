@@ -34,7 +34,13 @@
   const s = await openMovie([{ path: '__VIDEO__', name: 'red.mp4' }]);
   const cv = s.canvas;
   const sample = x => pixel(cv, cv.width * x, cv.height / 2);
-  await until(() => sample(0.25)[0] > 200 && sample(0.25)[1] < 60, 'Prévia H.264 sem quadro vermelho');
+  const diagnostics = () => {
+    const v = [...s.vids.values()][0];
+    return JSON.stringify({ time: s.t, playing: s.playing, error: v?.error?.message, ready: v?.readyState,
+      videoTime: v?.currentTime, width: v?.videoWidth, protocol: v?.src.split(':')[0], pixel: sample(0.25).join(), center: sample(0.5).join() });
+  };
+  const fail = e => { throw new Error(e.message + ' ' + diagnostics()); };
+  await until(() => sample(0.25)[0] > 200 && sample(0.25)[1] < 60, 'Prévia H.264 sem quadro vermelho').catch(fail);
   check(s.p.clips[0].sw === 320, 'Metadados do vídeo ausentes');
   s.root.querySelectorAll('.mv-lib-tab')[2].click();
   s.root.querySelector('.mv-iconst').click();
@@ -44,7 +50,7 @@
   s.p.overlays.push(makeOverlay('shape', { fill: true, color: '#00ff00', animIn: 'none' }));
   if (window.GCPAndroid) console.warn('FLUID_PLAY');
   else s.ui.playBtn.click();
-  await until(() => s.t > 0.1 && [...s.vids.values()][0]?.currentTime > 0.05 && sample(0.5)[1] > 210 && sample(0.5)[0] < 60, 'Reprodução ou elemento verde ausente');
+  await until(() => s.t > 0.1 && [...s.vids.values()][0]?.currentTime > 0.05 && sample(0.5)[1] > 210 && sample(0.5)[0] < 60, 'Reprodução ou elemento verde ausente').catch(fail);
   if (s.playing) s.ui.playBtn.click();
   check(sample(0.25)[0] > 200, 'Vídeo preto durante a reprodução');
 })();

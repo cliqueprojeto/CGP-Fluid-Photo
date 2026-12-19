@@ -172,6 +172,14 @@ function videoEl(c) {
   el.preload = 'auto';
   el.playsInline = true;
   el._path = c.path;
+  // O WebView pode entregar os metadados antes de disponibilizar o primeiro quadro.
+  if (P().playURL) {
+    el.addEventListener('loadedmetadata', () => {
+      if (el.paused && !el.currentTime && el.duration > 0) el.currentTime = Math.min(0.001, el.duration / 2);
+    }, { once: true });
+    el.requestVideoFrameCallback?.(requestRender);
+  }
+  el.addEventListener('canplay', requestRender);
   srcFor(el, c.path);
   el.addEventListener('error', requestRender);
   el.addEventListener('seeked', requestRender);
