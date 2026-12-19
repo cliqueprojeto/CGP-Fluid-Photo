@@ -37,10 +37,11 @@ export function stickerImage(src, onload) {
   if (!im) {
     im = new Image();
     im.decoding = 'async';
-    im.onload = () => onload?.();
     im.src = src;
     imgCache.set(src, im);
   }
+  // A primeira consulta pode vir da exportação, sem callback de prévia.
+  if (!im.complete && onload) im.addEventListener('load', onload, { once: true });
   return im;
 }
 

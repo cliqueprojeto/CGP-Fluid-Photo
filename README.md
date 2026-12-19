@@ -186,6 +186,10 @@ chmod +x GCP-Fluid-Midia-*-x86_64.AppImage && ./GCP-Fluid-Midia-*-x86_64.AppImag
 ```
 </details>
 
+### Edição no Mac Intel a partir do Sequoia
+
+A versão 2.5.11 usa a CPU por padrão no Mac Intel para evitar problemas de tela preta ligados à aceleração gráfica. Efeitos e prévias em alta resolução podem ficar mais lentos. Para comparar com a GPU, encerre o app com ⌘Q e execute `open -a "gcp-fluid-photo" --args --gcp-gpu` no Terminal. A próxima abertura normal restaura o padrão. Em outros desktops, a opção `--gcp-software` ativa o mesmo modo de compatibilidade.
+
 ### Permissões no macOS Sequoia e posteriores
 
 Na primeira abertura, confirme os pedidos de acesso às pastas que deseja usar. O assistente mostra os caminhos de Imagens, Mesa, Documentos, Downloads, Músicas e Filmes. Para mudar uma decisão, abra **Ajustes do Sistema → Privacidade e Segurança → Arquivos e Pastas**, localize o app e volte a **Testar novamente**. A gravação e o afinador usam **Privacidade e Segurança → Microfone**. O uso de arquivos comuns dispensa acesso total ao disco.
@@ -289,6 +293,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **2.5.11** (19/12/2026) | Editores | No Mac Intel, a renderização por software reduz a dependência do driver gráfico. O editor de vídeo carrega miniaturas sob demanda e os editores atualizam figurinhas e ícones após a decodificação. |
 | **2.5.10** (19/12/2026) | macOS | Requer Sequoia 15 ou posterior. O assistente mostra caminhos e permissões ao iniciar. O atualizador seleciona o DMG da arquitetura correta e restaura o app anterior se a troca final falhar. |
 | **2.5.9** (14/12/2026) | 📱 Android | **Vídeos do celular voltam a tocar** no player e no Editor de Filmes (arquivo carregado na página antes de tocar). |
 | **2.5.8** (14/12/2026) | 💻 Desktop · 📱 Android | Modos **Galeria, Visualizar e Editar seguem o tipo de mídia** em todas as seções (vídeo → player e Editor de Filmes; música → player detalhado e editor da faixa; fotos → visualizador e editor); Editor de Filmes com **nomes visíveis** nas ferramentas e no botão Painéis e layout. |

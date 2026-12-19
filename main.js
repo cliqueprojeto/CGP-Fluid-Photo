@@ -21,6 +21,12 @@ const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.og
 const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.m4b', '.aac', '.wma', '.aiff', '.aif', '.alac', '.amr', '.mp2', '.ape', '.wv', '.mpc', '.caf', '.ac3', '.mka', '.spx']);
 const MEDIA_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT, ...AUDIO_EXT]);
 
+// Definir antes de ready, inclusive para a composição da janela.
+const intelMac = process.platform === 'darwin' && process.arch === 'x64';
+if (process.argv.includes('--gcp-software') || (intelMac && !process.argv.includes('--gcp-gpu'))) {
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-accelerated-video-decode');
+}
 app.setName('GCP-Fluid Mídia');
 // Um esquema próprio dá à página um contexto seguro (Cache API, WebGPU, WASM com
 // threads) e permite carregar os modelos locais com fetch.

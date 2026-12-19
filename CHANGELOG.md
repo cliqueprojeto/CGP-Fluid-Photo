@@ -3,6 +3,14 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.11] - 2026-12-19
+
+- **Mac Intel com Sequoia ou posterior** — renderização por software por padrão para reduzir telas pretas em drivers incompatíveis. A prévia pode exigir mais CPU. Para comparar com a aceleração, encerre o app e use `open -a "gcp-fluid-photo" --args --gcp-gpu`.
+- **Desenho e elementos** — atualização de figurinhas e ícones ao terminar de carregar, inclusive quando outro painel já solicitou a imagem.
+- **Editor de vídeo** — miniaturas sob demanda, no máximo duas por vez, e liberação de memória ao fechar. A reprodução interrompe a espera e avisa quando não consegue decodificar um clipe.
+
+Com a busca de atualizações ativada, use o aviso ao abrir o app. Não é necessário desinstalar. No Mac, o pacote usa assinatura ad hoc e não é notarizado pela Apple.
+
 ## [2.5.10] - 2026-12-19
 
 **Mac exige macOS 15 Sequoia ou posterior.** Em versões anteriores, mantenha a 2.5.9 e desative a busca de atualizações nas preferências. No Mac Intel, escolha o DMG x64. Em Apple Silicon, escolha arm64. Arraste o aplicativo para Aplicativos antes de abrir. Não é preciso compilar. O pacote não é notarizado pela Apple.

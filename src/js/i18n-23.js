@@ -2,6 +2,7 @@
 // Player para audiófilos (fila, reprodução contínua sem intervalos, Hi-Fi), Editor de Tags,
 // Diagnóstico de metadados, importação de USB/HD externo e cifras importadas de verdade.
 const ROWS = {
+  mv_decode_failed: ['Não foi possível abrir o vídeo. Confira o arquivo ou converta para MP4 H.264.', 'Cannot open video. Check the file or convert it to H.264 MP4.', 'No se pudo abrir el vídeo. Comprueba el archivo o conviértelo a MP4 H.264.'],
   vid_preparing: ["Preparando o vídeo…", "Preparing the video…", "Preparando el vídeo…"],
   mode_nothing: ["Nada para abrir nesta seção", "Nothing to open in this section", "Nada que abrir en esta sección"],
   dirs_videos: ["Vídeos baixados (filmes e séries)", "Downloaded videos (movies and series)", "Vídeos descargados (películas y series)"],

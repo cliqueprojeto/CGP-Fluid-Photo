@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Executar em runner Ubuntu descartável, com Android SDK, Java 21 e KVM.
+set -euo pipefail
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+work=$(mktemp -d)
+phase=SDK
+trap 'echo "::error::Android - falha em $phase (linha $LINENO)"' ERR
+image='system-images;android-35;google_apis;x86_64'
+sdkmanager "platforms;android-36" "build-tools;36.0.0" emulator platform-tools "$image" >/dev/null
+phase=emulador
+if [[ ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
+echo no | avdmanager create avd --name fluid --package "$image" --device pixel_5
+emulator -avd fluid -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$work/emulator.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+
+# Só a cópia descartável de depuração inclui o roteiro e expõe os controles de teste.
+phase=debug
+git archive HEAD | tar -x -C "$work"
+pkg=br.com.gestaoculturalpro.gcpfluidphoto.debug
+sed -i 's/if (info.screenshot) window.__prisma/window.__prisma/' "$work/src/js/app.js"
+sed -i '/<\/body>/i <script type="module" src="smoke.js"></script>' "$work/src/index.html"
+sed "s|__VIDEO__|/data/data/$pkg/files/red.mp4|;s/^})();$/})().then(() => console.warn('FLUID_OK')).catch(e => console.error('FLUID_FAIL ' + e.message));/" tests/gallery-smoke.js > "$work/src/smoke.js"
+bash "$work/android/build-apk.sh" debug "$work/dist"
+phase=inicializacao
+timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+adb install -g "$work/dist/GCP-Fluid-Photo-Android-debug.apk"
+adb shell "run-as $pkg mkdir -p files"
+adb shell -T "run-as $pkg sh -c 'cat > files/red.mp4'" < tests/fixtures/red.mp4
+adb logcat -c
+adb shell am start -W -n "$pkg/br.com.gestaoculturalpro.gcpfluidphoto.MainActivity"
+phase=editores
+played=false
+for i in {1..90}; do
+  logs=$(adb logcat -d -s GCPFluid:V)
+  if [[ "$logs" == *FLUID_FAIL* ]]; then break; fi
+  if [[ "$logs" == *FLUID_OK* ]]; then echo "Editores verificados no WebView"; exit 0; fi
+  if [[ "$logs" == *FLUID_PLAY* && "$played" == false ]]; then
+    adb shell input keyevent KEYCODE_SPACE
+    played=true
+  fi
+  sleep 1
+done
+echo "::error::WebView $(echo "$logs" | tail -c 1100 | tr '\n' ' ')"
+exit 1

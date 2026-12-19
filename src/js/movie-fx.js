@@ -396,10 +396,11 @@ function iconImage(name, color, onLoad) {
   if (!e && iconDoc && typeof Image !== 'undefined') {
     const img = new Image();
     e = { img, ok: false };
-    img.onload = () => { e.ok = true; onLoad?.(); };
+    img.onload = () => { e.ok = true; };
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconDoc(name, color, 2))}`;
     iconImgs.set(key, e);
   }
+  if (e && !e.ok && onLoad) e.img.addEventListener('load', onLoad, { once: true });
   return e?.ok ? e.img : null;
 }
 const font = (o, px) => `${o.italic ? 'italic ' : ''}${o.weight || 700} ${Math.max(6, Math.round(px))}px ${FONTS[o.font] || FONTS.sans}`;
