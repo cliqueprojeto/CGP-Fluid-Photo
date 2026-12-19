@@ -8,8 +8,16 @@ trap 'echo "::error::Android - falha em $phase (linha $LINENO)"' ERR
 image='system-images;android-35;google_apis;x86_64'
 sdkmanager "platforms;android-36" "build-tools;36.0.0" emulator platform-tools "$image" >/dev/null
 phase=emulador
+export ANDROID_USER_HOME="$work/android-user"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+mkdir -p "$ANDROID_AVD_HOME"
 if [[ ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
-echo no | avdmanager create avd --name fluid --package "$image" --device pixel_5
+avdmanager create avd --name fluid --package "$image" --device pixel_5 --path "$ANDROID_AVD_HOME/fluid.avd" <<< no
+if [[ -f "$ANDROID_AVD_HOME/fluid.avd/config.ini" && ! -f "$ANDROID_AVD_HOME/fluid.ini" ]]; then
+  printf 'avd.ini.encoding=UTF-8\npath=%s/fluid.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/fluid.ini"
+fi
+emulator -list-avds | grep -Fx fluid
 adb start-server
 emulator -avd fluid -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -no-metrics -cores 2 -memory 2048 -camera-back none -camera-front none >"$work/emulator.log" 2>&1 &
 pid=$!
