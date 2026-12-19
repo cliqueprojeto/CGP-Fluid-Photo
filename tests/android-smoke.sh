@@ -10,7 +10,8 @@ sdkmanager "platforms;android-36" "build-tools;36.0.0" emulator platform-tools "
 phase=emulador
 if [[ ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
 echo no | avdmanager create avd --name fluid --package "$image" --device pixel_5
-emulator -avd fluid -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$work/emulator.log" 2>&1 &
+adb start-server
+emulator -avd fluid -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -no-metrics -cores 2 -memory 2048 -camera-back none -camera-front none >"$work/emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 
@@ -23,10 +24,21 @@ sed -i '/<\/body>/i <script type="module" src="smoke.js"></script>' "$work/src/i
 sed "s|__VIDEO__|/data/data/$pkg/files/red.mp4|;s/^})();$/})().then(() => console.warn('FLUID_OK')).catch(e => console.error('FLUID_FAIL ' + e.message));/" tests/gallery-smoke.js > "$work/src/smoke.js"
 bash "$work/android/build-apk.sh" debug "$work/dist"
 phase=inicializacao
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+for i in {1..80}; do
+  if ! kill -0 "$pid" 2>/dev/null; then break; fi
+  if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+  sleep 3
+done
+if ! adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
+  echo "::error::Emulador $(tail -c 1600 "$work/emulator.log" | tr '\n' ' ')"
+  exit 1
+fi
+adb shell input keyevent 82
+phase=instalacao
 adb install -g "$work/dist/GCP-Fluid-Photo-Android-debug.apk"
 adb shell "run-as $pkg mkdir -p files"
 adb shell -T "run-as $pkg sh -c 'cat > files/red.mp4'" < tests/fixtures/red.mp4
+test "$(adb shell run-as "$pkg" stat -c %s files/red.mp4 | tr -d '\r')" = "$(stat -c %s tests/fixtures/red.mp4)"
 adb logcat -c
 adb shell am start -W -n "$pkg/br.com.gestaoculturalpro.gcpfluidphoto.MainActivity"
 phase=editores
