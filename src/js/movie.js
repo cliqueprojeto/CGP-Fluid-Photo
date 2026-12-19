@@ -206,7 +206,7 @@ function canvas2(w, hh) { const c = document.createElement('canvas'); c.width = 
 function layerCanvas(i, W, H) {
   let c = S.layers[i];
   if (!c) c = S.layers[i] = canvas2(W, H);
-  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; c._frameSource = null; }
   return c;
 }
 
@@ -427,14 +427,21 @@ function renderLayer(i, layer, W, H) {
   const cv = layerCanvas(i, W, H);
   const x = cv.getContext('2d');
   const c = layer.clip;
+  const video = c.kind === 'video' ? videoEl(c) : null;
+  // Um seek pode invalidar o quadro entre syncMedia e o desenho. Preserve
+  // somente a camada deste clipe, sem misturar outros clipes ou os elementos.
+  if (video && !video.error && cv._frameSource === video &&
+      (video.seeking || video.readyState < 2 || !video.videoWidth)) return cv;
+  cv._frameSource = null;
   x.globalAlpha = 1;
   x.filter = 'none';
   x.fillStyle = '#000';
   x.fillRect(0, 0, W, H);
   if (c.kind === 'title') titleBg(x, W, H, c, layer.local);
-  else if (c.kind === 'video') {
-    const el = videoEl(c);
+  else if (video) {
+    const el = video;
     if (el.readyState >= 2 && el.videoWidth && !el.error) {
+      cv._frameSource = el;
       drawSource(x, el, el.videoWidth, el.videoHeight, W, H, c, layer.local, layer.len);
     } else if (!S.export) {
       x.save();
@@ -680,11 +687,14 @@ function play() {
   audioCtx()?.resume?.();
   S.playing = true;
   S.waitSince = null;
-  S.clock = { t0: S.t, at: performance.now() };
+  S.clock = { t0: S.t, at: null };
   S.ui.playBtn?.replaceChildren(iconEl('pause', 22));
   cancelAnimationFrame(rafId);
   const loop = (now) => {
     if (!S || !S.playing) return;
+    // Montar o painel pode atrasar o primeiro frame. O relógio começa
+    // quando a reprodução realmente entra no laço, sem pular para um seek.
+    S.clock.at ??= now;
     let tt = S.clock.t0 + (now - S.clock.at) / 1000;
     const state = waitingForVideo(S.t, now);
     if (state === 'failed') {

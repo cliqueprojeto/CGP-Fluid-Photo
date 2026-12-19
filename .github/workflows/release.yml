@@ -161,6 +161,10 @@ jobs:
           lipo "$exe" -verify_arch "$(uname -m)"
           phase=editores
           node tests/desktop-smoke.mjs "$exe"
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            node tests/desktop-smoke.mjs "$exe"
+            node tests/desktop-smoke.mjs "$exe"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.arch }}

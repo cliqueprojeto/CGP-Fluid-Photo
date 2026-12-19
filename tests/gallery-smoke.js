@@ -60,5 +60,5 @@
   } else s.ui.playBtn.click();
   await until(() => s.t > 0.1 && [...s.vids.values()][0]?.currentTime > 0.05 && sample(0.5)[1] > 210 && sample(0.5)[0] < 60, 'Reprodução ou elemento verde ausente').catch(fail);
   if (s.playing) s.ui.playBtn.click();
-  check(sample(0.25)[0] > 200, 'Vídeo preto durante a reprodução');
+  check(sample(0.25)[0] > 200 && sample(0.25)[1] < 60, 'Vídeo preto durante a reprodução ' + diagnostics());
 })();
