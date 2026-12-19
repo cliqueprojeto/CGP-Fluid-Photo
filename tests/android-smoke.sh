@@ -56,7 +56,8 @@ for i in {1..90}; do
   if [[ "$logs" == *FLUID_FAIL* ]]; then break; fi
   if [[ "$logs" == *FLUID_OK* ]]; then echo "Editores verificados no WebView"; exit 0; fi
   if [[ "$logs" == *FLUID_PLAY* && "$played" == false ]]; then
-    adb shell input keyevent KEYCODE_SPACE
+    size=$(adb shell wm size | tail -1 | awk '{print $NF}' | tr -d '\r')
+    adb shell input tap "$(( ${size%x*} / 2 ))" "$(( ${size#*x} / 2 ))"
     played=true
   fi
   sleep 1

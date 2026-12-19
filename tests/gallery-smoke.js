@@ -48,8 +48,15 @@
   check(icon && s.root.querySelector('.mv-el-cv'), 'Painel de elementos ou ícone ausente');
   icon.x = 0.78;
   s.p.overlays.push(makeOverlay('shape', { fill: true, color: '#00ff00', animIn: 'none' }));
-  if (window.GCPAndroid) console.warn('FLUID_PLAY');
-  else s.ui.playBtn.click();
+  if (window.GCPAndroid) {
+    // Toque real do emulador no controle do editor, sem depender das barras do sistema.
+    const button = s.ui.playBtn;
+    document.body.append(button);
+    Object.assign(button.style, { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
+      width: '120px', height: '120px', zIndex: '2147483647' });
+    button.addEventListener('click', () => console.warn('FLUID_CLICK'), { once: true });
+    console.warn('FLUID_PLAY');
+  } else s.ui.playBtn.click();
   await until(() => s.t > 0.1 && [...s.vids.values()][0]?.currentTime > 0.05 && sample(0.5)[1] > 210 && sample(0.5)[0] < 60, 'Reprodução ou elemento verde ausente').catch(fail);
   if (s.playing) s.ui.playBtn.click();
   check(sample(0.25)[0] > 200, 'Vídeo preto durante a reprodução');
