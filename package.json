@@ -338,6 +338,7 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
+        "CFBundleDisplayName": "GCP-Fluid Mídia",
         "NSPhotoLibraryUsageDescription": "O GCP-Fluid Mídia precisa de acesso à sua biblioteca de Fotos para visualizar, organizar e editar suas imagens, vídeos e músicas.",
         "NSPhotoLibraryAddUsageDescription": "O GCP-Fluid Mídia precisa de permissão para salvar mídias editadas na sua biblioteca.",
         "NSAppleMusicUsageDescription": "O GCP-Fluid Mídia precisa de acesso à sua biblioteca de Músicas para organizar e reproduzir suas faixas.",

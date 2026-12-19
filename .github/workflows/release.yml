@@ -120,7 +120,7 @@ jobs:
         run: node packaging/fetch-tools.mjs darwin ${{ matrix.arch }}
       - name: Empacotar e assinar o app macOS
         run: |
-          npx electron-builder --mac dir --${{ matrix.arch }} --publish never > "$RUNNER_TEMP/build.log" 2>&1 || {
+          npx electron-builder -c.productName=gcp-fluid-photo --mac dir --${{ matrix.arch }} --publish never > "$RUNNER_TEMP/build.log" 2>&1 || {
             cat "$RUNNER_TEMP/build.log"
             echo "::error::$(grep -iE 'error|failed|invalid|⨯|cannot' "$RUNNER_TEMP/build.log" | head -c 1200 | tr '\n' ' ')"
             exit 1
@@ -157,14 +157,8 @@ jobs:
           phase=galeria
           "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
             status=$?
-            lldb -b -o run -k "thread backtrace -c 15" -k "register read" -- "$exe" --screenshot "$RUNNER_TEMP/debug.png" > "$RUNNER_TEMP/debug.log" 2>&1 || true
-            echo "::error::$(tail -c 3500 "$RUNNER_TEMP/debug.log" |tr '\n' ' ')"
-            /usr/bin/log show --last 2m --predicate 'process == "gcp-fluid-photo"' --style compact > "$RUNNER_TEMP/system.log" || true
-            echo "::error::$(tail -c 1800 "$RUNNER_TEMP/system.log" |tr '\n' ' ')"
-            for report in "$HOME/Library/Logs/DiagnosticReports/"*.ips; do
-              test -f "$report" || continue
-              echo "::error::$(grep -E 'termination|exception|asi|faultingThread|usedImages' "$report" |head -c 1000 |tr '\n' ' ')"
-            done
+            /usr/bin/log show --last 1m --predicate 'process == "gcp-fluid-photo" AND messageType == fault' --style compact > "$RUNNER_TEMP/fault.log" || true
+            echo "::error::$(tail -c 900 "$RUNNER_TEMP/fault.log" |tr '\n' ' ')"
             echo "::error::Falha na abertura (código $status) $(tail -c 900 "$RUNNER_TEMP/galeria.log" | tr '\n' ' ')"
             exit 1
           }
