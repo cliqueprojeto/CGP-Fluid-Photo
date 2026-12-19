@@ -2,11 +2,12 @@
 (async () => {
   const check = (ok, msg) => { if (!ok) throw new Error(msg); };
   const until = async (fn, msg) => {
-    const deadline = performance.now() + 12000;
-    while (!fn()) {
-      check(performance.now() < deadline, msg);
+    // O relógio do emulador pode saltar durante a primeira inicialização.
+    for (let attempt = 0; attempt < 240; attempt++) {
+      if (fn()) return;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
+    check(fn(), msg);
   };
   await until(() => window.__prisma && document.querySelectorAll('button').length >= 5, 'A galeria não carregou');
   check(document.body.textContent.includes('GCP-Fluid'), 'Identificação da galeria ausente');

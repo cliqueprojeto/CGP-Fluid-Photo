@@ -47,6 +47,8 @@ adb install -g "$work/dist/GCP-Fluid-Photo-Android-debug.apk"
 adb shell "run-as $pkg mkdir -p files"
 adb shell -T "run-as $pkg sh -c 'cat > files/red.mp4'" < tests/fixtures/red.mp4
 test "$(adb shell run-as "$pkg" stat -c %s files/red.mp4 | tr -d '\r')" = "$(stat -c %s tests/fixtures/red.mp4)"
+# Aguarde o WebView e o gerenciador de pacotes após o primeiro boot.
+adb shell am wait-for-broadcast-idle
 adb logcat -c
 adb shell am start -W -n "$pkg/br.com.gestaoculturalpro.gcpfluidphoto.MainActivity"
 phase=editores

@@ -6,7 +6,10 @@ import { h, iconEl, iconBtn, btn, modal, field, toast, contextMenu, segmented, s
 function srcFor(el, path) {
   const P0 = window.prisma;
   if (!P0?.playURL) { el.src = P0.mediaURL(path); return; }
-  P0.playURL(path).then((u) => { el.src = u; }).catch(() => { el.src = P0.mediaURL(path); });
+  P0.playURL(path).catch(() => P0.mediaURL(path)).then((url) => {
+    el.src = url;
+    el.load();
+  });
 }
 import { t } from './i18n.js';
 import { VIDEO_PRESETS, isVideo, isAudio, fmtTimecode } from './media.js';
