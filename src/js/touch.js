@@ -107,7 +107,7 @@ export function initTouch({ back, forward } = {}) {
     const el = e.target;
     if (el?.closest?.('.ss-root')) return; // a apresentação trata o próprio toque
     // Campos de texto têm o menu do sistema (copiar, colar).
-    if (el?.closest?.('input, textarea, [contenteditable]')) return;
+    if (el?.closest?.('input, textarea, [contenteditable], .no-longpress')) return;
     const p = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, target: el };
     p.timer = setTimeout(firePress, LONG_MS);
     p.ringTimer = setTimeout(() => { if (press === p) { showRing(p.x, p.y); animateRing(p); } }, RING_DELAY);

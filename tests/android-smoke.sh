@@ -57,10 +57,11 @@ for i in {1..90}; do
   if [[ "$logs" == *FLUID_OK* ]]; then echo "Editores verificados no WebView"; exit 0; fi
   if [[ "$logs" == *FLUID_PLAY* && "$played" == false ]]; then
     size=$(adb shell wm size | tail -1 | awk '{print $NF}' | tr -d '\r')
+    sleep 1
     adb shell input tap "$(( ${size%x*} / 2 ))" "$(( ${size#*x} / 2 ))"
     played=true
   fi
   sleep 1
 done
-echo "::error::WebView $(echo "$logs" | tail -c 1100 | tr '\n' ' ')"
+echo "::error::WebView $(echo "$logs" | tail -c 2000 | tr '\n' ' ')"
 exit 1

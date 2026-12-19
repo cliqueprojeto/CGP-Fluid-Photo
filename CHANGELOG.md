@@ -7,6 +7,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 - **Mac Intel com Sequoia ou posterior** — renderização por software por padrão para reduzir telas pretas em drivers incompatíveis. A prévia pode exigir mais CPU. Para comparar com a aceleração, encerre o app e use `open -a "gcp-fluid-photo" --args --gcp-gpu`.
 - **Desenho e elementos** — atualização de figurinhas e ícones ao terminar de carregar, inclusive quando outro painel já solicitou a imagem.
+- **Android** — o editor solicita o primeiro quadro ao WebView e o botão de reprodução não dispara o menu de toque longo.
 - **Editor de vídeo** — miniaturas sob demanda, no máximo duas por vez, e liberação de memória ao fechar. A reprodução interrompe a espera e avisa quando não consegue decodificar um clipe.
 
 Com a busca de atualizações ativada, use o aviso ao abrir o app. Não é necessário desinstalar. No Mac, o pacote usa assinatura ad hoc e não é notarizado pela Apple.

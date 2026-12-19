@@ -1078,7 +1078,7 @@ function buildUI() {
   const root = h('div', { class: `mv side-${S.side}`, tabindex: -1 });
   S.root = root;
   S.canvas = h('canvas', { class: 'mv-canvas', width: 960, height: 540 });
-  S.ui.playBtn = h('button', { class: 'mv-play', type: 'button', title: `${t('mv_play')} (Espaço)`, onclick: togglePlay }, iconEl('play', 22));
+  S.ui.playBtn = h('button', { class: 'mv-play no-longpress', type: 'button', title: `${t('mv_play')} (Espaço)`, onclick: togglePlay }, iconEl('play', 22));
   S.ui.clock = h('span', { class: 'mv-clock' }, '00:00.0 / 00:00.0');
   S.ui.name = h('input', { class: 'text mv-name', value: S.p.name, placeholder: t('mv_untitled'), oninput: (e) => { S.p.name = e.target.value; changed(true); } });
   S.ui.aspect = segmented(Object.keys(M.ASPECTS).map((k) => ({ value: k, label: k, title: t(`mv_aspect_${k.replace(':', '_')}`) })), S.p.aspect, (v) => { commit((p) => { p.aspect = v; }); resizeStage(); offerReframe(); }, 'mv-aspect');

@@ -54,6 +54,7 @@
     document.body.append(button);
     Object.assign(button.style, { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
       width: '120px', height: '120px', zIndex: '2147483647' });
+    document.addEventListener('pointerdown', e => console.warn('FLUID_DOWN ' + e.target.closest('button')?.className), { capture: true, once: true });
     button.addEventListener('click', () => console.warn('FLUID_CLICK'), { once: true });
     console.warn('FLUID_PLAY');
   } else s.ui.playBtn.click();
