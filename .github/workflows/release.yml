@@ -105,7 +105,7 @@ jobs:
       max-parallel: 1
       matrix:
         arch: [arm64, x64]
-    runs-on: macos-latest
+    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -121,6 +121,21 @@ jobs:
       - run: npx electron-builder --mac dmg --${{ matrix.arch }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verificar DMG e abrir a galeria no Sequoia
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          volume=$(mktemp -d)
+          hdiutil attach dist/*.dmg -readonly -nobrowse -mountpoint "$volume"
+          trap 'hdiutil detach "$volume"' EXIT
+          app="$RUNNER_TEMP/Fluid.app"
+          ditto "$volume/"*.app "$app"
+          plist="$app/Contents/Info.plist"
+          test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 15.0
+          exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
+          lipo -verify_arch "$(uname -m)" "$exe"
+          "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js"
+          test -s "$RUNNER_TEMP/gallery.png"
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.arch }}

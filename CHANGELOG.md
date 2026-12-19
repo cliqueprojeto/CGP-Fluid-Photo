@@ -3,6 +3,13 @@
 Todas as mudanças relevantes do GCP-Fluid Mídia são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.5.10] - 2026-12-19
+
+**Mac exige macOS 15 Sequoia ou posterior.** Em versões anteriores, mantenha a 2.5.9 e desative a busca de atualizações nas preferências. No Mac Intel, escolha o DMG x64. Em Apple Silicon, escolha arm64. Arraste o aplicativo para Aplicativos antes de abrir. Não é preciso compilar. O pacote não é notarizado pela Apple.
+
+- A partir desta versão o atualizador recusa o DMG da outra arquitetura e tenta restaurar o aplicativo anterior se a troca final falhar.
+- Para atualizar, abra o aplicativo com a busca de atualizações ativada e use o aviso de nova versão. O sistema pode solicitar permissão.
+
 ## [2.5.9] - 2026-12-14
 
 ### Android: vídeos do celular voltam a tocar

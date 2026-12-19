@@ -70,16 +70,7 @@ function request(url, { json = false, onData } = {}) {
   });
 }
 
-function pickAsset(assets, info) {
-  const arm = process.arch === 'arm64';
-  const archRe = arm ? /(arm64|aarch64)/i : /(x64|amd64|x86_64)/i;
-  const by = (re) => assets.filter((a) => re.test(a.name));
-  const list = {
-    exe: by(/\.exe$/i), dmg: by(/\.dmg$/i), deb: by(/\.deb$/i), rpm: by(/\.rpm$/i),
-    pacman: by(/\.pacman$|\.pkg\.tar\.zst$/i), appimage: by(/\.AppImage$/i), user: by(/^gcp-fluid-photo-[\d.]+\.tar\.gz$/i),
-  }[info.kind] || [];
-  return list.find((a) => archRe.test(a.name)) || list[0] || null;
-}
+const { pickAsset } = require('./update-assets.js');
 
 class Updater {
   constructor({ send }) {
@@ -188,6 +179,7 @@ class Updater {
   }
 
   async applyMacDmg(dmgFile) {
+    if (Number(os.release().split('.')[0]) < 24) throw new Error('macOS 15+');
     const run = (cmd, args) => new Promise((res, rej) => {
       let out = '', err = '';
       const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -219,7 +211,12 @@ class Updater {
       await run('ditto', [srcApp, stageApp]);
       try { await run('xattr', ['-cr', stageApp]); } catch { /* opcional */ }
       if (fs.existsSync(targetApp)) await fsp.rename(targetApp, backupApp);
-      await fsp.rename(stageApp, targetApp);
+      try {
+        await fsp.rename(stageApp, targetApp);
+      } catch (error) {
+        if (fs.existsSync(backupApp)) await fsp.rename(backupApp, targetApp);
+        throw error;
+      }
       await fsp.rm(backupApp, { recursive: true, force: true }).catch(() => {});
     } finally {
       await run('hdiutil', ['detach', mountPoint, '-quiet', '-force']).catch(() => {});

@@ -1135,5 +1135,16 @@ await test('editor de filmes: elementos, quadros-chave, modelos e projeto salvo'
   assert.equal(back.markers[0].name, 'Gol');
 });
 
+await test('macOS: seleciona o DMG da arquitetura exata e rejeita a outra', async () => {
+  const { pickAsset } = (await import('../update-assets.js')).default;
+  const intel = { name: 'GCP-Fluid-Midia-2.5.10-x64.dmg' };
+  const apple = { name: 'GCP-Fluid-Midia-2.5.10-arm64.dmg' };
+  const info = { kind: 'dmg' };
+  assert.equal(pickAsset([apple, intel], info, 'x64'), intel);
+  assert.equal(pickAsset([intel, apple], info, 'arm64'), apple);
+  assert.equal(pickAsset([apple], info, 'x64'), null);
+  assert.equal(pickAsset([intel], info, 'arm64'), null);
+});
+
 console.log(`\n${passed} passaram, ${failed} falharam`);
 process.exit(failed ? 1 : 0);

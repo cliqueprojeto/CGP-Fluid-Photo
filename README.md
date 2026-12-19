@@ -133,8 +133,8 @@ Baixe o arquivo do seu sistema na [página da última versão](https://github.co
 |---|---|---|
 | **📱 Android (celulares, tablets e Chromebooks)** | [`GCP-Fluid-Midia-Android.apk`](https://github.com/cliqueprojeto/GCP-Fluid-Midia/releases/latest/download/GCP-Fluid-Midia-Android.apk) | Baixe no aparelho, toque no arquivo e confirme **Instalar**. |
 | **Windows 10/11** | `GCP-Fluid-Midia-Setup-x.y.z-x64.exe` | Dê dois cliques e siga o instalador. |
-| **macOS Apple Silicon (M1, M2, M3, M4…)** | `GCP-Fluid-Midia-x.y.z-arm64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Mídia para **Aplicativos**. |
-| **macOS Intel** | `GCP-Fluid-Midia-x.y.z-x64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Mídia para **Aplicativos**. |
+| **macOS 15+ Apple Silicon (M1, M2, M3, M4…)** | `GCP-Fluid-Midia-x.y.z-arm64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Mídia para **Aplicativos**. |
+| **macOS 15+ Intel** | `GCP-Fluid-Midia-x.y.z-x64.dmg` | Abra o `.dmg` e arraste o GCP-Fluid Mídia para **Aplicativos**. |
 | **Debian, Ubuntu, Mint, Pop!_OS** | `GCP-Fluid-Midia-x.y.z-amd64.deb` | Dê dois cliques e escolha **Instalar**. |
 | **Fedora, openSUSE, RHEL** | `GCP-Fluid-Midia-x.y.z-x86_64.rpm` | Dê dois cliques e escolha **Instalar**. |
 | **Arch, BigLinux, Manjaro** | `GCP-Fluid-Midia-x.y.z-x86_64.pkg.tar.zst` | Dê dois cliques (abre no gerenciador de pacotes) e confirme. |
@@ -285,6 +285,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
+| **2.5.10** (19/12/2026) | macOS | Requer Sequoia 15 ou posterior. O atualizador seleciona o DMG da arquitetura correta e restaura o app anterior se a troca final falhar. |
 | **2.5.9** (14/12/2026) | 📱 Android | **Vídeos do celular voltam a tocar** no player e no Editor de Filmes (arquivo carregado na página antes de tocar). |
 | **2.5.8** (14/12/2026) | 💻 Desktop · 📱 Android | Modos **Galeria, Visualizar e Editar seguem o tipo de mídia** em todas as seções (vídeo → player e Editor de Filmes; música → player detalhado e editor da faixa; fotos → visualizador e editor); Editor de Filmes com **nomes visíveis** nas ferramentas e no botão Painéis e layout. |
 | **2.5.7** (14/12/2026) | 💻 Desktop | **Legendas e áudio nos vídeos:** legendas ao lado do vídeo e embutidas ligadas no idioma do app, **busca de legendas na internet** com as exatas em destaque, ajuste de sincronia e troca da faixa de áudio (dublado/original). |
