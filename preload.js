@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('prisma', {
   mediaURL: (p) => `prisma://media?p=${encodeURIComponent(String(p || ''))}`,
   mac: {
     permissions: call('system:mac-permissions'),
+    requestMicrophone: call('system:request-microphone'),
     openPrivacy: call('system:open-mac-privacy'),
   },
   logError: call('log:error'),

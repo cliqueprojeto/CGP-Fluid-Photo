@@ -124,11 +124,14 @@ async function init() {
   on('rendered', () => { if (app.faceTagMode && app.doc && app.mode === 'viewer') People.renderFacesOverlay(app.doc, { active: true, onChange: onFaceTagChange }); });
   // macOS: verifica acesso às pastas padrão e oferece botão rápido para liberar permissões.
   if (info.platform === 'darwin' && !info.screenshot && P.mac?.permissions) {
-    P.mac.permissions().then((st) => {
-      if (st && !st.allOk) {
-        toast(t('mac_perm_toast'), 'info', 14000, [{ label: t('mac_perm_open'), onClick: () => openMacPermissions() }]);
+    P.mac.permissions().then(async (st) => {
+      if (!st) return;
+      const key = 'mac-permissions-sequoia';
+      if (!localStorage.getItem(key) || !st.allOk) {
+        await openMacPermissions(st);
+        localStorage.setItem(key, '1');
       }
-    }).catch(() => {});
+    }).catch(() => toast(t('mac_perm_toast'), 'warn', 14000));
   }
   // Gancho só para o modo de captura (verificação visual automatizada).
   if (info.screenshot) window.__prisma = { app, openMovie, addFolder, selectSource, renderGallery, setMode, newCollage, setEditorMode, openTargets, openIndex, openPanel, setTool, openSupport, openAbout, openSettings, openThemes, openAISetup, openShortcuts, openPrint, toggleAssistant, exportDialog, execTool, ops, emit, setLang, applyTheme, buildShell };

@@ -120,11 +120,17 @@ jobs:
         run: node packaging/fetch-tools.mjs darwin ${{ matrix.arch }}
       - name: Empacotar e assinar o app macOS
         run: |
-          npx electron-builder --mac dmg --${{ matrix.arch }} --publish never > "$RUNNER_TEMP/build.log" 2>&1 || {
+          npx electron-builder --mac dir --${{ matrix.arch }} --publish never > "$RUNNER_TEMP/build.log" 2>&1 || {
             cat "$RUNNER_TEMP/build.log"
             echo "::error::$(grep -iE 'error|failed|invalid|⨯|cannot' "$RUNNER_TEMP/build.log" | head -c 1200 | tr '\n' ' ')"
             exit 1
           }
+          stage=$(mktemp -d)
+          bundle=(dist/mac*/*.app)
+          ditto "${bundle[0]}" "$stage/$(basename "${bundle[0]}")"
+          ln -s /Applications "$stage/Applications"
+          version=$(node -p "require('./package.json').version")
+          hdiutil create -fs HFS+ -format UDZO -volname "GCP-Fluid Mídia $version" -srcfolder "$stage" "dist/GCP-Fluid-Midia-$version-${{ matrix.arch }}.dmg"
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Verificar DMG e abrir a galeria no Sequoia
@@ -137,7 +143,7 @@ jobs:
           hdiutil attach dist/*.dmg -readonly -nobrowse -mountpoint "$volume"
           trap 'hdiutil detach "$volume"' EXIT
           phase=copia
-          app="$RUNNER_TEMP/gcp-fluid-photo.app"
+          app="$RUNNER_TEMP/GCP-Fluid Mídia.app"
           ditto "$volume/"*.app "$app"
           plist="$app/Contents/Info.plist"
           phase=assinatura
@@ -149,8 +155,14 @@ jobs:
           exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
           lipo "$exe" -verify_arch "$(uname -m)"
           phase=galeria
-          "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
-            echo "::error::Falha na abertura (código $?) $(tail -c 900 "$RUNNER_TEMP/galeria.log" | tr '\n' ' ')"
+          ELECTRON_ENABLE_LOGGING=1 "$exe" --enable-logging=stderr --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
+            status=$?
+            sleep 3
+            for report in "$HOME/Library/Logs/DiagnosticReports/"*.ips; do
+              test -f "$report" || continue
+              echo "::error::$(grep -E 'termination|exception|asi|faultingThread|usedImages' "$report" |head -c 1000 |tr '\n' ' ')"
+            done
+            echo "::error::Falha na abertura (código $status) $(tail -c 900 "$RUNNER_TEMP/galeria.log" | tr '\n' ' ')"
             exit 1
           }
           test -s "$RUNNER_TEMP/gallery.png"

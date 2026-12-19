@@ -123,22 +123,27 @@ export function applyTrayPrefs() {
 }
 
 // ---------- permissões rápidas no macOS ----------
-export async function openMacPermissions() {
+export async function openMacPermissions(initial) {
   if (!window.prisma?.mac?.permissions) return;
   const list = h('div', { class: 'col gap-sm' });
   const render = async () => {
-    const st = await window.prisma.mac.permissions();
+    const st = initial || await window.prisma.mac.permissions();
+    initial = null;
     if (!st) return;
-    const names = { pictures: t('mac_dir_pictures'), desktop: t('mac_dir_desktop'), documents: t('mac_dir_documents'), downloads: t('mac_dir_downloads') };
+    const names = { music: t('mac_music'), videos: t('mac_movies'), pictures: t('mac_dir_pictures'), desktop: t('mac_dir_desktop'), documents: t('mac_dir_documents'), downloads: t('mac_dir_downloads') };
     list.replaceChildren(
       ...st.folders.map((f) => h('div', { class: `mac-perm-row ${f.ok ? 'ok' : 'warn'}` },
         iconEl(f.ok ? 'checkCircle' : 'alert', 16),
         h('div', { class: 'grow' }, h('b', {}, names[f.id] || f.id), h('small', { class: 'muted mono' }, f.path)),
         h('span', { class: `badge ${f.ok ? 'ok' : 'warn'}` }, f.ok ? t('mac_perm_ok') : t('mac_perm_locked')))),
-      h('div', { class: `mac-perm-row ${st.fullDisk ? 'ok' : 'info'}` },
-        iconEl(st.fullDisk ? 'checkCircle' : 'shield', 16),
-        h('div', { class: 'grow' }, h('b', {}, t('mac_perm_fulldisk')), h('small', { class: 'muted' }, t('mac_perm_fulldisk_hint'))),
-        h('span', { class: `badge ${st.fullDisk ? 'ok' : ''}` }, st.fullDisk ? t('mac_perm_ok') : t('mac_perm_optional'))));
+      h('div', { class: 'mac-perm-row' },
+        h('div', { class: 'grow' }, h('b', {}, t('mac_mic')), h('small', { class: 'muted' }, t('mac_mic_hint'))),
+        st.microphone === 'granted' ? h('span', { class: 'badge ok' }, t('mac_perm_ok')) :
+          btn(t('mac_perm_open'), 'shield', async () => {
+            if (st.microphone === 'not-determined') await window.prisma.mac.requestMicrophone();
+            else await window.prisma.mac.openPrivacy('microphone');
+            await render();
+          }, 'ghost sm')));
   };
   await render();
   modal({
@@ -149,7 +154,7 @@ export async function openMacPermissions() {
       list,
       h('div', { class: 'row gap wrap' },
         btn(t('mac_open_files_privacy'), 'folder', () => window.prisma.mac.openPrivacy('files'), 'primary sm'),
-        btn(t('mac_open_fulldisk'), 'shield', () => window.prisma.mac.openPrivacy('fullDisk'), 'ghost sm'),
+        btn(t('mac_open_fulldisk') + ' (' + t('mac_perm_optional') + ')', 'shield', () => window.prisma.mac.openPrivacy('fullDisk'), 'ghost sm'),
         btn(t('mac_open_photos_privacy'), 'images', () => window.prisma.mac.openPrivacy('photos'), 'ghost sm'),
         btn(t('mac_recheck'), 'refresh', async () => { await render(); toast(t('mac_rechecked'), 'ok'); }, 'ghost sm'))),
   });

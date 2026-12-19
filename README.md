@@ -186,6 +186,10 @@ chmod +x GCP-Fluid-Midia-*-x86_64.AppImage && ./GCP-Fluid-Midia-*-x86_64.AppImag
 ```
 </details>
 
+### Permissões no macOS Sequoia e posteriores
+
+Na primeira abertura, confirme os pedidos de acesso às pastas que deseja usar. O assistente mostra os caminhos de Imagens, Mesa, Documentos, Downloads, Músicas e Filmes. Para mudar uma decisão, abra **Ajustes do Sistema → Privacidade e Segurança → Arquivos e Pastas**, localize o app e volte a **Testar novamente**. A gravação e o afinador usam **Privacidade e Segurança → Microfone**. O uso de arquivos comuns dispensa acesso total ao disco.
+
 ### 🛡️ Avisos de segurança no primeiro uso
 
 Na primeira vez, Windows, macOS e Android podem mostrar um aviso como **"O Windows protegeu o computador"** ou **"a Apple não pode verificar…"**. O GCP-Fluid Mídia é **gratuito e de código aberto**. O aviso aparece porque não estamos inscritos nos programas **pagos** de assinatura de código da Microsoft e da Apple: preferimos manter o app 100% gratuito em vez de repassar essa anuidade. Isso não quer dizer que o arquivo tem problema. Todo o código está aberto neste repositório, os instaladores são gerados em público pelo GitHub Actions e o `SHA256SUMS` permite conferir cada arquivo.
@@ -285,7 +289,7 @@ No Mac, **Ctrl** vira **⌘ Cmd** e **Alt** vira **⌥ Option**. Todos os atalho
 
 | Versão | Plataforma | Destaques |
 |---|---|---|
-| **2.5.10** (19/12/2026) | macOS | Requer Sequoia 15 ou posterior. O atualizador seleciona o DMG da arquitetura correta e restaura o app anterior se a troca final falhar. |
+| **2.5.10** (19/12/2026) | macOS | Requer Sequoia 15 ou posterior. O assistente mostra caminhos e permissões ao iniciar. O atualizador seleciona o DMG da arquitetura correta e restaura o app anterior se a troca final falhar. |
 | **2.5.9** (14/12/2026) | 📱 Android | **Vídeos do celular voltam a tocar** no player e no Editor de Filmes (arquivo carregado na página antes de tocar). |
 | **2.5.8** (14/12/2026) | 💻 Desktop · 📱 Android | Modos **Galeria, Visualizar e Editar seguem o tipo de mídia** em todas as seções (vídeo → player e Editor de Filmes; música → player detalhado e editor da faixa; fotos → visualizador e editor); Editor de Filmes com **nomes visíveis** nas ferramentas e no botão Painéis e layout. |
 | **2.5.7** (14/12/2026) | 💻 Desktop | **Legendas e áudio nos vídeos:** legendas ao lado do vídeo e embutidas ligadas no idioma do app, **busca de legendas na internet** com as exatas em destaque, ajuste de sincronia e troca da faixa de áudio (dublado/original). |

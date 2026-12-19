@@ -3,7 +3,7 @@
 // área de trabalho) e expõe ao renderizador só o necessário, pelo preload.
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, shell, safeStorage, Menu, screen, protocol, Tray } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, shell, safeStorage, Menu, screen, protocol, Tray, systemPreferences } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -1012,30 +1012,21 @@ async function checkMacPermissions() {
       return { id, path: dir, ok: false, code: err?.code || 'EPERM' };
     }
   };
-  const folders = await Promise.all([
-    testDir('pictures', app.getPath('pictures')),
-    testDir('desktop', app.getPath('desktop')),
-    testDir('documents', app.getPath('documents')),
-    testDir('downloads', app.getPath('downloads')),
-  ]);
-  const photosLib = path.join(app.getPath('pictures'), 'Photos Library.photoslibrary');
-  let fullDisk = false;
-  try {
-    await fsp.readdir(path.join(HOME, 'Library', 'Application Support', 'com.apple.TCC'));
-    fullDisk = true;
-  } catch {
-    try {
-      if (fs.existsSync(photosLib)) { await fsp.readdir(path.join(photosLib, 'originals')); fullDisk = true; }
-    } catch { fullDisk = false; }
+  // O macOS exibe as solicitações de acesso uma de cada vez.
+  const folders = [];
+  for (const id of ['pictures', 'desktop', 'documents', 'downloads', 'music', 'videos']) {
+    folders.push(await testDir(id, app.getPath(id)));
   }
   return {
-    platform: 'darwin',
-    arch: process.arch,
-    folders,
-    fullDisk,
+    platform: 'darwin', arch: process.arch, folders,
+    microphone: systemPreferences.getMediaAccessStatus('microphone'),
     allOk: folders.every((f) => f.ok),
   };
 }
+handle('system:request-microphone', async () => {
+  if (process.platform !== 'darwin' || SCREENSHOT) return false;
+  return systemPreferences.askForMediaAccess('microphone');
+});
 handle('system:mac-permissions', () => checkMacPermissions());
 handle('system:open-mac-privacy', async (pane = 'files') => {
   if (process.platform !== 'darwin') return false;
@@ -1043,6 +1034,7 @@ handle('system:open-mac-privacy', async (pane = 'files') => {
     files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
     fullDisk: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
     photos: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Photos',
+    microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
     camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
     security: 'x-apple.systempreferences:com.apple.preference.security?General',
   };
