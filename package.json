@@ -167,7 +167,7 @@
         "rank": "Default"
       }
     ],
-    "afterSign": "packaging/mac-after-sign.js",
+    "afterPack": "packaging/mac-after-pack.js",
     "linux": {
       "target": [
         "deb",

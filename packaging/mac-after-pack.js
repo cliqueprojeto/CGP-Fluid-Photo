@@ -6,7 +6,7 @@
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-exports.default = async function afterSign(context) {
+exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(context.appOutDir, `${appName}.app`);
@@ -17,8 +17,8 @@ exports.default = async function afterSign(context) {
   } catch { /* opcional */ }
 
   // Assina ad-hoc todos os binários, frameworks e o bundle .app.
-  console.log(`[afterSign] Assinando ad-hoc: ${appPath}`);
+  console.log(`[afterPack] Assinando ad-hoc: ${appPath}`);
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
   execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath], { stdio: 'inherit' });
-  console.log('[afterSign] Assinatura ad-hoc verificada com sucesso.');
+  console.log('[afterPack] Assinatura ad-hoc verificada com sucesso.');
 };

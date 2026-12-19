@@ -118,7 +118,13 @@ jobs:
           npm_config_cpu: ${{ matrix.arch }}
       - name: Motor de download e conversão embutido (macOS ${{ matrix.arch }})
         run: node packaging/fetch-tools.mjs darwin ${{ matrix.arch }}
-      - run: npx electron-builder --mac dmg --${{ matrix.arch }} --publish never
+      - name: Empacotar e assinar o app macOS
+        run: |
+          npx electron-builder --mac dmg --${{ matrix.arch }} --publish never > "$RUNNER_TEMP/build.log" 2>&1 || {
+            cat "$RUNNER_TEMP/build.log"
+            echo "::error::$(grep -iE 'error|failed|invalid|⨯|cannot' "$RUNNER_TEMP/build.log" | head -c 1200 | tr '\n' ' ')"
+            exit 1
+          }
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Verificar DMG e abrir a galeria no Sequoia
@@ -134,6 +140,8 @@ jobs:
           app="$RUNNER_TEMP/gcp-fluid-photo.app"
           ditto "$volume/"*.app "$app"
           plist="$app/Contents/Info.plist"
+          phase=assinatura
+          codesign --verify --deep --strict --verbose=2 "$app"
           phase=versao
           min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
           test "$min" = 15.0 || { echo "::error::Versão mínima encontrada $min"; exit 1; }
@@ -142,7 +150,7 @@ jobs:
           lipo "$exe" -verify_arch "$(uname -m)"
           phase=galeria
           "$exe" --screenshot "$RUNNER_TEMP/gallery.png" --script "$PWD/tests/gallery-smoke.js" > "$RUNNER_TEMP/galeria.log" 2>&1 || {
-            echo "::error::Falha na abertura $(tail -c 900 "$RUNNER_TEMP/galeria.log" | tr '\n' ' ')"
+            echo "::error::Falha na abertura (código $?) $(tail -c 900 "$RUNNER_TEMP/galeria.log" | tr '\n' ' ')"
             exit 1
           }
           test -s "$RUNNER_TEMP/gallery.png"

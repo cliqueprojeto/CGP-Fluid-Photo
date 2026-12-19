@@ -7,6 +7,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 **Mac exige macOS 15 Sequoia ou posterior.** Em versões anteriores, mantenha a 2.5.9 e desative a busca de atualizações nas preferências. No Mac Intel, escolha o DMG x64. Em Apple Silicon, escolha arm64. Arraste o aplicativo para Aplicativos antes de abrir. Não é preciso compilar. O pacote não é notarizado pela Apple.
 
+- O pacote macOS recebe assinatura ad hoc durante o empacotamento. A verificação inclui a cópia do DMG e a abertura da galeria no Sequoia.
 - A partir desta versão o atualizador recusa o DMG da outra arquitetura e tenta restaurar o aplicativo anterior se a troca final falhar.
 - Para atualizar, abra o aplicativo com a busca de atualizações ativada e use o aviso de nova versão. O sistema pode solicitar permissão.
 
